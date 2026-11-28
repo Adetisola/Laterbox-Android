@@ -34,7 +34,8 @@ class LaterboxContextEngine(
     private val ytDlpRuntimeManager: YtDlpRuntimeManager? = null,
     private val appContext: Context? = null,
     private val remoteConfigManager: RemoteConfigManager? = null,
-    private val userUnderstandingRepository: UserUnderstandingRepository? = null
+    private val userUnderstandingRepository: UserUnderstandingRepository? = null,
+    private val eiClient: com.laterbox.app.intelligence.LaterboxEiClient? = null
 ) {
 
     suspend fun buildContextForPrompt(prompt: String): BuiltAssistantContext = withContext(Dispatchers.IO) {
@@ -300,8 +301,26 @@ class LaterboxContextEngine(
             prefs.assistantPersonalContextEnabled &&
             remoteExperienceIntelligence
         ) {
-            runCatching { userUnderstandingRepository?.buildPrivacySafeAssistantSummary().orEmpty() }
-                .getOrDefault("")
+            val localSummary = runCatching {
+                userUnderstandingRepository?.buildPrivacySafeAssistantSummary().orEmpty()
+            }.getOrDefault("")
+            val cloudContext = if (!onlineServicesPaused && eiClient != null) {
+                runCatching {
+                    kotlinx.coroutines.withTimeoutOrNull(1_800L) {
+                        eiClient.getAssistantContext(
+                            personalContextEnabled = true,
+                            remoteIntelligenceEnabled = remoteExperienceIntelligence,
+                            intentHint = sanitize(prompt, 160),
+                            maxItems = 8
+                        ).getOrNull()
+                    }
+                }.getOrNull()
+            } else null
+            if (cloudContext != null && cloudContext.permitted && cloudContext.summaryBlock.isNotBlank()) {
+                cloudContext.summaryBlock
+            } else {
+                localSummary
+            }
         } else {
             ""
         }

@@ -166,6 +166,9 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                 com.laterbox.app.storage.StorageMaintenanceWorker.enqueuePeriodic(this@LaterboxApplication)
                 runCatching { container.userUnderstandingRepository.bootstrapFromExistingLibraryIfNeeded() }
                 runCatching { container.userUnderstandingRepository.runDailyMaintenance() }
+                runCatching { container.accountManager.refreshSessionFromStorage() }
+                com.laterbox.app.intelligence.EiSyncWorker.enqueuePeriodic(this@LaterboxApplication)
+                com.laterbox.app.intelligence.EiSyncWorker.enqueueSoon(this@LaterboxApplication, delaySeconds = 6L)
 
                 try {
                     val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
@@ -205,6 +208,7 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                     container.analyticsTracker.onAppForegrounded()
                     applicationScope.launch {
                         reconcileInspectionsIfNeeded()
+                        runCatching { container.eiSyncCoordinator.runBackgroundSync() }
                     }
                 }
 

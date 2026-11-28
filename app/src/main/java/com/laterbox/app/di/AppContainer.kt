@@ -56,6 +56,10 @@ interface AppContainer {
     val connectivityObserver: com.laterbox.app.network.LaterboxConnectivityObserver
     val userUnderstandingRepository: com.laterbox.app.intelligence.UserUnderstandingRepository
     val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger
+    val accountManager: com.laterbox.app.auth.LaterboxAccountManager
+    val eiClient: com.laterbox.app.intelligence.LaterboxEiClient
+    val eiSyncCoordinator: com.laterbox.app.intelligence.EiSyncCoordinator
+    val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator
     suspend fun resolveBackendBaseUrl(): String
     suspend fun getBackendAppCheckToken(forceRefresh: Boolean = false): String?
     suspend fun getBackendAuthHeader(forceRefresh: Boolean = false): Pair<String, String>?
@@ -113,6 +117,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 remoteConfigManager.currentConfig.isFeatureEnabled(
                     com.laterbox.app.ai.RemoteCapabilities.KEY_EXPERIENCE_INTELLIGENCE
                 )
+            },
+            onSignalLogged = {
+                com.laterbox.app.intelligence.EiSyncWorker.enqueueSoon(context.applicationContext)
             }
         )
     }
@@ -225,13 +232,15 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val speechCoordinator: com.laterbox.app.ai.speech.SpeechTranscriptionCoordinator by lazy {
         com.laterbox.app.ai.speech.SpeechTranscriptionCoordinator(
             recorder = com.laterbox.app.ai.speech.AudioRecorderController(context.applicationContext),
-            gemini = com.laterbox.app.ai.speech.GeminiTranscribeClient(),
+            gemini = com.laterbox.app.ai.speech.GeminiTranscribeClient(backendAiClient),
             fallback = com.laterbox.app.ai.speech.AndroidSpeechRecognizerAdapter(context.applicationContext),
             scope = kotlinx.coroutines.CoroutineScope(
                 kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
             ),
-            apiKeyProvider = {
-                userPreferencesRepository.userPreferencesFlow.first().geminiApiKey.ifBlank { null }
+            isGatewayAvailable = {
+                val rc = remoteConfigManager.currentConfig
+                !rc.maintenance.isOnlineServicesPaused &&
+                    rc.isFeatureEnabled(com.laterbox.app.ai.RemoteCapabilities.KEY_AI_ASSISTANT)
             },
             isNetworkAvailable = {
                 runCatching {
@@ -270,7 +279,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             ytDlpRuntimeManager = ytDlpRuntimeManager,
             appContext = context.applicationContext,
             remoteConfigManager = remoteConfigManager,
-            userUnderstandingRepository = userUnderstandingRepository
+            userUnderstandingRepository = userUnderstandingRepository,
+            eiClient = eiClient
         )
     }
 
@@ -514,6 +524,74 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         com.laterbox.app.remoteconfig.RemoteConfigManager(repository = repository)
     }
 
+    override val accountManager: com.laterbox.app.auth.LaterboxAccountManager by lazy {
+        com.laterbox.app.auth.LaterboxAccountManager(
+            database = database,
+            userPreferencesRepository = userPreferencesRepository,
+            eiClientProvider = { eiClient },
+            onRequestSync = { eiSyncCoordinator.syncSignedInAccountNow() }
+        )
+    }
+
+    override val eiClient: com.laterbox.app.intelligence.LaterboxEiClient by lazy {
+        val eiOkHttp = sharedOkHttpClient.newBuilder()
+            .addInterceptor(clientHeadersInterceptor)
+            .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        com.laterbox.app.intelligence.LaterboxEiClient(
+            okHttpClient = eiOkHttp,
+            baseUrlProvider = { resolveBackendBaseUrl() },
+            authHeaderProvider = { forceRefresh -> getBackendAuthHeader(forceRefresh) },
+            extraHeadersProvider = { forceRefresh -> accountManager.resolveExtraEiHeaders(forceRefresh) }
+        )
+    }
+
+    override val eiSyncCoordinator: com.laterbox.app.intelligence.EiSyncCoordinator by lazy {
+        com.laterbox.app.intelligence.EiSyncCoordinator(
+            database = database,
+            userPreferencesRepository = userPreferencesRepository,
+            userUnderstandingRepository = userUnderstandingRepository,
+            eiClient = eiClient,
+            isNetworkAvailable = {
+                runCatching {
+                    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                    val net = cm?.activeNetwork ?: return@runCatching false
+                    val caps = cm.getNetworkCapabilities(net) ?: return@runCatching false
+                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }.getOrDefault(true)
+            },
+            isEiEnabled = {
+                val cfg = remoteConfigManager.currentConfig
+                !cfg.maintenance.isOnlineServicesPaused &&
+                    cfg.isFeatureEnabled(com.laterbox.app.ai.RemoteCapabilities.KEY_EXPERIENCE_INTELLIGENCE)
+            }
+        )
+    }
+
+    override val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator by lazy {
+        com.laterbox.app.intelligence.HybridRecommendationCoordinator(
+            intelligenceDao = database.intelligenceDao(),
+            userUnderstandingRepository = userUnderstandingRepository,
+            userPreferencesRepository = userPreferencesRepository,
+            eiClient = eiClient,
+            isNetworkAvailable = {
+                runCatching {
+                    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                    val net = cm?.activeNetwork ?: return@runCatching false
+                    val caps = cm.getNetworkCapabilities(net) ?: return@runCatching false
+                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }.getOrDefault(true)
+            },
+            isEiEnabled = {
+                val cfg = remoteConfigManager.currentConfig
+                !cfg.maintenance.isOnlineServicesPaused &&
+                    cfg.isFeatureEnabled(com.laterbox.app.ai.RemoteCapabilities.KEY_EXPERIENCE_INTELLIGENCE)
+            }
+        )
+    }
+
     override val backendAiClient: com.laterbox.app.ai.LaterboxBackendAiClient by lazy {
         val aiOkHttp = sharedOkHttpClient.newBuilder()
             .addInterceptor(clientHeadersInterceptor)
@@ -525,7 +603,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             okHttpClient = aiOkHttp,
             baseUrlProvider = { resolveBackendBaseUrl() },
             appCheckTokenProvider = { forceRefresh -> getBackendAppCheckToken(forceRefresh) },
-            authHeaderProvider = { forceRefresh -> getBackendAuthHeader(forceRefresh) }
+            authHeaderProvider = { forceRefresh -> getBackendAuthHeader(forceRefresh) },
+            extraHeadersProvider = { forceRefresh -> accountManager.resolveExtraEiHeaders(forceRefresh) }
         )
     }
 

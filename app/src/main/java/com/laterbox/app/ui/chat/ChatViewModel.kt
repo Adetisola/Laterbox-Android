@@ -14,7 +14,6 @@ import com.laterbox.app.media.domain.model.DownloadState
 import com.laterbox.app.ai.ChatAction
 import com.laterbox.app.ai.GeminiClient
 import com.laterbox.app.ai.GeminiRole
-import com.laterbox.app.ai.GeminiStreamEvent
 import com.laterbox.app.ai.GeminiTurn
 import com.laterbox.app.ai.LaterboxContextEngine
 import com.laterbox.app.data.local.entity.ChatConversationEntity
@@ -1228,12 +1227,10 @@ class ChatViewModel(
             val requestStartedMs = System.currentTimeMillis()
             var firstTokenRecorded = false
             val accumulated = StringBuilder()
-            var resolvedKey: String? = null
             var receivedTerminal = false
 
             try {
                 val prefs = userPreferencesRepository.userPreferencesFlow.first()
-                resolvedKey = GeminiClient.resolveApiKey(prefs.geminiApiKey.ifBlank { null })
                 val builtContext = laterboxContextEngine.buildContextForPrompt(latestPrompt)
 
                 val snapshot = chatRepository.getMessagesSnapshot(conversationId)
@@ -1241,11 +1238,9 @@ class ChatViewModel(
                 val turns = buildTurnsFromSnapshot(snapshot)
                 val recentActionReceipts = extractRecentActionReceipts(snapshot)
 
-                var fallbackToDirectGemini = backendAiClient == null
                 val proposedActionsMap = linkedMapOf<String, ChatAction>()
 
                 if (backendAiClient != null) {
-                    var backendNotConfigured = false
                     backendAiClient.streamChat(
                         conversationId = conversationId,
                         turns = turns,
@@ -1296,7 +1291,7 @@ class ChatViewModel(
                                 val finalDisplay = event.displayText.ifBlank {
                                     AssistantActionHandler.parseModelResponse(event.fullText).displayText
                                 }
-                                val cleanReply = GeminiClient.redactSecrets(finalDisplay, resolvedKey)
+                                val cleanReply = GeminiClient.redactSecrets(finalDisplay)
                                 val parsedActions = if (event.actions.isNotEmpty()) {
                                     event.actions
                                 } else {
@@ -1321,98 +1316,43 @@ class ChatViewModel(
                                 )
                             }
                             is com.laterbox.app.ai.BackendAiStreamEvent.Error -> {
-                                if (event.code == "AI_NOT_CONFIGURED" && !resolvedKey.isNullOrBlank()) {
-                                    backendNotConfigured = true
-                                } else {
-                                    receivedTerminal = true
-                                    analyticsTracker?.trackErrorObserved(
-                                        errorCategory = "ai_request_failed",
-                                        screenId = "chat",
-                                        featureId = "assistant_chat",
-                                    )
-                                    val cleanError = GeminiClient.redactSecrets(event.message, resolvedKey)
-                                    chatRepository.updateAssistantMessage(
-                                        messageId = placeholder.id,
-                                        conversationId = conversationId,
-                                        content = GeminiClient.redactSecrets(accumulated.toString(), resolvedKey),
-                                        status = ChatMessageStatus.FAILED,
-                                        errorMessage = cleanError
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (backendNotConfigured && !receivedTerminal) {
-                        fallbackToDirectGemini = true
-                    }
-                }
-
-                if (fallbackToDirectGemini) {
-                    GeminiClient.streamChat(
-                        turns = turns,
-                        systemInstruction = builtContext.systemInstruction,
-                        customApiKey = prefs.geminiApiKey.ifBlank { null }
-                    ).collect { event ->
-                        when (event) {
-                            is GeminiStreamEvent.Delta -> {
-                                if (!firstTokenRecorded && event.chunk.isNotEmpty()) {
-                                    firstTokenRecorded = true
-                                    analyticsTracker?.trackPerformanceMetric(
-                                        metricName = "ai_first_token_ms",
-                                        metricValueMs = (System.currentTimeMillis() - requestStartedMs)
-                                            .coerceIn(0L, 600_000L)
-                                            .toInt(),
-                                        screenId = "chat",
-                                        featureId = "assistant_chat",
-                                    )
-                                }
-                                accumulated.append(event.chunk)
-                                _streamingPartialText.value = accumulated.toString()
-                            }
-                            is GeminiStreamEvent.Completed -> {
-                                receivedTerminal = true
-                                val parsed = AssistantActionHandler.parseModelResponse(event.fullText)
-                                val cleanReply = GeminiClient.redactSecrets(parsed.displayText, resolvedKey)
-                                val trackedActions = AssistantActionHandler.toTrackedActions(parsed.actions)
-                                chatRepository.updateAssistantMessage(
-                                    messageId = placeholder.id,
-                                    conversationId = conversationId,
-                                    content = cleanReply,
-                                    status = ChatMessageStatus.COMPLETE,
-                                    actionsJson = AssistantActionHandler.toTrackedJsonList(trackedActions)
-                                )
-                                launchContextualTitleGeneration(conversationId, latestPrompt, cleanReply)
-                                processMessageActionsAfterCompletion(
-                                    conversationId = conversationId,
-                                    messageId = placeholder.id,
-                                    trackedActions = trackedActions,
-                                    prefs = prefs
-                                )
-                            }
-                            is GeminiStreamEvent.Error -> {
                                 receivedTerminal = true
                                 analyticsTracker?.trackErrorObserved(
                                     errorCategory = "ai_request_failed",
                                     screenId = "chat",
                                     featureId = "assistant_chat",
                                 )
-                                val cleanError = GeminiClient.redactSecrets(event.reason.userMessage, resolvedKey)
+                                val cleanError = GeminiClient.redactSecrets(event.message)
                                 chatRepository.updateAssistantMessage(
                                     messageId = placeholder.id,
                                     conversationId = conversationId,
-                                    content = GeminiClient.redactSecrets(accumulated.toString(), resolvedKey),
+                                    content = GeminiClient.redactSecrets(accumulated.toString()),
                                     status = ChatMessageStatus.FAILED,
                                     errorMessage = cleanError
                                 )
                             }
                         }
                     }
+                } else {
+                    receivedTerminal = true
+                    analyticsTracker?.trackErrorObserved(
+                        errorCategory = "ai_request_failed",
+                        screenId = "chat",
+                        featureId = "assistant_chat",
+                    )
+                    chatRepository.updateAssistantMessage(
+                        messageId = placeholder.id,
+                        conversationId = conversationId,
+                        content = "",
+                        status = ChatMessageStatus.FAILED,
+                        errorMessage = "Unable to reach Laterbox Assistant gateway right now. Check your connection and try again."
+                    )
                 }
 
                 if (!receivedTerminal && accumulated.isNotEmpty()) {
                     receivedTerminal = true
                     val parsed = AssistantActionHandler.parseModelResponse(accumulated.toString())
-                    val cleanReply = GeminiClient.redactSecrets(parsed.displayText, resolvedKey)
+                    val cleanReply = GeminiClient.redactSecrets(parsed.displayText)
                     val trackedActions = AssistantActionHandler.toTrackedActions(parsed.actions)
                     withContext(NonCancellable) {
                         chatRepository.updateAssistantMessage(
@@ -1434,7 +1374,7 @@ class ChatViewModel(
             } catch (ce: CancellationException) {
                 if (!receivedTerminal) {
                     withContext(NonCancellable) {
-                        val partial = GeminiClient.redactSecrets(accumulated.toString(), resolvedKey).trim()
+                        val partial = GeminiClient.redactSecrets(accumulated.toString()).trim()
                         chatRepository.updateAssistantMessage(
                             messageId = placeholder.id,
                             conversationId = conversationId,
@@ -1451,11 +1391,11 @@ class ChatViewModel(
                     screenId = "chat",
                     featureId = "assistant_chat",
                 )
-                val cleanMsg = GeminiClient.redactSecrets(t.message ?: "Assistant request failed.", resolvedKey)
+                val cleanMsg = GeminiClient.redactSecrets(t.message ?: "Assistant request failed.")
                 chatRepository.updateAssistantMessage(
                     messageId = placeholder.id,
                     conversationId = conversationId,
-                    content = GeminiClient.redactSecrets(accumulated.toString(), resolvedKey),
+                    content = GeminiClient.redactSecrets(accumulated.toString()),
                     status = ChatMessageStatus.FAILED,
                     errorMessage = cleanMsg.take(180)
                 )

@@ -43,6 +43,15 @@ interface CollectionDao {
     @Update
     suspend fun updateCollection(collection: CollectionEntity)
 
+    @Query("SELECT * FROM collections ORDER BY name ASC")
+    suspend fun getCollectionsSnapshot(): List<CollectionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCollection(collection: CollectionEntity): Long
+
     @Query("DELETE FROM collections WHERE id = :id")
     suspend fun deleteCollection(id: Long)
+
+    @Query("DELETE FROM collections")
+    suspend fun clearAllCollections()
 }

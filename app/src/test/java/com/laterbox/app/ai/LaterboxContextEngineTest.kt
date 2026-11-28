@@ -14,6 +14,7 @@ import com.laterbox.app.media.data.db.entity.DownloadedAssetEntity
 import com.laterbox.app.media.domain.model.MediaType
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -56,7 +57,6 @@ class LaterboxContextEngineTest {
 
     @Test
     fun buildContextForPrompt_ranksRelevantLinksWithinBoundsAndRedactsSecrets() = runTest {
-        prefsRepo.setGeminiApiKey("AIzaSySuperSecretKey1234567890123456")
         val linkDao = db.savedLinkDao()
         for (i in 1..15) {
             linkDao.insertLink(
@@ -587,6 +587,52 @@ class LaterboxContextEngineTest {
             assertFalse(optInCtx.contextBlock.contains("additional capabilities are SUPPORTED"))
         } finally {
             rcServer.shutdown()
+        }
+    }
+
+    @Test
+    fun buildContextForPrompt_fetchesCloudEiContextOnlyWhenOptInEnabled() = kotlinx.coroutines.runBlocking {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.start()
+        try {
+            val baseUrl = server.url("").toString().trimEnd('/')
+            val eiClient = com.laterbox.app.intelligence.LaterboxEiClient(
+                baseUrlProvider = { baseUrl },
+                authHeaderProvider = { "X-Firebase-AppCheck" to "appcheck-test" }
+            )
+            val understandingRepo = com.laterbox.app.intelligence.UserUnderstandingRepository(
+                intelligenceDao = db.intelligenceDao(),
+                userPreferencesRepository = prefsRepo
+            )
+            val cloudEngine = LaterboxContextEngine(
+                database = db,
+                activityEventRepository = activityRepo,
+                userPreferencesRepository = prefsRepo,
+                ytDlpRuntimeManager = YtDlpRuntimeManager(context),
+                appContext = context,
+                userUnderstandingRepository = understandingRepo,
+                eiClient = eiClient
+            )
+
+            // 1. Opt-in disabled -> zero network calls and no personal taste block
+            prefsRepo.setAssistantPersonalContextEnabled(false)
+            val disabledCtx = cloudEngine.buildContextForPrompt("What should I watch tonight?")
+            assertEquals(0, server.requestCount)
+            assertFalse(disabledCtx.contextBlock.contains("Cloud Taste Summary"))
+
+            // 2. Opt-in enabled -> calls /ei/v2/assistant/context and injects permitted summary
+            prefsRepo.setAssistantPersonalContextEnabled(true)
+            server.enqueue(
+                okhttp3.mockwebserver.MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"permitted":true,"scopeKey":"guest","summaryBlock":"Cloud Taste Summary: Sci-Fi & reflective dramas","interests":["Sci-Fi"],"tonalAndNarrativeCues":[],"explicitLikes":["Arrival"],"explicitDislikes":[],"profileVersion":2}""")
+            )
+            val enabledCtx = cloudEngine.buildContextForPrompt("Recommend something tonight")
+            assertEquals(1, server.requestCount)
+            assertTrue(enabledCtx.contextBlock.contains("Cloud Taste Summary: Sci-Fi & reflective dramas"))
+        } finally {
+            server.shutdown()
         }
     }
 }

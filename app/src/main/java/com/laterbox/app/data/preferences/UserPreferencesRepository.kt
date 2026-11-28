@@ -138,7 +138,6 @@ data class UserPreferences(
     val customScheduleMinute: Int = 0,
     // Persistence & API key
     val smartReminderPersistence: SmartReminderPersistence = SmartReminderPersistence.TWICE,
-    val geminiApiKey: String = "",
     val deliveredSlotKeys: Set<String> = emptySet(),
     val accessibilityCaptureEnabled: Boolean = false,
     val clipboardSuggestionEnabled: Boolean = true,
@@ -211,9 +210,16 @@ data class UserPreferences(
     val tier3CategoryBackoffUntil: Set<String> = emptySet(),
     val tier3SwipeStreak: Set<String> = emptySet(),
     val assistantPersonalContextEnabled: Boolean = false,
-    val personalizationBootstrapped: Boolean = false
+    val personalizationBootstrapped: Boolean = false,
+    // Account & EI Cloud Sync metadata (optional login; zero-login guest works offline)
+    val accountUid: String = "",
+    val accountEmail: String = "",
+    val lastEiSyncAtMs: Long = 0L,
+    val installId: String = ""
 ) {
     val allowSystemBackup: Boolean get() = includeInBackup
+    val isSignedIn: Boolean get() = accountUid.isNotBlank()
+    val accountScope: String get() = if (accountUid.isNotBlank()) "account:$accountUid" else "guest"
 
     fun tier3BackoffUntilMap(): Map<String, Long> =
         tier3CategoryBackoffUntil.mapNotNull { entry ->
@@ -322,7 +328,6 @@ class UserPreferencesRepository(
         val CUSTOM_SCHEDULE_MINUTE = intPreferencesKey("custom_schedule_minute")
 
         val SMART_REMINDER_PERSISTENCE = stringPreferencesKey("smart_reminder_persistence")
-        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val DELIVERED_SLOT_KEYS = stringSetPreferencesKey("delivered_slot_keys")
         val ACCESSIBILITY_CAPTURE_ENABLED = booleanPreferencesKey("accessibility_capture_enabled")
         val CLIPBOARD_SUGGESTION_ENABLED = booleanPreferencesKey("clipboard_suggestion_enabled")
@@ -399,6 +404,10 @@ class UserPreferencesRepository(
         val TIER3_SWIPE_STREAK = stringSetPreferencesKey("tier3_swipe_streak")
         val ASSISTANT_PERSONAL_CONTEXT_ENABLED = booleanPreferencesKey("assistant_personal_context_enabled")
         val PERSONALIZATION_BOOTSTRAPPED = booleanPreferencesKey("personalization_bootstrapped")
+        val ACCOUNT_UID = stringPreferencesKey("account_uid")
+        val ACCOUNT_EMAIL = stringPreferencesKey("account_email")
+        val LAST_EI_SYNC_AT_MS = longPreferencesKey("last_ei_sync_at_ms")
+        val EI_INSTALL_ID = stringPreferencesKey("ei_install_id")
     }
 
     val userPreferencesFlow: Flow<UserPreferences> = dataStore.data.map { preferences ->
@@ -504,7 +513,6 @@ class UserPreferencesRepository(
             SmartReminderPersistence.TWICE
         }
 
-        val geminiApiKey = preferences[PreferencesKeys.GEMINI_API_KEY] ?: ""
         val deliveredSlotKeys = preferences[PreferencesKeys.DELIVERED_SLOT_KEYS] ?: emptySet()
 
         val accessibilityCaptureEnabled = preferences[PreferencesKeys.ACCESSIBILITY_CAPTURE_ENABLED] ?: false
@@ -561,7 +569,6 @@ class UserPreferencesRepository(
             customScheduleHour = customScheduleHour,
             customScheduleMinute = customScheduleMinute,
             smartReminderPersistence = smartReminderPersistence,
-            geminiApiKey = geminiApiKey,
             deliveredSlotKeys = deliveredSlotKeys,
             accessibilityCaptureEnabled = accessibilityCaptureEnabled,
             clipboardSuggestionEnabled = clipboardSuggestionEnabled,
@@ -631,7 +638,11 @@ class UserPreferencesRepository(
             tier3CategoryBackoffUntil = preferences[PreferencesKeys.TIER3_CATEGORY_BACKOFF_UNTIL] ?: emptySet(),
             tier3SwipeStreak = preferences[PreferencesKeys.TIER3_SWIPE_STREAK] ?: emptySet(),
             assistantPersonalContextEnabled = preferences[PreferencesKeys.ASSISTANT_PERSONAL_CONTEXT_ENABLED] ?: false,
-            personalizationBootstrapped = preferences[PreferencesKeys.PERSONALIZATION_BOOTSTRAPPED] ?: false
+            personalizationBootstrapped = preferences[PreferencesKeys.PERSONALIZATION_BOOTSTRAPPED] ?: false,
+            accountUid = preferences[PreferencesKeys.ACCOUNT_UID] ?: "",
+            accountEmail = preferences[PreferencesKeys.ACCOUNT_EMAIL] ?: "",
+            lastEiSyncAtMs = preferences[PreferencesKeys.LAST_EI_SYNC_AT_MS] ?: 0L,
+            installId = preferences[PreferencesKeys.EI_INSTALL_ID] ?: ""
         )
     }
 
@@ -787,12 +798,6 @@ class UserPreferencesRepository(
     suspend fun setSmartReminderPersistence(persistence: SmartReminderPersistence) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.SMART_REMINDER_PERSISTENCE] = persistence.name
-        }
-    }
-
-    suspend fun setGeminiApiKey(apiKey: String) {
-        dataStore.edit { preferences ->
-            preferences[PreferencesKeys.GEMINI_API_KEY] = apiKey.trim()
         }
     }
 
@@ -1349,6 +1354,40 @@ class UserPreferencesRepository(
             if (preferences.contains(legacyPersonalizationEnabledKey)) {
                 preferences.remove(legacyPersonalizationEnabledKey)
             }
+        }
+    }
+
+    suspend fun getOrCreateInstallId(): String {
+        val current = userPreferencesFlow.first().installId.trim()
+        if (current.isNotEmpty()) return current
+        val generated = java.util.UUID.randomUUID().toString()
+        dataStore.edit { preferences ->
+            val existing = preferences[PreferencesKeys.EI_INSTALL_ID]?.trim().orEmpty()
+            if (existing.isEmpty()) {
+                preferences[PreferencesKeys.EI_INSTALL_ID] = generated
+            }
+        }
+        return userPreferencesFlow.first().installId.trim().ifEmpty { generated }
+    }
+
+    suspend fun setSignedInAccount(uid: String, email: String) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.ACCOUNT_UID] = uid.trim()
+            preferences[PreferencesKeys.ACCOUNT_EMAIL] = email.trim()
+        }
+    }
+
+    suspend fun clearSignedInAccount() {
+        dataStore.edit { preferences ->
+            preferences.remove(PreferencesKeys.ACCOUNT_UID)
+            preferences.remove(PreferencesKeys.ACCOUNT_EMAIL)
+            preferences.remove(PreferencesKeys.LAST_EI_SYNC_AT_MS)
+        }
+    }
+
+    suspend fun setLastEiSyncAtMs(timestampMs: Long) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.LAST_EI_SYNC_AT_MS] = timestampMs.coerceAtLeast(0L)
         }
     }
 }

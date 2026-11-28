@@ -23,7 +23,7 @@ sealed interface AiFailure {
     val userMessage: String
 
     data object NoApiKey : AiFailure {
-        override val userMessage: String = "No Gemini access key configured"
+        override val userMessage: String = "Assistant gateway unavailable right now"
     }
 
     data object Offline : AiFailure {
@@ -39,7 +39,7 @@ sealed interface AiFailure {
     }
 
     data class AuthError(val code: Int) : AiFailure {
-        override val userMessage: String = "Invalid access key or permission denied."
+        override val userMessage: String = "Session verification couldn't be completed right now."
     }
 
     data class ServerError(val code: Int, val details: String? = null) : AiFailure {

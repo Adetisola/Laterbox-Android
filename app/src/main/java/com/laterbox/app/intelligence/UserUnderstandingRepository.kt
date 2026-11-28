@@ -2,6 +2,7 @@ package com.laterbox.app.intelligence
 
 import com.laterbox.app.data.local.dao.IntelligenceDao
 import com.laterbox.app.data.local.dao.SavedLinkDao
+import com.laterbox.app.data.local.entity.CloudUserProfileCacheEntity
 import com.laterbox.app.data.local.entity.IntelligenceSignalEntity
 import com.laterbox.app.data.local.entity.IntelligenceSurfaceScope
 import com.laterbox.app.data.local.entity.SuggestionDismissalEntity
@@ -23,10 +24,9 @@ import kotlinx.coroutines.withContext
 import kotlin.math.pow
 
 /**
- * Always-on, local-first User Understanding repository managing [UserTasteFacetEntity],
- * [IntelligenceSignalEntity], [TitleFeedbackEntity], and [SuggestionDismissalEntity].
- *
- * Strictly local-only: zero network calls, zero Firestore sync, zero backend user profiles.
+ * Always-on, local-first hybrid User Understanding repository managing [UserTasteFacetEntity],
+ * [IntelligenceSignalEntity], [TitleFeedbackEntity], [SuggestionDismissalEntity], and
+ * synchronized [CloudUserProfileCacheEntity].
  */
 class UserUnderstandingRepository(
     private val intelligenceDao: IntelligenceDao,
@@ -38,6 +38,77 @@ class UserUnderstandingRepository(
     private val writeMutex = Mutex()
 
     fun observeAllFacets(): Flow<List<UserTasteFacetEntity>> = intelligenceDao.observeAllFacets()
+
+    fun observeCloudUserProfile(accountScope: String): Flow<CloudUserProfileCacheEntity?> =
+        intelligenceDao.observeCloudUserProfile(accountScope)
+
+    suspend fun getCloudUserProfile(accountScope: String): CloudUserProfileCacheEntity? =
+        withContext(Dispatchers.IO) { intelligenceDao.getCloudUserProfile(accountScope) }
+
+    suspend fun buildSeedProfileSnapshot(accountScope: String): CloudUserProfileDto =
+        withContext(Dispatchers.IO) {
+            CloudUserProfileDto.fromLocal(
+                scopeKey = accountScope,
+                facets = intelligenceDao.getAllFacetsSnapshot(),
+                feedback = intelligenceDao.getAllTitleFeedbackSnapshot(),
+                nowMs = nowMs()
+            )
+        }
+
+    suspend fun reconcileCloudProfile(
+        accountScope: String,
+        cloudProfile: CloudUserProfileDto,
+        syncedAtMs: Long = nowMs()
+    ) = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            intelligenceDao.upsertCloudUserProfile(
+                CloudUserProfileCacheEntity(
+                    accountScope = accountScope,
+                    profileVersion = cloudProfile.profileVersion,
+                    modelVersion = cloudProfile.modelVersion,
+                    summaryNarrative = cloudProfile.summaryNarrative,
+                    profileJson = cloudProfile.rawJson,
+                    updatedAtMs = cloudProfile.updatedAtMs,
+                    lastSyncedAtMs = syncedAtMs
+                )
+            )
+            // Merge cloud facets while respecting suppressed and newer local explicit choices
+            for (cloudFacet in cloudProfile.facets) {
+                if (!TopicExtractor.isSafeFacetLabel(cloudFacet.displayLabel)) continue
+                val existing = intelligenceDao.getFacetByKey(cloudFacet.facetKey)
+                val incomingEntity = cloudFacet.toRoomEntity()
+                if (existing == null) {
+                    intelligenceDao.upsertFacet(incomingEntity)
+                } else if (!existing.isSuppressedByUser) {
+                    val existingIsExplicit = existing.facetType == TasteFacetType.EXPLICIT_LIKE.name ||
+                        existing.facetType == TasteFacetType.EXPLICIT_DISLIKE.name
+                    val incomingIsExplicit = incomingEntity.facetType == TasteFacetType.EXPLICIT_LIKE.name ||
+                        incomingEntity.facetType == TasteFacetType.EXPLICIT_DISLIKE.name
+                    if (existingIsExplicit && !incomingIsExplicit) continue
+                    if (existingIsExplicit && existing.lastReinforcedAtMs > incomingEntity.lastReinforcedAtMs) continue
+                    if (incomingEntity.lastReinforcedAtMs >= existing.lastReinforcedAtMs || incomingEntity.score > existing.score) {
+                        intelligenceDao.upsertFacet(
+                            existing.copy(
+                                facetType = incomingEntity.facetType,
+                                score = maxOf(existing.score, incomingEntity.score),
+                                confidence = maxOf(existing.confidence, incomingEntity.confidence),
+                                lastReinforcedAtMs = maxOf(existing.lastReinforcedAtMs, incomingEntity.lastReinforcedAtMs),
+                                includeInAssistantContext = existing.includeInAssistantContext || incomingEntity.includeInAssistantContext,
+                                independentEvidenceCount = maxOf(existing.independentEvidenceCount, incomingEntity.independentEvidenceCount)
+                            )
+                        )
+                    }
+                }
+            }
+            // Reconcile explicit title feedback, preserving newer local explicit decisions
+            for (fb in cloudProfile.explicitTitleFeedback) {
+                val local = intelligenceDao.getTitleFeedback(fb.mediaKey, fb.compositeId.ifBlank { fb.mediaKey })
+                if (local == null || fb.updatedAtMs > local.updatedAtMs) {
+                    intelligenceDao.upsertTitleFeedback(fb.toRoomEntity())
+                }
+            }
+        }
+    }
 
     fun observeSignalCount(): Flow<Int> = intelligenceDao.observeSignalCount()
 

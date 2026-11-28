@@ -14,13 +14,17 @@ import com.laterbox.app.data.local.dao.IntelligenceDao
 import com.laterbox.app.data.local.dao.NotificationHistoryDao
 import com.laterbox.app.data.local.dao.SavedLinkDao
 import com.laterbox.app.data.local.entity.ActivityEventEntity
+import com.laterbox.app.data.local.entity.CachedRecommendationEntity
 import com.laterbox.app.data.local.entity.ChatConversationEntity
 import com.laterbox.app.data.local.entity.ChatMessageEntity
+import com.laterbox.app.data.local.entity.CloudUserProfileCacheEntity
 import com.laterbox.app.data.local.entity.CollectionEntity
 import com.laterbox.app.data.local.entity.IntelligenceSignalEntity
+import com.laterbox.app.data.local.entity.MediaContentProfileEntity
 import com.laterbox.app.data.local.entity.NotificationHistoryEntity
 import com.laterbox.app.data.local.entity.SavedLinkEntity
 import com.laterbox.app.data.local.entity.SuggestionDismissalEntity
+import com.laterbox.app.data.local.entity.SyncCheckpointEntity
 import com.laterbox.app.data.local.entity.TitleFeedbackEntity
 import com.laterbox.app.data.local.entity.UserTasteFacetEntity
 import com.laterbox.app.media.data.db.dao.DownloadPlaybackProgressDao
@@ -72,9 +76,13 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
         UserTasteFacetEntity::class,
         IntelligenceSignalEntity::class,
         TitleFeedbackEntity::class,
-        SuggestionDismissalEntity::class
+        SuggestionDismissalEntity::class,
+        CloudUserProfileCacheEntity::class,
+        MediaContentProfileEntity::class,
+        CachedRecommendationEntity::class,
+        SyncCheckpointEntity::class
     ],
-    version = 23,
+    version = 24,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -1160,6 +1168,99 @@ abstract class LaterboxDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `intelligence_signals` ADD COLUMN `event_id` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `intelligence_signals` ADD COLUMN `account_scope` TEXT NOT NULL DEFAULT 'guest'")
+                db.execSQL("ALTER TABLE `intelligence_signals` ADD COLUMN `sync_state` TEXT NOT NULL DEFAULT 'PENDING'")
+                db.execSQL("ALTER TABLE `intelligence_signals` ADD COLUMN `sync_attempts` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `intelligence_signals` ADD COLUMN `last_sync_error` TEXT")
+                db.execSQL("ALTER TABLE `intelligence_signals` ADD COLUMN `synced_at_ms` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `intelligence_signals` ADD COLUMN `source_surface` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `intelligence_signals` ADD COLUMN `metadata_json` TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL(
+                    "UPDATE `intelligence_signals` SET `event_id` = 'legacy-' || `id` || '-' || `created_at_ms` WHERE `event_id` = ''"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_intelligence_signals_event_id` ON `intelligence_signals` (`event_id`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_intelligence_signals_sync_state_created_at_ms` ON `intelligence_signals` (`sync_state`, `created_at_ms`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_intelligence_signals_account_scope` ON `intelligence_signals` (`account_scope`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ei_cloud_user_profiles` (
+                        `account_scope` TEXT NOT NULL,
+                        `profile_version` INTEGER NOT NULL,
+                        `model_version` TEXT NOT NULL,
+                        `summary_narrative` TEXT NOT NULL,
+                        `profile_json` TEXT NOT NULL,
+                        `updated_at_ms` INTEGER NOT NULL,
+                        `last_synced_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`account_scope`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ei_media_content_profiles` (
+                        `media_key` TEXT NOT NULL,
+                        `metadata_version` TEXT NOT NULL,
+                        `profile_version` INTEGER NOT NULL,
+                        `model_version` TEXT NOT NULL,
+                        `profile_json` TEXT NOT NULL,
+                        `updated_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`media_key`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ei_media_content_profiles_metadata_version` ON `ei_media_content_profiles` (`metadata_version`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ei_media_content_profiles_updated_at_ms` ON `ei_media_content_profiles` (`updated_at_ms`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ei_cached_recommendations` (
+                        `cache_key` TEXT NOT NULL,
+                        `account_scope` TEXT NOT NULL,
+                        `surface_key` TEXT NOT NULL,
+                        `profile_version` INTEGER NOT NULL,
+                        `payload_json` TEXT NOT NULL,
+                        `generated_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`cache_key`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ei_cached_recommendations_account_scope` ON `ei_cached_recommendations` (`account_scope`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ei_cached_recommendations_generated_at_ms` ON `ei_cached_recommendations` (`generated_at_ms`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ei_sync_checkpoints` (
+                        `account_scope` TEXT NOT NULL,
+                        `last_cursor_ms` INTEGER NOT NULL,
+                        `last_sync_attempt_ms` INTEGER NOT NULL,
+                        `last_sync_success_ms` INTEGER NOT NULL,
+                        `pending_tombstones_json` TEXT NOT NULL,
+                        PRIMARY KEY(`account_scope`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: LaterboxDatabase? = null
 
@@ -1192,7 +1293,8 @@ abstract class LaterboxDatabase : RoomDatabase() {
                         MIGRATION_19_20,
                         MIGRATION_20_21,
                         MIGRATION_21_22,
-                        MIGRATION_22_23
+                        MIGRATION_22_23,
+                        MIGRATION_23_24
                     )
                     .build()
                     .also { INSTANCE = it }

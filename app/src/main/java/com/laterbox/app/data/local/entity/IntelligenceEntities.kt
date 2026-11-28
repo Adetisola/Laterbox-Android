@@ -78,16 +78,23 @@ data class UserTasteFacetEntity(
 @Entity(
     tableName = "intelligence_signals",
     indices = [
+        Index(value = ["event_id"], unique = true),
         Index(value = ["created_at_ms"]),
         Index(value = ["signal_type"]),
         Index(value = ["surface_scope"]),
-        Index(value = ["is_media_cue"])
+        Index(value = ["is_media_cue"]),
+        Index(value = ["sync_state", "created_at_ms"]),
+        Index(value = ["account_scope"])
     ]
 )
 data class IntelligenceSignalEntity(
     @PrimaryKey(autoGenerate = true)
     @ColumnInfo(name = "id")
     val id: Long = 0L,
+    @ColumnInfo(name = "event_id", defaultValue = "")
+    val eventId: String = java.util.UUID.randomUUID().toString(),
+    @ColumnInfo(name = "account_scope", defaultValue = "guest")
+    val accountScope: String = "guest",
     @ColumnInfo(name = "signal_type")
     val signalType: String,
     @ColumnInfo(name = "surface_scope")
@@ -101,7 +108,19 @@ data class IntelligenceSignalEntity(
     @ColumnInfo(name = "strength", defaultValue = "1.0")
     val strength: Double = 1.0,
     @ColumnInfo(name = "created_at_ms")
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    @ColumnInfo(name = "sync_state", defaultValue = "PENDING")
+    val syncState: String = "PENDING",
+    @ColumnInfo(name = "sync_attempts", defaultValue = "0")
+    val syncAttempts: Int = 0,
+    @ColumnInfo(name = "last_sync_error")
+    val lastSyncError: String? = null,
+    @ColumnInfo(name = "synced_at_ms", defaultValue = "0")
+    val syncedAtMs: Long = 0L,
+    @ColumnInfo(name = "source_surface", defaultValue = "")
+    val sourceSurface: String = "",
+    @ColumnInfo(name = "metadata_json", defaultValue = "{}")
+    val metadataJson: String = "{}"
 )
 
 @Entity(
@@ -160,4 +179,88 @@ data class SuggestionDismissalEntity(
     val dismissedAtMs: Long,
     @ColumnInfo(name = "suppress_until_ms")
     val suppressUntilMs: Long? = null
+)
+
+@Entity(
+    tableName = "ei_cloud_user_profiles"
+)
+data class CloudUserProfileCacheEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "account_scope")
+    val accountScope: String,
+    @ColumnInfo(name = "profile_version")
+    val profileVersion: Int,
+    @ColumnInfo(name = "model_version")
+    val modelVersion: String,
+    @ColumnInfo(name = "summary_narrative")
+    val summaryNarrative: String,
+    @ColumnInfo(name = "profile_json")
+    val profileJson: String,
+    @ColumnInfo(name = "updated_at_ms")
+    val updatedAtMs: Long,
+    @ColumnInfo(name = "last_synced_at_ms")
+    val lastSyncedAtMs: Long
+)
+
+@Entity(
+    tableName = "ei_media_content_profiles",
+    indices = [
+        Index(value = ["metadata_version"]),
+        Index(value = ["updated_at_ms"])
+    ]
+)
+data class MediaContentProfileEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "media_key")
+    val mediaKey: String,
+    @ColumnInfo(name = "metadata_version")
+    val metadataVersion: String,
+    @ColumnInfo(name = "profile_version")
+    val profileVersion: Int,
+    @ColumnInfo(name = "model_version")
+    val modelVersion: String,
+    @ColumnInfo(name = "profile_json")
+    val profileJson: String,
+    @ColumnInfo(name = "updated_at_ms")
+    val updatedAtMs: Long
+)
+
+@Entity(
+    tableName = "ei_cached_recommendations",
+    indices = [
+        Index(value = ["account_scope"]),
+        Index(value = ["generated_at_ms"])
+    ]
+)
+data class CachedRecommendationEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "cache_key")
+    val cacheKey: String,
+    @ColumnInfo(name = "account_scope")
+    val accountScope: String,
+    @ColumnInfo(name = "surface_key")
+    val surfaceKey: String,
+    @ColumnInfo(name = "profile_version")
+    val profileVersion: Int,
+    @ColumnInfo(name = "payload_json")
+    val payloadJson: String,
+    @ColumnInfo(name = "generated_at_ms")
+    val generatedAtMs: Long
+)
+
+@Entity(
+    tableName = "ei_sync_checkpoints"
+)
+data class SyncCheckpointEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "account_scope")
+    val accountScope: String,
+    @ColumnInfo(name = "last_cursor_ms")
+    val lastCursorMs: Long = 0L,
+    @ColumnInfo(name = "last_sync_attempt_ms")
+    val lastSyncAttemptMs: Long = 0L,
+    @ColumnInfo(name = "last_sync_success_ms")
+    val lastSyncSuccessMs: Long = 0L,
+    @ColumnInfo(name = "pending_tombstones_json")
+    val pendingTombstonesJson: String = "[]"
 )

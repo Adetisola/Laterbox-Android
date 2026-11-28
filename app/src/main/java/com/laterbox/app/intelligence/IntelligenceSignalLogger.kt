@@ -11,24 +11,39 @@ import com.laterbox.app.domain.model.SavedLink
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.reminders.NotificationCategory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
- * Always-on, privacy-safe on-device signal logger for the Experience Intelligence Layer.
+ * Always-on, privacy-safe hybrid signal logger for the Experience Intelligence Layer.
  *
  * Enforces strict media-only Inbox -> Movies cross-signal isolation, sensitive-topic filtering,
  * sanitized provenance/target keys (zero plaintext search queries or collection names),
- * and distinct behavioral signal semantics.
+ * distinct behavioral signal semantics, and queued PENDING delivery to Cloud EI 2.0.
  */
 class IntelligenceSignalLogger(
     private val intelligenceDao: IntelligenceDao,
     private val userUnderstandingRepository: UserUnderstandingRepository,
-    @Suppress("UNUSED_PARAMETER") private val userPreferencesRepository: UserPreferencesRepository,
+    private val userPreferencesRepository: UserPreferencesRepository,
     private val isIntelligenceEnabled: () -> Boolean = { true },
-    private val nowMs: () -> Long = { System.currentTimeMillis() }
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val onSignalLogged: (() -> Unit)? = null
 ) {
 
     private fun isActive(): Boolean = isIntelligenceEnabled()
+
+    private suspend fun insertScopedSignal(signal: IntelligenceSignalEntity) {
+        val scope = runCatching { userPreferencesRepository.userPreferencesFlow.first().accountScope }
+            .getOrDefault("guest")
+        val normalized = signal.copy(
+            eventId = signal.eventId.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
+            accountScope = scope,
+            syncState = "PENDING",
+            sourceSurface = signal.sourceSurface.ifBlank { signal.surfaceScope.lowercase() }
+        )
+        intelligenceDao.insertSignal(normalized)
+        runCatching { onSignalLogged?.invoke() }
+    }
 
     suspend fun logTitleFeedback(item: MovieTitleSummary, reaction: TitleReaction?) {
         if (!isActive()) return
@@ -41,7 +56,7 @@ class IntelligenceSignalLogger(
                 val facets = TopicExtractor.extractMediaFacets(item)
                 val signalType = if (reaction == TitleReaction.LIKE) SIGNAL_TITLE_LIKE else SIGNAL_TITLE_DISLIKE
                 val strength = if (reaction == TitleReaction.LIKE) 1.0 else -1.0
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = signalType,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -84,7 +99,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_DETAIL_OPEN,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -119,7 +134,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_PLAYBACK_START,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -154,7 +169,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_EARLY_PLAYBACK_EXIT,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -177,7 +192,7 @@ class IntelligenceSignalLogger(
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
                 val topicsCsv = facets.joinToString(",") { it.facetKey }
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = if (added) SIGNAL_WATCHLIST_ADD else SIGNAL_WATCHLIST_REMOVE,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -215,7 +230,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = if (added) SIGNAL_REMINDER_SET else SIGNAL_REMINDER_REMOVE,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -257,7 +272,7 @@ class IntelligenceSignalLogger(
                     title = link.title,
                     description = link.description
                 )
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = if (added) SIGNAL_REMINDER_SET else SIGNAL_REMINDER_REMOVE,
                         surfaceScope = IntelligenceSurfaceScope.LIBRARY.name,
@@ -293,7 +308,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = if (removed) SIGNAL_MOVIE_DOWNLOAD_REMOVE else SIGNAL_MOVIE_DOWNLOAD,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -330,7 +345,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_TITLE_SHARE,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -393,7 +408,7 @@ class IntelligenceSignalLogger(
                     SIGNAL_MANUAL_WATCHED -> 0.28
                     else -> 0.14
                 }
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = signalType,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -443,7 +458,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_CONTINUE_WATCHING_REMOVE,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -465,7 +480,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_MOVIE_HIDE,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -487,7 +502,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = if (muted) SIGNAL_SERIES_MUTE else SIGNAL_SERIES_UNMUTE,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -509,7 +524,7 @@ class IntelligenceSignalLogger(
             withContext(Dispatchers.IO) {
                 val ts = nowMs()
                 val facets = TopicExtractor.extractMediaFacets(item)
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_COLLECTION_ADD,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
@@ -594,7 +609,7 @@ class IntelligenceSignalLogger(
                 if (signalFacets.isEmpty() && !mediaCue.isExplicitMediaCue) return@withContext
 
                 val distinctFacets = signalFacets.distinctBy { it.facetKey }
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_LINK_SAVE,
                         surfaceScope = if (mediaCue.isExplicitMediaCue) {
@@ -657,7 +672,7 @@ class IntelligenceSignalLogger(
                 )
                 if (topics.isEmpty() && !mediaCue.isExplicitMediaCue) return@withContext
 
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_LINK_READ,
                         surfaceScope = IntelligenceSurfaceScope.LIBRARY.name,
@@ -723,7 +738,7 @@ class IntelligenceSignalLogger(
 
                 if (allFacets.isEmpty() && !mediaCue.isExplicitMediaCue) return@withContext
 
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_COLLECTION_ADD,
                         surfaceScope = if (mediaCue.isExplicitMediaCue) {
@@ -778,7 +793,7 @@ class IntelligenceSignalLogger(
 
                 val safeTarget = TopicExtractor.safeSearchTargetKey(surfaceScope, clean, combined)
                 val isMediaSearch = surfaceScope == IntelligenceSurfaceScope.MOVIES && combined.isNotEmpty()
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_SEARCH,
                         surfaceScope = surfaceScope.name,
@@ -810,7 +825,7 @@ class IntelligenceSignalLogger(
         if (!isActive()) return
         runCatching {
             withContext(Dispatchers.IO) {
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_NOTIFICATION_OPENED,
                         surfaceScope = categorySurface(category).name,
@@ -829,7 +844,7 @@ class IntelligenceSignalLogger(
         if (!isActive()) return
         runCatching {
             withContext(Dispatchers.IO) {
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_NOTIFICATION_DISMISSED,
                         surfaceScope = categorySurface(category).name,
@@ -856,7 +871,7 @@ class IntelligenceSignalLogger(
                     title = link.title,
                     description = link.description
                 )
-                intelligenceDao.insertSignal(
+                insertScopedSignal(
                     IntelligenceSignalEntity(
                         signalType = if (opened) SIGNAL_RESURFACE_OPENED else SIGNAL_RESURFACE_DISMISSED,
                         surfaceScope = IntelligenceSurfaceScope.LIBRARY.name,

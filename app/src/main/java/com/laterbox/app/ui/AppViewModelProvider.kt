@@ -105,7 +105,10 @@ object AppViewModelProvider {
                 authHeaderProvider = { forceRefresh -> app.container.getBackendAuthHeader(forceRefresh) },
                 moviesRepository = app.container.moviesRepository,
                 appStorageManager = app.container.appStorageManager,
-                userUnderstandingRepository = app.container.userUnderstandingRepository
+                userUnderstandingRepository = app.container.userUnderstandingRepository,
+                backendAiClient = app.container.backendAiClient,
+                accountManager = app.container.accountManager,
+                eiSyncCoordinator = app.container.eiSyncCoordinator
             )
         }
         initializer {
@@ -146,7 +149,8 @@ object AppViewModelProvider {
                 collectionRepository = app.container.collectionRepository,
                 computeDispatcher = kotlinx.coroutines.Dispatchers.Default,
                 userUnderstandingRepository = app.container.userUnderstandingRepository,
-                remoteConfigManager = app.container.remoteConfigManager
+                remoteConfigManager = app.container.remoteConfigManager,
+                hybridRecommendationCoordinator = app.container.hybridRecommendationCoordinator
             )
         }
         initializer {
@@ -166,7 +170,8 @@ object AppViewModelProvider {
                 reminderScheduler = app.container.reminderScheduler,
                 mediaRepository = app.container.mediaRepository,
                 computeDispatcher = kotlinx.coroutines.Dispatchers.Default,
-                userUnderstandingRepository = app.container.userUnderstandingRepository
+                userUnderstandingRepository = app.container.userUnderstandingRepository,
+                hybridRecommendationCoordinator = app.container.hybridRecommendationCoordinator
             )
         }
         initializer {

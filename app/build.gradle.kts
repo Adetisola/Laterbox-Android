@@ -50,9 +50,6 @@ fun resolveProjectConfigValue(project: Project, keys: List<String>): String {
     return ""
 }
 
-fun resolveGeminiApiKey(project: Project): String =
-    resolveProjectConfigValue(project, listOf("GEMINI_API_KEY", "gemini.api.key"))
-
 fun normalizeMovieBoxUrlForBuildConfig(rawUrl: String): String {
     val trimmed = rawUrl.trim()
     if (trimmed.isBlank()) return ""
@@ -78,9 +75,6 @@ android {
         targetSdk = 35
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 87
         versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.87"
-
-        val embeddedKey = resolveGeminiApiKey(project)
-        buildConfigField("String", "EMBEDDED_GEMINI_API_KEY", "\"${escapeBuildConfigString(embeddedKey)}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -268,9 +262,8 @@ dependencies {
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
 
-    // Firebase & Generative AI Logic (Google AI Studio backend)
+    // Firebase Auth & App Check (all Generative AI calls route through Laterbox Backend Model Gateway)
     implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.ai)
     implementation(libs.firebase.auth)
     implementation(libs.firebase.appcheck.playintegrity)
     implementation(libs.firebase.appcheck.debug)

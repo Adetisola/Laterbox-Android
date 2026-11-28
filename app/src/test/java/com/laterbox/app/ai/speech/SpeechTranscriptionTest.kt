@@ -1,6 +1,7 @@
 package com.laterbox.app.ai.speech
 
 import com.laterbox.app.ai.AiFailure
+import com.laterbox.app.ai.LaterboxBackendAiClient
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -44,50 +45,32 @@ class SpeechTranscriptionTest {
     }
 
     @Test
-    fun geminiTranscribeClient_usesGemini35TranscribeFilesAndInteractionsApi() = runTest {
+    fun geminiTranscribeClient_routesAudioThroughBackendGatewayEndpoint() = runTest {
         val baseUrl = server.url("").toString().trimEnd('/')
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
-                .addHeader("X-Goog-Upload-URL", "$baseUrl/upload/v1beta/files?upload_id=u1")
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"text":"Find my Kotlin videos","model":"gemini-3.5-transcribe","source":"gateway"}""")
         )
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"file":{"name":"files/audio123","uri":"https://generativelanguage.googleapis.com/v1beta/files/audio123"}}"""
-            )
-        )
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"outputs":[{"text":"Find my Kotlin videos"}]}"""
-            )
-        )
-        server.enqueue(MockResponse().setResponseCode(200)) // DELETE remote file
 
-        val client = GeminiTranscribeClient(rootUrl = baseUrl, timeoutMs = 10_000L)
-        val result = client.transcribe(RecordedAudio(tempFile, "audio/mp4", 1_500L), "AIzaTestKey1234567890")
+        val backendClient = LaterboxBackendAiClient(
+            baseUrlProvider = { baseUrl },
+            appCheckTokenProvider = { "app-check-stt" }
+        )
+        val client = GeminiTranscribeClient(backendClient)
+        val result = client.transcribe(RecordedAudio(tempFile, "audio/mp4", 1_500L))
 
         assertTrue("Expected Success, got $result", result is TranscribeResult.Success)
         assertEquals("Find my Kotlin videos", (result as TranscribeResult.Success).text)
 
-        val r1 = server.takeRequest()
-        assertEquals("POST", r1.method)
-        assertEquals("/upload/v1beta/files", r1.path)
-        assertEquals("AIzaTestKey1234567890", r1.getHeader("x-goog-api-key"))
-
-        val r2 = server.takeRequest()
-        assertEquals("/upload/v1beta/files?upload_id=u1", r2.path)
-
-        val r3 = server.takeRequest()
-        assertEquals("/v1beta/interactions", r3.path)
-        val json = JSONObject(r3.body.readUtf8())
-        assertEquals("gemini-3.5-transcribe", json.getString("model"))
-        assertEquals("audio", json.getJSONArray("input").getJSONObject(0).getString("type"))
-        assertEquals("audio/mp4", json.getJSONArray("input").getJSONObject(0).getString("mime_type"))
-        assertEquals("smart", json.getJSONObject("generation_config").getJSONObject("transcription_config").getString("mode"))
-
-        val r4 = server.takeRequest()
-        assertEquals("DELETE", r4.method)
-        assertEquals("/v1beta/files/audio123", r4.path)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/ai/v1/transcribe", req.path)
+        assertEquals("app-check-stt", req.getHeader("X-Firebase-AppCheck"))
+        val json = JSONObject(req.body.readUtf8())
+        assertEquals("audio/mp4", json.getString("mimeType"))
+        assertTrue(json.getString("audioBase64").isNotBlank())
     }
 
     @Test
@@ -109,8 +92,7 @@ class SpeechTranscriptionTest {
             val coordinator = SpeechTranscriptionCoordinator(
                 recorder = recorder,
                 gemini = object : GeminiSpeechTranscriber {
-                    override suspend fun transcribe(audio: RecordedAudio, customApiKey: String?) =
-                        TranscribeResult.Failure(failure)
+                    override suspend fun transcribe(audio: RecordedAudio) = TranscribeResult.Failure(failure)
                 },
                 fallback = object : AndroidFallbackRecognizer {
                     override suspend fun recognize(): String {
@@ -119,7 +101,6 @@ class SpeechTranscriptionTest {
                     }
                 },
                 scope = this,
-                apiKeyProvider = { "AIzaTest" },
                 badgeVisibleMs = 2_000L
             )
 
@@ -134,7 +115,6 @@ class SpeechTranscriptionTest {
             assertFalse("Temp audio file must be cleaned up", audioFile.exists())
             assertEquals("Using Android speech recognition", coordinator.state.value.statusLabel)
 
-            // Badge stays visible until notice window elapses
             advanceTimeBy(1_500L)
             assertTrue(coordinator.state.value.fallbackBadgeVisible)
             advanceTimeBy(1_000L)
@@ -152,19 +132,18 @@ class SpeechTranscriptionTest {
         val coordinator = SpeechTranscriptionCoordinator(
             recorder = FakeRecorder(RecordedAudio(shortFile, "audio/mp4", 120L)),
             gemini = object : GeminiSpeechTranscriber {
-                override suspend fun transcribe(audio: RecordedAudio, customApiKey: String?): TranscribeResult {
+                override suspend fun transcribe(audio: RecordedAudio): TranscribeResult {
                     geminiCalled = true
                     return TranscribeResult.Success("x")
                 }
             },
             fallback = object : AndroidFallbackRecognizer {
-                override suspend fun recognize(): String? {
+                override suspend fun recognize(): String {
                     fallbackCalled = true
                     return "should not happen"
                 }
             },
-            scope = this,
-            apiKeyProvider = { "AIzaTest" }
+            scope = this
         )
 
         coordinator.startRecording()
@@ -178,13 +157,12 @@ class SpeechTranscriptionTest {
         val c2 = SpeechTranscriptionCoordinator(
             recorder = FakeRecorder(RecordedAudio(cancelFile, "audio/mp4", 2_000L)),
             gemini = object : GeminiSpeechTranscriber {
-                override suspend fun transcribe(audio: RecordedAudio, customApiKey: String?) = TranscribeResult.Success("x")
+                override suspend fun transcribe(audio: RecordedAudio) = TranscribeResult.Success("x")
             },
             fallback = object : AndroidFallbackRecognizer {
                 override suspend fun recognize() = "x"
             },
-            scope = this,
-            apiKeyProvider = { "AIzaTest" }
+            scope = this
         )
         c2.startRecording()
         c2.cancel()
@@ -194,45 +172,18 @@ class SpeechTranscriptionTest {
     }
 
     @Test
-    fun geminiTranscribeClient_fallsBackToFlashLiteInlineOnFreeTierEmptyOr429() = runTest {
+    fun geminiTranscribeClient_maps429ToRateLimited() = runTest {
         val baseUrl = server.url("").toString().trimEnd('/')
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .addHeader("X-Goog-Upload-URL", "$baseUrl/upload/v1beta/files?upload_id=u2")
-        )
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"file":{"name":"files/audio456","uri":"https://generativelanguage.googleapis.com/v1beta/files/audio456","state":"ACTIVE"}}"""
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"detail":"quota"}"""))
+
+        val client = GeminiTranscribeClient(
+            LaterboxBackendAiClient(
+                baseUrlProvider = { baseUrl },
+                appCheckTokenProvider = { "app-check-stt" }
             )
         )
-        // Primary gemini-3.5-transcribe returns empty HTTP 200 (known free-tier quirk)
-        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"outputs":[]}"""))
-        // Secondary gemini-flash-lite-latest inline :generateContent succeeds
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"candidates":[{"content":{"parts":[{"text":"Save this Kotlin article"}]}}]}"""
-            )
-        )
-        // Remote Files API cleanup still runs
-        server.enqueue(MockResponse().setResponseCode(200))
-
-        val client = GeminiTranscribeClient(rootUrl = baseUrl, timeoutMs = 10_000L)
-        val result = client.transcribe(RecordedAudio(tempFile, "audio/mp4", 1_500L), "AIzaTestKey1234567890")
-
-        assertTrue("Expected Success, got $result", result is TranscribeResult.Success)
-        assertEquals("Save this Kotlin article", (result as TranscribeResult.Success).text)
-
-        server.takeRequest() // start
-        server.takeRequest() // upload
-        server.takeRequest() // interactions
-        val flashReq = server.takeRequest()
-        assertEquals("/v1beta/models/gemini-flash-lite-latest:generateContent", flashReq.path)
-        val flashBody = JSONObject(flashReq.body.readUtf8())
-        val parts = flashBody.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
-        assertTrue(parts.getJSONObject(1).has("inline_data"))
-        val delReq = server.takeRequest()
-        assertEquals("DELETE", delReq.method)
+        val result = client.transcribe(RecordedAudio(tempFile, "audio/mp4", 1_500L))
+        assertEquals(TranscribeResult.Failure(AiFailure.RateLimited(429)), result)
     }
 
     @Test
@@ -253,22 +204,19 @@ class SpeechTranscriptionTest {
             override fun cancel() { isRecording = false }
         }
 
-        // 1. Offline pre-flight: skips MediaRecorder and immediately invokes live Android fallback
         var online = false
         var fallbackAvailable = true
         var delivered: String? = null
         val offlineCoordinator = SpeechTranscriptionCoordinator(
             recorder = countingRecorder,
             gemini = object : GeminiSpeechTranscriber {
-                override suspend fun transcribe(audio: RecordedAudio, customApiKey: String?) =
-                    TranscribeResult.Success("unused")
+                override suspend fun transcribe(audio: RecordedAudio) = TranscribeResult.Success("unused")
             },
             fallback = object : AndroidFallbackRecognizer {
                 override fun isAvailable(): Boolean = fallbackAvailable
                 override suspend fun recognize(): String = "Live Android dictation"
             },
             scope = this,
-            apiKeyProvider = { "AIzaTest" },
             isNetworkAvailable = { online },
             badgeVisibleMs = 2_000L
         )
@@ -280,14 +228,12 @@ class SpeechTranscriptionTest {
         assertTrue(offlineCoordinator.state.value.fallbackBadgeVisible)
         advanceTimeBy(2_500L)
 
-        // 2. Offline + no Android recognizer: surfaces error immediately without recording
         fallbackAvailable = false
         offlineCoordinator.startDictation {}
         runCurrent()
         assertEquals(0, recorderStarts)
         assertEquals(SpeechStatus.ERROR, offlineCoordinator.state.value.status)
 
-        // 3. After Gemini 429 cooldown activates, next startDictation skips recorder and routes to Android
         online = true
         fallbackAvailable = true
         var clock = 1_000L
@@ -295,7 +241,7 @@ class SpeechTranscriptionTest {
         val cooldownCoordinator = SpeechTranscriptionCoordinator(
             recorder = countingRecorder,
             gemini = object : GeminiSpeechTranscriber {
-                override suspend fun transcribe(audio: RecordedAudio, customApiKey: String?) =
+                override suspend fun transcribe(audio: RecordedAudio) =
                     TranscribeResult.Failure(AiFailure.RateLimited(429))
             },
             fallback = object : AndroidFallbackRecognizer {
@@ -303,7 +249,6 @@ class SpeechTranscriptionTest {
                 override suspend fun recognize(): String = "Direct fallback during cooldown"
             },
             scope = this,
-            apiKeyProvider = { "AIzaTest" },
             isNetworkAvailable = { true },
             nowMs = { clock },
             rateLimitCooldownMs = 60_000L,
@@ -311,13 +256,12 @@ class SpeechTranscriptionTest {
         )
         cooldownCoordinator.startDictation { deliveredAfterCooldown = it }
         runCurrent()
-        assertEquals(1, recorderStarts) // First tap recorded normally
+        assertEquals(1, recorderStarts)
         cooldownCoordinator.stopAndTranscribe()
         runCurrent()
         assertEquals("Direct fallback during cooldown", deliveredAfterCooldown)
         advanceTimeBy(1_500L)
 
-        // Tap mic again within 60s cooldown -> must skip recorder and run live fallback immediately
         clock += 5_000L
         deliveredAfterCooldown = null
         cooldownCoordinator.startDictation { deliveredAfterCooldown = it }

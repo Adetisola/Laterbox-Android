@@ -250,4 +250,16 @@ interface SavedLinkDao {
         LIMIT 1
     """)
     suspend fun getLatestUnreadLink(): SavedLinkWithCollection?
+
+    @Query("SELECT * FROM saved_links ORDER BY updated_at DESC")
+    suspend fun getAllLinksSnapshot(): List<SavedLinkEntity>
+
+    @Query("SELECT * FROM link_collection_cross_ref")
+    suspend fun getAllLinkCollectionCrossRefs(): List<LinkCollectionCrossRef>
+
+    @Query("DELETE FROM link_collection_cross_ref")
+    suspend fun clearAllLinkCollectionCrossRefs()
+
+    @Query("DELETE FROM saved_links")
+    suspend fun clearAllLinks()
 }

@@ -61,7 +61,10 @@ class SettingsViewModel(
     private val authHeaderProvider: (suspend (Boolean) -> Pair<String, String>?)? = null,
     private val moviesRepository: MoviesRepository? = null,
     private val appStorageManager: com.laterbox.app.storage.AppStorageManager? = null,
-    private val userUnderstandingRepository: com.laterbox.app.intelligence.UserUnderstandingRepository? = null
+    private val userUnderstandingRepository: com.laterbox.app.intelligence.UserUnderstandingRepository? = null,
+    private val backendAiClient: com.laterbox.app.ai.LaterboxBackendAiClient? = null,
+    private val accountManager: com.laterbox.app.auth.LaterboxAccountManager? = null,
+    private val eiSyncCoordinator: com.laterbox.app.intelligence.EiSyncCoordinator? = null
 ) : ViewModel() {
 
     private val runtimeManager: com.laterbox.app.media.data.adapters.ytdlp.YtDlpRuntimeManager? =
@@ -90,6 +93,83 @@ class SettingsViewModel(
 
     private val _localMetrics = MutableStateFlow<com.laterbox.app.diagnostics.LocalLibraryMetrics?>(null)
     val localMetrics: StateFlow<com.laterbox.app.diagnostics.LocalLibraryMetrics?> = _localMetrics.asStateFlow()
+
+    val accountSessionState: StateFlow<com.laterbox.app.auth.AccountSessionState> =
+        accountManager?.state ?: MutableStateFlow(com.laterbox.app.auth.AccountSessionState()).asStateFlow()
+
+    private val _accountActionBusy = MutableStateFlow(false)
+    val accountActionBusy: StateFlow<Boolean> = _accountActionBusy.asStateFlow()
+
+    fun refreshAccountSession() {
+        val mgr = accountManager ?: return
+        viewModelScope.launch {
+            runCatching { mgr.refreshSessionFromStorage() }
+        }
+    }
+
+    fun signInWithEmail(email: String, password: String, onComplete: (Boolean) -> Unit = {}) {
+        val mgr = accountManager ?: return
+        viewModelScope.launch {
+            _accountActionBusy.value = true
+            val res = runCatching { mgr.signInWithEmail(email, password) }
+                .getOrElse { Result.failure(it) }
+            _accountActionBusy.value = false
+            onComplete(res.isSuccess)
+        }
+    }
+
+    fun createAccountWithEmail(email: String, password: String, onComplete: (Boolean) -> Unit = {}) {
+        val mgr = accountManager ?: return
+        viewModelScope.launch {
+            _accountActionBusy.value = true
+            val res = runCatching { mgr.createAccountWithEmail(email, password) }
+                .getOrElse { Result.failure(it) }
+            _accountActionBusy.value = false
+            onComplete(res.isSuccess)
+        }
+    }
+
+    fun sendPasswordReset(email: String) {
+        val mgr = accountManager ?: return
+        viewModelScope.launch {
+            _accountActionBusy.value = true
+            runCatching { mgr.sendPasswordReset(email) }
+            _accountActionBusy.value = false
+        }
+    }
+
+    fun syncAccountNow() {
+        val mgr = accountManager
+        val sync = eiSyncCoordinator ?: return
+        viewModelScope.launch {
+            _accountActionBusy.value = true
+            runCatching { sync.syncSignedInAccountNow() }
+            runCatching { mgr?.refreshSessionFromStorage() }
+            _accountActionBusy.value = false
+        }
+    }
+
+    fun signOutAndIsolate() {
+        val mgr = accountManager ?: return
+        viewModelScope.launch {
+            _accountActionBusy.value = true
+            runCatching { mgr.signOutAndIsolate() }
+            _accountActionBusy.value = false
+        }
+    }
+
+    fun deleteCloudEiData() {
+        val mgr = accountManager ?: return
+        viewModelScope.launch {
+            _accountActionBusy.value = true
+            runCatching { mgr.deleteCloudEiData() }
+            _accountActionBusy.value = false
+        }
+    }
+
+    fun clearAccountMessages() {
+        accountManager?.clearMessages()
+    }
 
     fun refreshLocalMetrics() {
         viewModelScope.launch {
@@ -282,18 +362,12 @@ class SettingsViewModel(
         }
     }
 
-    fun setGeminiApiKey(apiKey: String) {
-        viewModelScope.launch {
-            userPreferencesRepository.setGeminiApiKey(apiKey)
-            _aiConnectionStatus.value = null
-        }
-    }
-
     fun testAiConnection() {
         viewModelScope.launch {
             _aiConnectionStatus.value = Pair(false, "Testing connection...")
-            val currentKey = preferences.value.geminiApiKey
-            val result = SmartDigestEngine.testGeminiApi(currentKey)
+            val client = backendAiClient
+                ?: (appContext?.applicationContext as? com.laterbox.app.LaterboxApplication)?.container?.backendAiClient
+            val result = SmartDigestEngine.testGatewayConnection(client)
             _aiConnectionStatus.value = result
         }
     }
@@ -315,11 +389,13 @@ class SettingsViewModel(
                 createdAt = System.currentTimeMillis() - (3 * 24 * 60 * 60 * 1000L)
             )
 
+        val client = backendAiClient
+            ?: (ctx.applicationContext as? com.laterbox.app.LaterboxApplication)?.container?.backendAiClient
         val result = SmartDigestEngine.generateDigestCopy(
             link = targetLink,
             userName = currentPrefs.userName.ifBlank { null },
             origin = ReminderOrigin.SMART_DIGEST,
-            customApiKey = currentPrefs.geminiApiKey.ifBlank { null }
+            backendAiClient = client
         )
 
         return when (result) {

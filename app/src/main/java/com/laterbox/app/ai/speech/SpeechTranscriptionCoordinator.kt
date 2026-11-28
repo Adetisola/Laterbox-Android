@@ -1,7 +1,6 @@
 package com.laterbox.app.ai.speech
 
 import com.laterbox.app.ai.AiFailure
-import com.laterbox.app.ai.GeminiClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,7 +19,7 @@ data class ComposerSpeechUiState(
     val message: String? = null
 ) {
     val statusLabel: String? get() = when (status) {
-        SpeechStatus.TRANSCRIBING_GEMINI -> "Transcribing with Gemini"
+        SpeechStatus.TRANSCRIBING_GEMINI -> "Transcribing voice note"
         SpeechStatus.TRANSCRIBING_FALLBACK -> "Listening with Android speech recognition"
         else -> if (fallbackBadgeVisible) "Using Android speech recognition" else null
     }
@@ -28,7 +27,7 @@ data class ComposerSpeechUiState(
 }
 
 /**
- * Orchestrates pre-flight -> record -> Gemini transcription -> automatic Android fallback.
+ * Orchestrates pre-flight -> record -> backend gateway transcription -> automatic Android fallback.
  * Never auto-sends; the transcript is delivered through [onTranscript] for insertion into a draft.
  */
 class SpeechTranscriptionCoordinator(
@@ -36,7 +35,7 @@ class SpeechTranscriptionCoordinator(
     private val gemini: GeminiSpeechTranscriber,
     private val fallback: AndroidFallbackRecognizer,
     private val scope: CoroutineScope,
-    private val apiKeyProvider: suspend () -> String?,
+    private val isGatewayAvailable: suspend () -> Boolean = { true },
     private val isNetworkAvailable: () -> Boolean = { true },
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val minDurationMs: Long = 350L,
@@ -50,13 +49,13 @@ class SpeechTranscriptionCoordinator(
     private var workJob: Job? = null
     private var badgeJob: Job? = null
     private var isStarting = false
-    private var geminiCooldownUntilMs = 0L
+    private var gatewayCooldownUntilMs = 0L
     private var activeTranscriptCallback: ((String) -> Unit)? = null
 
     /**
-     * Pre-flights Gemini availability (API key, connectivity, rate-limit cooldown) before starting
-     * microphone recording. If Gemini cannot run, routes straight to live Android SpeechRecognizer
-     * instead of recording audio that Android's recognizer cannot consume.
+     * Pre-flights gateway availability (connectivity, service flag, rate-limit cooldown) before
+     * starting microphone recording. If cloud transcription cannot run, routes straight to live
+     * Android SpeechRecognizer instead of recording audio that Android's recognizer cannot consume.
      */
     fun startDictation(onTranscript: (String) -> Unit) {
         if (_state.value.isBusy || isStarting) return
@@ -65,18 +64,18 @@ class SpeechTranscriptionCoordinator(
         workJob?.cancel()
         workJob = scope.launch {
             try {
-                val resolvedKey = GeminiClient.resolveApiKey(apiKeyProvider())
+                val gatewayReady = runCatching { isGatewayAvailable() }.getOrDefault(false)
                 val online = isNetworkAvailable()
-                val inCooldown = nowMs() < geminiCooldownUntilMs
-                if (resolvedKey != null && online && !inCooldown) {
+                val inCooldown = nowMs() < gatewayCooldownUntilMs
+                if (gatewayReady && online && !inCooldown) {
                     startRecording()
                 } else if (fallback.isAvailable()) {
                     startLiveFallback(onTranscript)
                 } else {
                     activeTranscriptCallback = null
                     val reason = when {
-                        resolvedKey == null -> "Add a Gemini access key in Settings for voice input."
                         !online -> "You're offline and Android speech recognition isn't available."
+                        !gatewayReady -> "Voice transcription is temporarily unavailable offline."
                         else -> "Voice transcription is temporarily busy. Try again shortly."
                     }
                     _state.value = ComposerSpeechUiState(SpeechStatus.ERROR, message = reason)
@@ -138,12 +137,12 @@ class SpeechTranscriptionCoordinator(
         workJob = scope.launch {
             var usedFallback = false
             try {
-                val result = gemini.transcribe(audio, apiKeyProvider())
+                val result = gemini.transcribe(audio)
                 val text: String? = when (result) {
                     is TranscribeResult.Success -> result.text
                     is TranscribeResult.Failure -> {
                         if (result.reason is AiFailure.RateLimited || result.reason is AiFailure.AuthError) {
-                            geminiCooldownUntilMs = nowMs() + rateLimitCooldownMs
+                            gatewayCooldownUntilMs = nowMs() + rateLimitCooldownMs
                         }
                         if (!fallback.isAvailable()) {
                             _state.value = ComposerSpeechUiState(

@@ -1,0 +1,684 @@
+package com.laterbox.app.intelligence
+
+import androidx.room.withTransaction
+import com.laterbox.app.data.local.LaterboxDatabase
+import com.laterbox.app.data.local.entity.CollectionEntity
+import com.laterbox.app.data.local.entity.SavedLinkEntity
+import com.laterbox.app.data.local.entity.SuggestionDismissalEntity
+import com.laterbox.app.data.local.entity.SyncCheckpointEntity
+import com.laterbox.app.data.local.entity.TitleFeedbackEntity
+import com.laterbox.app.data.preferences.ThemeMode
+import com.laterbox.app.data.preferences.UserPreferencesRepository
+import com.laterbox.app.domain.model.ContentType
+import com.laterbox.app.domain.model.MetadataStatus
+import com.laterbox.app.movies.data.local.entity.HiddenTitleEntity
+import com.laterbox.app.movies.data.local.entity.MovieRecentlyViewedEntity
+import com.laterbox.app.movies.data.local.entity.MovieSeriesPreferencesEntity
+import com.laterbox.app.movies.data.local.entity.MovieViewingReminderEntity
+import com.laterbox.app.movies.data.local.entity.MovieWatchHistoryEntity
+import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Coordinates hybrid on-device + cloud Experience Intelligence 2.0 synchronization:
+ * - Batches queued PENDING behavioral signals to `/ei/v2/signals/batch` and reconciles cloud profiles.
+ * - Synchronizes library, collections, Movies & TV watchlist/history/feedback, and safe preferences
+ *   when signed in via `/ei/v2/sync/push` and `/ei/v2/sync/pull`.
+ * - Safely preserves local data and retry queue when offline or temporarily unreachable.
+ */
+class EiSyncCoordinator(
+    private val database: LaterboxDatabase,
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val userUnderstandingRepository: UserUnderstandingRepository,
+    private val eiClient: LaterboxEiClient,
+    private val isNetworkAvailable: () -> Boolean = { true },
+    private val isEiEnabled: () -> Boolean = { true },
+    private val nowMs: () -> Long = { System.currentTimeMillis() }
+) {
+    private val syncMutex = Mutex()
+
+    suspend fun runBackgroundSync(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isEiEnabled()) return@withContext Result.success(Unit)
+        if (!isNetworkAvailable()) return@withContext Result.success(Unit)
+        syncMutex.withLock {
+            try {
+                val signalResult = syncPendingSignalsInternal()
+                val prefs = userPreferencesRepository.userPreferencesFlow.first()
+                if (prefs.isSignedIn) {
+                    val libResult = syncSignedInAccountInternal()
+                    if (libResult.isFailure) return@withLock libResult
+                } else {
+                    // For guest sessions with no pending signals that haven't fetched a cloud profile yet
+                    if (signalResult.getOrDefault(0) == 0 &&
+                        database.intelligenceDao().getCloudUserProfile(prefs.accountScope) == null &&
+                        database.intelligenceDao().countSignals() > 0
+                    ) {
+                        val seed = userUnderstandingRepository.buildSeedProfileSnapshot(prefs.accountScope)
+                        eiClient.refreshUnderstanding(forceCloudSynthesis = false, seedProfile = seed)
+                            .onSuccess { profile ->
+                                if (profile != null) {
+                                    userUnderstandingRepository.reconcileCloudProfile(prefs.accountScope, profile, nowMs())
+                                }
+                            }
+                    }
+                }
+                Result.success(Unit)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+    }
+
+    suspend fun syncPendingSignalsNow(): Result<Int> = withContext(Dispatchers.IO) {
+        if (!isEiEnabled()) return@withContext Result.success(0)
+        if (!isNetworkAvailable()) return@withContext Result.success(0)
+        syncMutex.withLock {
+            syncPendingSignalsInternal()
+        }
+    }
+
+    suspend fun syncSignedInAccountNow(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isEiEnabled()) return@withContext Result.success(Unit)
+        if (!isNetworkAvailable()) return@withContext Result.success(Unit)
+        syncMutex.withLock {
+            syncPendingSignalsInternal()
+            syncSignedInAccountInternal()
+        }
+    }
+
+    private suspend fun syncPendingSignalsInternal(): Result<Int> {
+        val prefs = userPreferencesRepository.userPreferencesFlow.first()
+        val scope = prefs.accountScope
+        val iDao = database.intelligenceDao()
+        val pending = iDao.getPendingSignalsForSync(limit = 100)
+        if (pending.isEmpty()) return Result.success(0)
+
+        val installId = userPreferencesRepository.getOrCreateInstallId()
+        val payloads = pending.map { EiSignalEventPayload.fromEntity(it, installId) }
+        val eventIds = payloads.map { it.eventId }
+        val seedProfile = userUnderstandingRepository.buildSeedProfileSnapshot(scope)
+
+        val response = eiClient.pushSignalBatch(
+            deviceId = installId,
+            events = payloads,
+            refreshProfile = true,
+            seedProfile = seedProfile
+        )
+        return response.fold(
+            onSuccess = { res ->
+                val ts = nowMs()
+                iDao.markSignalsSynced(eventIds, ts)
+                res.profile?.let { profile ->
+                    userUnderstandingRepository.reconcileCloudProfile(scope, profile, ts)
+                }
+                iDao.deleteSyncedSignalsOlderThan(ts - SYNCED_RETENTION_MS)
+                Result.success(payloads.size)
+            },
+            onFailure = { err ->
+                iDao.markSignalsSyncFailed(eventIds, err.message?.take(120))
+                Result.failure(err)
+            }
+        )
+    }
+
+    private suspend fun syncSignedInAccountInternal(): Result<Unit> {
+        val prefs = userPreferencesRepository.userPreferencesFlow.first()
+        if (!prefs.isSignedIn) return Result.success(Unit)
+        val scope = prefs.accountScope
+        val installId = userPreferencesRepository.getOrCreateInstallId()
+        val iDao = database.intelligenceDao()
+        val checkpoint = iDao.getSyncCheckpoint(scope)
+        val sinceMs = checkpoint?.lastCursorMs ?: 0L
+
+        val localCloudProfile = iDao.getCloudUserProfile(scope)
+        val clientProfileVersion = localCloudProfile?.profileVersion ?: 0
+        val seedProfile = userUnderstandingRepository.buildSeedProfileSnapshot(scope)
+        val outboundItems = collectLocalSyncItems(sinceMs)
+
+        val pushResult = eiClient.pushSync(
+            deviceId = installId,
+            clientProfileVersion = clientProfileVersion,
+            items = outboundItems,
+            events = emptyList(),
+            localProfileSnapshot = seedProfile
+        )
+        pushResult.onSuccess { pushRes ->
+            pushRes.profile?.let { profile ->
+                userUnderstandingRepository.reconcileCloudProfile(scope, profile, nowMs())
+            }
+        }
+
+        val pullResult = eiClient.pullSync(sinceMs = sinceMs)
+        return pullResult.fold(
+            onSuccess = { pullRes ->
+                val ts = nowMs()
+                applyPulledSyncItems(pullRes.items)
+                pullRes.profile?.let { profile ->
+                    userUnderstandingRepository.reconcileCloudProfile(scope, profile, ts)
+                }
+                val nextCursor = maxOf(sinceMs, pullRes.serverCursorMs, ts)
+                iDao.upsertSyncCheckpoint(
+                    SyncCheckpointEntity(
+                        accountScope = scope,
+                        lastCursorMs = nextCursor,
+                        lastSyncAttemptMs = ts,
+                        lastSyncSuccessMs = ts,
+                        pendingTombstonesJson = "[]"
+                    )
+                )
+                userPreferencesRepository.setLastEiSyncAtMs(ts)
+                Result.success(Unit)
+            },
+            onFailure = { err ->
+                val ts = nowMs()
+                iDao.upsertSyncCheckpoint(
+                    (checkpoint ?: SyncCheckpointEntity(accountScope = scope)).copy(
+                        lastSyncAttemptMs = ts
+                    )
+                )
+                Result.failure(err)
+            }
+        )
+    }
+
+    private suspend fun collectLocalSyncItems(sinceMs: Long): List<SyncEntityEnvelopeDto> {
+        val linkDao = database.savedLinkDao()
+        val colDao = database.collectionDao()
+        val mDao = database.moviesDao()
+        val iDao = database.intelligenceDao()
+        val prefs = userPreferencesRepository.userPreferencesFlow.first()
+
+        val items = mutableListOf<SyncEntityEnvelopeDto>()
+
+        for (col in colDao.getCollectionsSnapshot()) {
+            if (col.updatedAt >= sinceMs) {
+                items += SyncEntityEnvelopeDto(
+                    entityType = "collection",
+                    entityId = "col:${col.name.trim().lowercase().take(120)}",
+                    updatedAtMs = col.updatedAt,
+                    payload = JSONObject().apply {
+                        put("name", col.name)
+                        put("createdAt", col.createdAt)
+                        put("updatedAt", col.updatedAt)
+                    }
+                )
+            }
+        }
+
+        for (link in linkDao.getAllLinksSnapshot().take(150)) {
+            if (link.updatedAt >= sinceMs) {
+                val safeKey = link.normalizedUrl.hashCode().toUInt().toString(16) + ":" + link.domain.take(40)
+                items += SyncEntityEnvelopeDto(
+                    entityType = "saved_link",
+                    entityId = "link:$safeKey",
+                    updatedAtMs = link.updatedAt,
+                    payload = JSONObject().apply {
+                        put("originalUrl", link.originalUrl)
+                        put("normalizedUrl", link.normalizedUrl)
+                        put("title", link.title)
+                        put("description", link.description ?: JSONObject.NULL)
+                        put("siteName", link.siteName ?: JSONObject.NULL)
+                        put("domain", link.domain)
+                        put("faviconUrl", link.faviconUrl ?: JSONObject.NULL)
+                        put("previewImageUrl", link.previewImageUrl ?: JSONObject.NULL)
+                        put("contentType", link.contentType.name)
+                        put("personalNote", link.personalNote ?: JSONObject.NULL)
+                        put("isRead", link.isRead)
+                        put("isArchived", link.isArchived)
+                        put("reminderAt", link.reminderAt ?: JSONObject.NULL)
+                        put("nudgeDismissed", link.nudgeDismissed)
+                        put("createdAt", link.createdAt)
+                        put("updatedAt", link.updatedAt)
+                    }
+                )
+            }
+        }
+
+        for (w in mDao.getWatchlistSnapshot().take(150)) {
+            if (w.addedAt >= sinceMs) {
+                items += SyncEntityEnvelopeDto(
+                    entityType = "movie_watchlist",
+                    entityId = w.compositeId,
+                    updatedAtMs = w.addedAt,
+                    payload = JSONObject().apply {
+                        put("compositeId", w.compositeId)
+                        put("providerId", w.providerId)
+                        put("titleId", w.titleId)
+                        put("kind", w.kind)
+                        put("title", w.title)
+                        put("posterUrl", w.posterUrl ?: JSONObject.NULL)
+                        put("backdropUrl", w.backdropUrl ?: JSONObject.NULL)
+                        put("releaseYear", w.releaseYear ?: JSONObject.NULL)
+                        put("rating", w.rating ?: JSONObject.NULL)
+                        put("genresCsv", w.genresCsv)
+                        put("summary", w.summary ?: JSONObject.NULL)
+                        put("sourceBadge", w.sourceBadge)
+                        put("isPlayableHint", w.isPlayableHint)
+                        put("addedAt", w.addedAt)
+                        put("canonicalId", w.canonicalId ?: JSONObject.NULL)
+                    }
+                )
+            }
+        }
+
+        for (h in mDao.getWatchHistorySnapshot(120)) {
+            if (h.lastWatchedAt >= sinceMs) {
+                items += SyncEntityEnvelopeDto(
+                    entityType = "movie_watch_history",
+                    entityId = h.historyKey,
+                    updatedAtMs = h.lastWatchedAt,
+                    payload = JSONObject().apply {
+                        put("historyKey", h.historyKey)
+                        put("compositeId", h.compositeId)
+                        put("providerId", h.providerId)
+                        put("titleId", h.titleId)
+                        put("kind", h.kind)
+                        put("title", h.title)
+                        put("episodeLabel", h.episodeLabel ?: JSONObject.NULL)
+                        put("seasonNumber", h.seasonNumber ?: JSONObject.NULL)
+                        put("episodeNumber", h.episodeNumber ?: JSONObject.NULL)
+                        put("posterUrl", h.posterUrl ?: JSONObject.NULL)
+                        put("backdropUrl", h.backdropUrl ?: JSONObject.NULL)
+                        put("positionMs", h.positionMs)
+                        put("durationMs", h.durationMs)
+                        put("lastWatchedAt", h.lastWatchedAt)
+                        put("canonicalId", h.canonicalId ?: JSONObject.NULL)
+                        put("isTrailer", h.isTrailer)
+                        put("isCompleted", h.isCompleted)
+                        put("completedAt", h.completedAt ?: JSONObject.NULL)
+                        put("rewatchCount", h.rewatchCount)
+                        put("hiddenFromContinueWatching", h.hiddenFromContinueWatching)
+                        put("isHiddenTitle", h.isHiddenTitle)
+                    }
+                )
+            }
+        }
+
+        for (fb in iDao.getAllTitleFeedbackSnapshot().take(200)) {
+            if (fb.updatedAtMs >= sinceMs) {
+                items += SyncEntityEnvelopeDto(
+                    entityType = "title_feedback",
+                    entityId = fb.mediaKey,
+                    updatedAtMs = fb.updatedAtMs,
+                    payload = JSONObject().apply {
+                        put("mediaKey", fb.mediaKey)
+                        put("compositeId", fb.compositeId)
+                        put("providerId", fb.providerId)
+                        put("titleId", fb.titleId)
+                        put("canonicalId", fb.canonicalId ?: JSONObject.NULL)
+                        put("kind", fb.kind)
+                        put("title", fb.title)
+                        put("reaction", fb.reaction)
+                        put("genresCsv", fb.genresCsv)
+                        put("updatedAtMs", fb.updatedAtMs)
+                    }
+                )
+            }
+        }
+
+        for (hidden in mDao.getHiddenTitlesSnapshot(100)) {
+            if (hidden.hiddenAt >= sinceMs) {
+                items += SyncEntityEnvelopeDto(
+                    entityType = "hidden_title",
+                    entityId = hidden.mediaKey,
+                    updatedAtMs = hidden.hiddenAt,
+                    payload = JSONObject().apply {
+                        put("mediaKey", hidden.mediaKey)
+                        put("compositeId", hidden.compositeId)
+                        put("providerId", hidden.providerId)
+                        put("titleId", hidden.titleId)
+                        put("canonicalId", hidden.canonicalId ?: JSONObject.NULL)
+                        put("kind", hidden.kind)
+                        put("title", hidden.title)
+                        put("posterUrl", hidden.posterUrl ?: JSONObject.NULL)
+                        put("hiddenAt", hidden.hiddenAt)
+                    }
+                )
+            }
+        }
+
+        for (sp in mDao.getAllSeriesPreferencesSnapshot()) {
+            if (sp.updatedAt >= sinceMs) {
+                items += SyncEntityEnvelopeDto(
+                    entityType = "movie_series_pref",
+                    entityId = sp.mediaKey,
+                    updatedAtMs = sp.updatedAt,
+                    payload = JSONObject().apply {
+                        put("mediaKey", sp.mediaKey)
+                        put("preferredAudioLanguage", sp.preferredAudioLanguage ?: JSONObject.NULL)
+                        put("preferredAudioLabel", sp.preferredAudioLabel ?: JSONObject.NULL)
+                        put("preferredSubtitleLanguage", sp.preferredSubtitleLanguage ?: JSONObject.NULL)
+                        put("preferredSubtitleLabel", sp.preferredSubtitleLabel ?: JSONObject.NULL)
+                        put("subtitlesDisabled", sp.subtitlesDisabled)
+                        put("remindersMuted", sp.remindersMuted)
+                        put("updatedAt", sp.updatedAt)
+                    }
+                )
+            }
+        }
+
+        for (rem in mDao.getAllViewingRemindersSnapshot()) {
+            if (rem.updatedAt >= sinceMs) {
+                items += SyncEntityEnvelopeDto(
+                    entityType = "movie_reminder",
+                    entityId = rem.mediaKey,
+                    updatedAtMs = rem.updatedAt,
+                    payload = JSONObject().apply {
+                        put("mediaKey", rem.mediaKey)
+                        put("compositeId", rem.compositeId)
+                        put("providerId", rem.providerId)
+                        put("titleId", rem.titleId)
+                        put("canonicalId", rem.canonicalId ?: JSONObject.NULL)
+                        put("kind", rem.kind)
+                        put("title", rem.title)
+                        put("seasonNumber", rem.seasonNumber ?: JSONObject.NULL)
+                        put("episodeNumber", rem.episodeNumber ?: JSONObject.NULL)
+                        put("triggerAtMillis", rem.triggerAtMillis)
+                        put("isDismissed", rem.isDismissed)
+                        put("updatedAt", rem.updatedAt)
+                    }
+                )
+            }
+        }
+
+        for (d in iDao.getAllDismissalsSnapshot()) {
+            if (d.dismissedAtMs >= sinceMs) {
+                items += SyncEntityEnvelopeDto(
+                    entityType = "suggestion_dismissal",
+                    entityId = d.dismissalKey,
+                    updatedAtMs = d.dismissedAtMs,
+                    payload = JSONObject().apply {
+                        put("dismissalKey", d.dismissalKey)
+                        put("suggestionType", d.suggestionType)
+                        put("linkId", d.linkId)
+                        put("linkIdentityHash", d.linkIdentityHash)
+                        put("dismissedAtMs", d.dismissedAtMs)
+                        put("suppressUntilMs", d.suppressUntilMs ?: JSONObject.NULL)
+                    }
+                )
+            }
+        }
+
+        if (sinceMs == 0L) {
+            items += SyncEntityEnvelopeDto(
+                entityType = "user_preferences",
+                entityId = "global",
+                updatedAtMs = nowMs(),
+                payload = JSONObject().apply {
+                    put("userName", prefs.userName)
+                    put("assistantPersonalContextEnabled", prefs.assistantPersonalContextEnabled)
+                    put("themeMode", prefs.themeMode.name)
+                }
+            )
+        }
+
+        return items.take(500)
+    }
+
+    private suspend fun applyPulledSyncItems(items: List<SyncEntityEnvelopeDto>) {
+        if (items.isEmpty()) return
+        val linkDao = database.savedLinkDao()
+        val colDao = database.collectionDao()
+        val mDao = database.moviesDao()
+        val iDao = database.intelligenceDao()
+
+        database.withTransaction {
+            for (item in items) {
+                val p = item.payload
+                when (item.entityType) {
+                    "collection" -> {
+                        val name = p.optString("name", "").trim()
+                        if (name.isEmpty()) continue
+                        val existing = colDao.findByName(name)
+                        if (item.deleted) {
+                            if (existing != null) colDao.deleteCollection(existing.id)
+                        } else if (existing == null || item.updatedAtMs > existing.updatedAt) {
+                            colDao.upsertCollection(
+                                CollectionEntity(
+                                    id = existing?.id ?: 0L,
+                                    name = name,
+                                    createdAt = p.optLong("createdAt", item.updatedAtMs),
+                                    updatedAt = p.optLong("updatedAt", item.updatedAtMs)
+                                )
+                            )
+                        }
+                    }
+                    "saved_link" -> {
+                        val normalizedUrl = p.optString("normalizedUrl", "").trim()
+                        if (normalizedUrl.isEmpty()) continue
+                        val existing = linkDao.findLinkByNormalizedUrl(normalizedUrl)?.link
+                        if (item.deleted) {
+                            if (existing != null) linkDao.deleteLink(existing.id)
+                        } else if (existing == null || item.updatedAtMs > existing.updatedAt) {
+                            val ct = runCatching { ContentType.valueOf(p.optString("contentType", "WEBSITE")) }
+                                .getOrDefault(ContentType.WEBSITE)
+                            val entity = SavedLinkEntity(
+                                id = existing?.id ?: 0L,
+                                originalUrl = p.optString("originalUrl", normalizedUrl),
+                                normalizedUrl = normalizedUrl,
+                                title = p.optString("title", normalizedUrl),
+                                description = optNullableString(p, "description"),
+                                siteName = optNullableString(p, "siteName"),
+                                domain = p.optString("domain", ""),
+                                faviconUrl = optNullableString(p, "faviconUrl"),
+                                previewImageUrl = optNullableString(p, "previewImageUrl"),
+                                contentType = ct,
+                                personalNote = optNullableString(p, "personalNote"),
+                                collectionId = existing?.collectionId,
+                                isRead = p.optBoolean("isRead", false),
+                                isArchived = p.optBoolean("isArchived", false),
+                                metadataStatus = existing?.metadataStatus ?: MetadataStatus.PENDING,
+                                reminderAt = if (p.has("reminderAt") && !p.isNull("reminderAt")) p.optLong("reminderAt") else null,
+                                nudgeDismissed = p.optBoolean("nudgeDismissed", false),
+                                createdAt = p.optLong("createdAt", item.updatedAtMs),
+                                updatedAt = p.optLong("updatedAt", item.updatedAtMs)
+                            )
+                            if (existing == null) linkDao.insertLink(entity) else linkDao.updateLink(entity)
+                        }
+                    }
+                    "movie_watchlist" -> {
+                        val cid = p.optString("compositeId", item.entityId).trim()
+                        if (cid.isEmpty()) continue
+                        if (item.deleted) {
+                            mDao.deleteWatchlistItem(cid)
+                        } else {
+                            val existing = mDao.getWatchlistItem(cid)
+                            val addedAt = p.optLong("addedAt", item.updatedAtMs)
+                            if (existing == null || addedAt > existing.addedAt) {
+                                mDao.insertWatchlistItem(
+                                    MovieWatchlistEntity(
+                                        compositeId = cid,
+                                        providerId = p.optString("providerId", "moviebox"),
+                                        titleId = p.optString("titleId", ""),
+                                        kind = p.optString("kind", "movie"),
+                                        title = p.optString("title", ""),
+                                        posterUrl = optNullableString(p, "posterUrl"),
+                                        backdropUrl = optNullableString(p, "backdropUrl"),
+                                        releaseYear = if (p.has("releaseYear") && !p.isNull("releaseYear")) p.optInt("releaseYear") else null,
+                                        rating = if (p.has("rating") && !p.isNull("rating")) p.optDouble("rating") else null,
+                                        genresCsv = p.optString("genresCsv", ""),
+                                        summary = optNullableString(p, "summary"),
+                                        sourceBadge = p.optString("sourceBadge", "LIVE_MOVIEBOX"),
+                                        isPlayableHint = p.optBoolean("isPlayableHint", false),
+                                        addedAt = addedAt,
+                                        canonicalId = optNullableString(p, "canonicalId")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    "movie_watch_history" -> {
+                        val key = p.optString("historyKey", item.entityId).trim()
+                        if (key.isEmpty()) continue
+                        if (item.deleted) {
+                            mDao.deleteWatchHistoryEntry(key)
+                        } else {
+                            val existing = mDao.getWatchHistoryByKey(key)
+                            val lastWatched = p.optLong("lastWatchedAt", item.updatedAtMs)
+                            if (existing == null || lastWatched > existing.lastWatchedAt) {
+                                mDao.upsertWatchHistory(
+                                    MovieWatchHistoryEntity(
+                                        historyKey = key,
+                                        compositeId = p.optString("compositeId", ""),
+                                        providerId = p.optString("providerId", "moviebox"),
+                                        titleId = p.optString("titleId", ""),
+                                        kind = p.optString("kind", "movie"),
+                                        title = p.optString("title", ""),
+                                        episodeLabel = optNullableString(p, "episodeLabel"),
+                                        seasonNumber = if (p.has("seasonNumber") && !p.isNull("seasonNumber")) p.optInt("seasonNumber") else null,
+                                        episodeNumber = if (p.has("episodeNumber") && !p.isNull("episodeNumber")) p.optInt("episodeNumber") else null,
+                                        posterUrl = optNullableString(p, "posterUrl"),
+                                        backdropUrl = optNullableString(p, "backdropUrl"),
+                                        positionMs = p.optLong("positionMs", 0L),
+                                        durationMs = p.optLong("durationMs", 0L),
+                                        lastWatchedAt = lastWatched,
+                                        canonicalId = optNullableString(p, "canonicalId"),
+                                        isTrailer = p.optBoolean("isTrailer", false),
+                                        isCompleted = p.optBoolean("isCompleted", false),
+                                        completedAt = if (p.has("completedAt") && !p.isNull("completedAt")) p.optLong("completedAt") else null,
+                                        rewatchCount = p.optInt("rewatchCount", 0),
+                                        hiddenFromContinueWatching = p.optBoolean("hiddenFromContinueWatching", false),
+                                        isHiddenTitle = p.optBoolean("isHiddenTitle", false)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    "title_feedback" -> {
+                        val mediaKey = p.optString("mediaKey", item.entityId).trim()
+                        val compId = p.optString("compositeId", mediaKey).trim()
+                        if (mediaKey.isEmpty()) continue
+                        val existing = iDao.getTitleFeedback(mediaKey, compId)
+                        val incomingTs = p.optLong("updatedAtMs", item.updatedAtMs)
+                        if (item.deleted) {
+                            if (existing == null || incomingTs > existing.updatedAtMs) {
+                                iDao.deleteTitleFeedback(mediaKey, compId)
+                            }
+                        } else if (existing == null || incomingTs > existing.updatedAtMs) {
+                            iDao.upsertTitleFeedback(
+                                TitleFeedbackEntity(
+                                    mediaKey = mediaKey,
+                                    compositeId = compId,
+                                    providerId = p.optString("providerId", "moviebox"),
+                                    titleId = p.optString("titleId", ""),
+                                    canonicalId = optNullableString(p, "canonicalId"),
+                                    kind = p.optString("kind", "movie"),
+                                    title = p.optString("title", ""),
+                                    reaction = p.optString("reaction", "LIKE"),
+                                    genresCsv = p.optString("genresCsv", ""),
+                                    updatedAtMs = incomingTs
+                                )
+                            )
+                        }
+                    }
+                    "hidden_title" -> {
+                        val mediaKey = p.optString("mediaKey", item.entityId).trim()
+                        if (mediaKey.isEmpty()) continue
+                        if (!item.deleted) {
+                            mDao.upsertHiddenTitle(
+                                HiddenTitleEntity(
+                                    mediaKey = mediaKey,
+                                    compositeId = p.optString("compositeId", mediaKey),
+                                    providerId = p.optString("providerId", "moviebox"),
+                                    titleId = p.optString("titleId", ""),
+                                    canonicalId = optNullableString(p, "canonicalId"),
+                                    kind = p.optString("kind", "movie"),
+                                    title = p.optString("title", ""),
+                                    posterUrl = optNullableString(p, "posterUrl"),
+                                    hiddenAt = p.optLong("hiddenAt", item.updatedAtMs)
+                                )
+                            )
+                        }
+                    }
+                    "movie_series_pref" -> {
+                        val mediaKey = p.optString("mediaKey", item.entityId).trim()
+                        if (mediaKey.isEmpty() || item.deleted) continue
+                        val existing = mDao.getSeriesPreferences(mediaKey)
+                        val incomingTs = p.optLong("updatedAt", item.updatedAtMs)
+                        if (existing == null || incomingTs > existing.updatedAt) {
+                            mDao.upsertSeriesPreferences(
+                                MovieSeriesPreferencesEntity(
+                                    mediaKey = mediaKey,
+                                    preferredAudioLanguage = optNullableString(p, "preferredAudioLanguage"),
+                                    preferredAudioLabel = optNullableString(p, "preferredAudioLabel"),
+                                    preferredSubtitleLanguage = optNullableString(p, "preferredSubtitleLanguage"),
+                                    preferredSubtitleLabel = optNullableString(p, "preferredSubtitleLabel"),
+                                    subtitlesDisabled = p.optBoolean("subtitlesDisabled", false),
+                                    remindersMuted = p.optBoolean("remindersMuted", false),
+                                    updatedAt = incomingTs
+                                )
+                            )
+                        }
+                    }
+                    "movie_reminder" -> {
+                        val mediaKey = p.optString("mediaKey", item.entityId).trim()
+                        if (mediaKey.isEmpty() || item.deleted) continue
+                        val existing = mDao.getViewingReminderByMediaKey(mediaKey)
+                        val incomingTs = p.optLong("updatedAt", item.updatedAtMs)
+                        if (existing == null || incomingTs > existing.updatedAt) {
+                            mDao.upsertViewingReminder(
+                                MovieViewingReminderEntity(
+                                    mediaKey = mediaKey,
+                                    compositeId = p.optString("compositeId", mediaKey),
+                                    providerId = p.optString("providerId", "moviebox"),
+                                    titleId = p.optString("titleId", ""),
+                                    canonicalId = optNullableString(p, "canonicalId"),
+                                    kind = p.optString("kind", "movie"),
+                                    title = p.optString("title", ""),
+                                    seasonNumber = if (p.has("seasonNumber") && !p.isNull("seasonNumber")) p.optInt("seasonNumber") else null,
+                                    episodeNumber = if (p.has("episodeNumber") && !p.isNull("episodeNumber")) p.optInt("episodeNumber") else null,
+                                    triggerAtMillis = p.optLong("triggerAtMillis", incomingTs),
+                                    isDismissed = p.optBoolean("isDismissed", false),
+                                    createdAt = p.optLong("createdAt", existing?.createdAt ?: incomingTs),
+                                    updatedAt = incomingTs
+                                )
+                            )
+                        }
+                    }
+                    "suggestion_dismissal" -> {
+                        val key = p.optString("dismissalKey", item.entityId).trim()
+                        if (key.isEmpty() || item.deleted) continue
+                        iDao.upsertDismissal(
+                            SuggestionDismissalEntity(
+                                dismissalKey = key,
+                                suggestionType = p.optString("suggestionType", "PICK_BACK_UP"),
+                                linkId = p.optLong("linkId", 0L),
+                                linkIdentityHash = p.optString("linkIdentityHash", ""),
+                                dismissedAtMs = p.optLong("dismissedAtMs", item.updatedAtMs),
+                                suppressUntilMs = if (p.has("suppressUntilMs") && !p.isNull("suppressUntilMs")) p.optLong("suppressUntilMs") else null
+                            )
+                        )
+                    }
+                    "user_preferences" -> {
+                        optNullableString(p, "userName")?.takeIf { it.isNotBlank() }?.let {
+                            userPreferencesRepository.setUserName(it)
+                        }
+                        if (p.has("assistantPersonalContextEnabled")) {
+                            userPreferencesRepository.setAssistantPersonalContextEnabled(
+                                p.optBoolean("assistantPersonalContextEnabled", false)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun optNullableString(obj: JSONObject, key: String): String? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        return obj.optString(key, "").takeIf { it.isNotBlank() }
+    }
+
+    companion object {
+        private const val SYNCED_RETENTION_MS = 14L * 24L * 60L * 60L * 1000L
+    }
+}

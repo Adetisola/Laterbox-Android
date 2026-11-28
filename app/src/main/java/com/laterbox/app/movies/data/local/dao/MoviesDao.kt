@@ -420,4 +420,19 @@ interface MoviesDao {
 
     @Query("DELETE FROM canonical_media WHERE canonical_id = :canonicalId")
     suspend fun deleteCanonicalMedia(canonicalId: String)
+
+    @Query("DELETE FROM movie_watchlist_items")
+    suspend fun clearWatchlist()
+
+    @Query("DELETE FROM hidden_titles")
+    suspend fun clearHiddenTitles()
+
+    @Query("DELETE FROM movie_series_preferences")
+    suspend fun clearSeriesPreferences()
+
+    @Query("DELETE FROM media_collection_cross_ref")
+    suspend fun clearMediaCollectionCrossRefs()
+
+    @Query("DELETE FROM movie_viewing_reminders")
+    suspend fun clearViewingReminders()
 }

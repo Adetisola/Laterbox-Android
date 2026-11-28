@@ -62,4 +62,13 @@ interface ChatDao {
 
     @Query("DELETE FROM chat_action_permissions WHERE conversation_id = :conversationId")
     suspend fun revokeActionPermissions(conversationId: String)
+
+    @Query("DELETE FROM chat_action_permissions")
+    suspend fun clearAllActionPermissions()
+
+    @Query("DELETE FROM chat_messages")
+    suspend fun clearAllMessages()
+
+    @Query("DELETE FROM chat_conversations")
+    suspend fun clearAllConversations()
 }

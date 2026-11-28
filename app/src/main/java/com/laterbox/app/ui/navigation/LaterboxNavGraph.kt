@@ -1722,9 +1722,12 @@ fun LaterboxApp(
                             val isCheckingUpdate by settingsViewModel.isCheckingUpdate.collectAsState()
                             val availableUpdateInfo by settingsViewModel.updateCheckResult.collectAsState()
                             val localMetrics by settingsViewModel.localMetrics.collectAsState()
+                            val accountState by settingsViewModel.accountSessionState.collectAsState()
+                            val isAccountBusy by settingsViewModel.accountActionBusy.collectAsState()
 
                             LaunchedEffect(Unit) {
                                 settingsViewModel.refreshLocalMetrics()
+                                settingsViewModel.refreshAccountSession()
                             }
 
                             SettingsScreen(
@@ -1757,6 +1760,15 @@ fun LaterboxApp(
                                 localMetrics = localMetrics,
                                 onResetActivityCounters = settingsViewModel::resetActivityCounters,
                                 onResetAnalyticsInstallId = settingsViewModel::resetAnalyticsInstallId,
+                                accountState = accountState,
+                                isAccountBusy = isAccountBusy,
+                                onSignInWithEmail = settingsViewModel::signInWithEmail,
+                                onCreateAccountWithEmail = settingsViewModel::createAccountWithEmail,
+                                onSendPasswordReset = settingsViewModel::sendPasswordReset,
+                                onSyncAccountNow = settingsViewModel::syncAccountNow,
+                                onSignOutAccount = settingsViewModel::signOutAndIsolate,
+                                onDeleteCloudData = settingsViewModel::deleteCloudEiData,
+                                onClearAccountMessages = settingsViewModel::clearAccountMessages,
                             )
                         }
 
@@ -1790,7 +1802,6 @@ fun LaterboxApp(
                                 onCustomScheduleTimeChange = settingsViewModel::setCustomScheduleTime,
                                 onSmartReminderPersistenceChange = settingsViewModel::setSmartReminderPersistence,
                                 aiConnectionStatus = aiConnectionStatus,
-                                onGeminiApiKeyChange = settingsViewModel::setGeminiApiKey,
                                 onTestAiConnection = settingsViewModel::testAiConnection,
                                 onSendTestSmartDigest = settingsViewModel::sendTestSmartDigest,
                                 onBackClick = { navController.popBackStack() },

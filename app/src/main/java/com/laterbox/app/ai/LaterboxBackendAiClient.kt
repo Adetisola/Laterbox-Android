@@ -53,6 +53,18 @@ data class TtsAudioPayload(
     val durationEstimateMs: Int
 )
 
+data class DigestGenerationResult(
+    val title: String,
+    val body: String,
+    val source: String
+)
+
+data class AiHealthStatus(
+    val status: String,
+    val geminiConfigured: Boolean,
+    val gatewayPaused: Boolean
+)
+
 data class RecentActionReceipt(
     val actionId: String? = null,
     val actionType: String,
@@ -107,6 +119,7 @@ class LaterboxBackendAiClient(
     private val baseUrlProvider: suspend () -> String,
     private val appCheckTokenProvider: suspend (forceRefresh: Boolean) -> String?,
     private val authHeaderProvider: (suspend (forceRefresh: Boolean) -> Pair<String, String>?)? = null,
+    private val extraHeadersProvider: (suspend (forceRefresh: Boolean) -> Map<String, String>)? = null,
 ) {
     private suspend fun resolveAuthHeader(forceRefresh: Boolean): Pair<String, String>? {
         if (authHeaderProvider != null) {
@@ -115,6 +128,11 @@ class LaterboxBackendAiClient(
         return appCheckTokenProvider(forceRefresh)?.trim()?.takeIf { it.isNotEmpty() }?.let {
             com.laterbox.app.auth.LaterboxBackendAuthProvider.HEADER_APP_CHECK to it
         }
+    }
+
+    private suspend fun resolveExtraHeaders(forceRefresh: Boolean): Map<String, String> {
+        return extraHeadersProvider?.invoke(forceRefresh).orEmpty()
+            .filterValues { it.isNotBlank() }
     }
 
     fun streamChat(
@@ -196,16 +214,19 @@ class LaterboxBackendAiClient(
 
         try {
             var authHeader = runCatching { resolveAuthHeader(false) }.getOrNull()
-            var response = executeStreamCall(url, payload, authHeader, activeCall)
+            var extraHeaders = runCatching { resolveExtraHeaders(false) }.getOrDefault(emptyMap())
+            var response = executeStreamCall(url, payload, authHeader, extraHeaders, activeCall)
             val isGuestRestricted403 = response != null &&
                 response.code == 403 &&
                 authHeader?.first == com.laterbox.app.auth.LaterboxBackendAuthProvider.HEADER_GUEST_AUTH
             if (response != null && (response.code == 401 || (response.code == 403 && !isGuestRestricted403))) {
                 response.close()
                 val refreshed = runCatching { resolveAuthHeader(true) }.getOrNull()
-                if (refreshed != null && refreshed != authHeader) {
-                    authHeader = refreshed
-                    response = executeStreamCall(url, payload, authHeader, activeCall)
+                val refreshedExtra = runCatching { resolveExtraHeaders(true) }.getOrDefault(emptyMap())
+                if ((refreshed != null && refreshed != authHeader) || refreshedExtra != extraHeaders) {
+                    authHeader = refreshed ?: authHeader
+                    extraHeaders = refreshedExtra
+                    response = executeStreamCall(url, payload, authHeader, extraHeaders, activeCall)
                 }
             }
 
@@ -372,6 +393,7 @@ class LaterboxBackendAiClient(
         url: okhttp3.HttpUrl,
         payload: String,
         authHeader: Pair<String, String>?,
+        extraHeaders: Map<String, String>,
         activeCall: AtomicReference<Call?>
     ): okhttp3.Response? {
         val requestBuilder = Request.Builder()
@@ -381,6 +403,11 @@ class LaterboxBackendAiClient(
             .header("Content-Type", "application/json")
         if (authHeader != null && authHeader.second.isNotBlank()) {
             requestBuilder.header(authHeader.first, authHeader.second)
+        }
+        for ((k, v) in extraHeaders) {
+            if (k.isNotBlank() && v.isNotBlank()) {
+                requestBuilder.header(k, v)
+            }
         }
         val call = okHttpClient.newCall(requestBuilder.build())
         activeCall.set(call)
@@ -602,24 +629,167 @@ class LaterboxBackendAiClient(
         )
     }
 
+    suspend fun checkHealth(): AiHealthStatus? = withContext(Dispatchers.IO) {
+        val baseUrl = baseUrlProvider().trim().trimEnd('/')
+        val parsedBase = baseUrl.toHttpUrlOrNull() ?: return@withContext null
+        val url = parsedBase.newBuilder()
+            .addPathSegments("ai/v1/health")
+            .build()
+        val outcome = executeGetJson(url, authHeader = null)
+        val obj = outcome.json ?: return@withContext null
+        AiHealthStatus(
+            status = obj.optString("status", "unknown"),
+            geminiConfigured = obj.optBoolean("geminiConfigured", false),
+            gatewayPaused = obj.optBoolean("gatewayPaused", false)
+        )
+    }
+
+    suspend fun generateDigest(
+        itemsSummary: String,
+        digestType: String = "SMART_DIGEST",
+        pendingCount: Int = 1,
+        topTopics: List<String> = emptyList(),
+        userName: String? = null
+    ): AiCopyResult {
+        val baseUrl = baseUrlProvider().trim().trimEnd('/')
+        val parsedBase = baseUrl.toHttpUrlOrNull()
+            ?: return AiCopyResult.Failure(AiFailure.ServerError(-1, "Invalid backend server address"))
+        val url = parsedBase.newBuilder()
+            .addPathSegments("ai/v1/digest")
+            .build()
+
+        val bodyJson = JSONObject().apply {
+            put("itemsSummary", itemsSummary.take(6000))
+            put("digestType", digestType.take(32))
+            put("pendingCount", pendingCount.coerceIn(0, 10000))
+            put("topTopics", JSONArray(topTopics.take(12)))
+            if (!userName.isNullOrBlank()) {
+                put("userName", userName.trim().take(80))
+            }
+        }
+
+        val outcome = executeAuthenticatedPost(url, bodyJson.toString())
+        val obj = outcome.json
+        if (outcome.isSuccess && obj != null) {
+            val title = obj.optString("title", "").trim()
+            val body = obj.optString("body", "").trim()
+            val source = obj.optString("source", "gateway").trim()
+            if (title.isNotEmpty() && body.isNotEmpty()) {
+                val origin = if (digestType.equals("MANUAL", ignoreCase = true)) {
+                    ReminderOrigin.MANUAL
+                } else {
+                    ReminderOrigin.SMART_DIGEST
+                }
+                return AiCopyResult.Success(
+                    SmartReminderCopy(
+                        title = title.take(50),
+                        body = body.take(150),
+                        isAiGenerated = source != "fallback",
+                        origin = origin
+                    )
+                )
+            }
+            return AiCopyResult.Failure(AiFailure.MalformedResponse)
+        }
+        return AiCopyResult.Failure(mapHttpFailure(outcome))
+    }
+
+    suspend fun transcribeAudio(
+        audioBytes: ByteArray,
+        mimeType: String = "audio/mp4",
+        languageHint: String? = null
+    ): com.laterbox.app.ai.speech.TranscribeResult {
+        if (audioBytes.isEmpty()) {
+            return com.laterbox.app.ai.speech.TranscribeResult.Failure(AiFailure.EmptyResponse)
+        }
+        val baseUrl = baseUrlProvider().trim().trimEnd('/')
+        val parsedBase = baseUrl.toHttpUrlOrNull()
+            ?: return com.laterbox.app.ai.speech.TranscribeResult.Failure(AiFailure.ServerError(-1))
+        val url = parsedBase.newBuilder()
+            .addPathSegments("ai/v1/transcribe")
+            .build()
+
+        val encoded = android.util.Base64.encodeToString(audioBytes, android.util.Base64.NO_WRAP)
+        val bodyJson = JSONObject().apply {
+            put("audioBase64", encoded)
+            put("mimeType", mimeType.trim().ifBlank { "audio/mp4" })
+            if (!languageHint.isNullOrBlank()) {
+                put("languageHint", languageHint.trim().take(32))
+            }
+        }
+
+        val outcome = executeAuthenticatedPost(url, bodyJson.toString())
+        val obj = outcome.json
+        if (outcome.isSuccess && obj != null) {
+            val text = obj.optString("text", "").trim()
+            return if (text.isEmpty()) {
+                com.laterbox.app.ai.speech.TranscribeResult.Failure(AiFailure.EmptyResponse)
+            } else {
+                com.laterbox.app.ai.speech.TranscribeResult.Success(text)
+            }
+        }
+        return com.laterbox.app.ai.speech.TranscribeResult.Failure(mapHttpFailure(outcome))
+    }
+
+    private suspend fun executeAuthenticatedPost(
+        url: okhttp3.HttpUrl,
+        payload: String
+    ): PostJsonOutcome {
+        val authHeader = runCatching { resolveAuthHeader(false) }.getOrNull()
+        val extraHeaders = runCatching { resolveExtraHeaders(false) }.getOrDefault(emptyMap())
+        val firstAttempt = executePostJson(url, payload, authHeader, extraHeaders)
+        val isGuestRestricted403 = firstAttempt.statusCode == 403 && isGuestAuth(authHeader)
+        return if (firstAttempt.statusCode == 401 || (firstAttempt.statusCode == 403 && !isGuestRestricted403)) {
+            val refreshed = runCatching { resolveAuthHeader(true) }.getOrNull()
+            val refreshedExtra = runCatching { resolveExtraHeaders(true) }.getOrDefault(emptyMap())
+            if ((refreshed != null && refreshed != authHeader) || refreshedExtra != extraHeaders) {
+                executePostJson(url, payload, refreshed ?: authHeader, refreshedExtra)
+            } else {
+                firstAttempt
+            }
+        } else {
+            firstAttempt
+        }
+    }
+
+    private fun mapHttpFailure(outcome: PostJsonOutcome): AiFailure {
+        return when {
+            outcome.timedOut -> AiFailure.Timeout
+            outcome.statusCode == 0 -> AiFailure.Offline
+            outcome.statusCode == 429 -> AiFailure.RateLimited(429)
+            outcome.statusCode == 401 || outcome.statusCode == 403 -> AiFailure.AuthError(outcome.statusCode)
+            else -> AiFailure.ServerError(outcome.statusCode)
+        }
+    }
+
     private fun isGuestAuth(authHeader: Pair<String, String>?): Boolean =
         authHeader?.first == com.laterbox.app.auth.LaterboxBackendAuthProvider.HEADER_GUEST_AUTH
 
     private data class PostJsonOutcome(
         val statusCode: Int,
-        val json: JSONObject?
-    )
+        val json: JSONObject?,
+        val timedOut: Boolean = false
+    ) {
+        val isSuccess: Boolean get() = statusCode in 200..299
+    }
 
     private suspend fun executeGetJson(
         url: okhttp3.HttpUrl,
-        authHeader: Pair<String, String>?
+        authHeader: Pair<String, String>?,
+        extraHeaders: Map<String, String>? = null
     ): PostJsonOutcome = withContext(Dispatchers.IO) {
+        val resolvedExtra = extraHeaders ?: runCatching { resolveExtraHeaders(false) }.getOrDefault(emptyMap())
         val requestBuilder = Request.Builder()
             .url(url)
             .get()
             .header("Accept", "application/json")
         if (authHeader != null && authHeader.second.isNotBlank()) {
             requestBuilder.header(authHeader.first, authHeader.second)
+        }
+        for ((k, v) in resolvedExtra) {
+            if (k.isNotBlank() && v.isNotBlank()) {
+                requestBuilder.header(k, v)
+            }
         }
         try {
             okHttpClient.newCall(requestBuilder.build()).execute().use { resp ->
@@ -631,6 +801,8 @@ class LaterboxBackendAiClient(
             }
         } catch (ce: CancellationException) {
             throw ce
+        } catch (_: java.net.SocketTimeoutException) {
+            PostJsonOutcome(0, null, timedOut = true)
         } catch (_: Throwable) {
             PostJsonOutcome(0, null)
         }
@@ -639,8 +811,10 @@ class LaterboxBackendAiClient(
     private suspend fun executePostJson(
         url: okhttp3.HttpUrl,
         payload: String,
-        authHeader: Pair<String, String>?
+        authHeader: Pair<String, String>?,
+        extraHeaders: Map<String, String>? = null
     ): PostJsonOutcome = withContext(Dispatchers.IO) {
+        val resolvedExtra = extraHeaders ?: runCatching { resolveExtraHeaders(false) }.getOrDefault(emptyMap())
         val requestBuilder = Request.Builder()
             .url(url)
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
@@ -648,6 +822,11 @@ class LaterboxBackendAiClient(
             .header("Content-Type", "application/json")
         if (authHeader != null && authHeader.second.isNotBlank()) {
             requestBuilder.header(authHeader.first, authHeader.second)
+        }
+        for ((k, v) in resolvedExtra) {
+            if (k.isNotBlank() && v.isNotBlank()) {
+                requestBuilder.header(k, v)
+            }
         }
         try {
             okHttpClient.newCall(requestBuilder.build()).execute().use { resp ->
@@ -659,6 +838,8 @@ class LaterboxBackendAiClient(
             }
         } catch (ce: CancellationException) {
             throw ce
+        } catch (_: java.net.SocketTimeoutException) {
+            PostJsonOutcome(0, null, timedOut = true)
         } catch (_: Throwable) {
             PostJsonOutcome(0, null)
         }

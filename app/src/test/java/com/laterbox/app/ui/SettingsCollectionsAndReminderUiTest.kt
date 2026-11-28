@@ -125,8 +125,9 @@ class SettingsCollectionsAndReminderUiTest {
             .boundsInRoot
             .top
 
-        // Category subtitles removed
-        composeTestRule.onNodeWithText("Appearance & Profile").assertIsDisplayed()
+        // Account & Cloud Sync card sits at the top of Settings; Appearance & Profile follows cleanly without subtitles
+        composeTestRule.onNodeWithTag("settings_account_sync_card").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Appearance & Profile").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Theme, reader font, and greeting.").assertDoesNotExist()
         composeTestRule.onNodeWithText("Schedules, notifications, and assistant.").assertDoesNotExist()
         composeTestRule.onNodeWithText("Backups, storage, and cache cleanup.").assertDoesNotExist()
@@ -174,7 +175,6 @@ class SettingsCollectionsAndReminderUiTest {
                     onCustomScheduleTimeChange = { _, _ -> },
                     onSmartReminderPersistenceChange = {},
                     aiConnectionStatus = null,
-                    onGeminiApiKeyChange = {},
                     onTestAiConnection = {},
                     onSendTestSmartDigest = { true },
                     onBackClick = {}

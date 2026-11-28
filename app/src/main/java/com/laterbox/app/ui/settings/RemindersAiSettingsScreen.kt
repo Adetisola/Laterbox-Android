@@ -74,7 +74,6 @@ fun RemindersAiSettingsScreen(
     onCustomScheduleTimeChange: (Int, Int) -> Unit,
     onSmartReminderPersistenceChange: (SmartReminderPersistence) -> Unit,
     aiConnectionStatus: Pair<Boolean, String>?,
-    onGeminiApiKeyChange: (String) -> Unit,
     onTestAiConnection: () -> Unit,
     onSendTestSmartDigest: suspend () -> Boolean,
     onBackClick: () -> Unit,

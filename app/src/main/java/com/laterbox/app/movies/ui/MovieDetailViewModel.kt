@@ -116,7 +116,8 @@ class MovieDetailViewModel(
     private val reminderScheduler: ReminderScheduler? = null,
     private val computeDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Main.immediate,
     private val mediaRepository: com.laterbox.app.media.domain.repository.MediaRepository? = null,
-    private val userUnderstandingRepository: com.laterbox.app.intelligence.UserUnderstandingRepository? = null
+    private val userUnderstandingRepository: com.laterbox.app.intelligence.UserUnderstandingRepository? = null,
+    private val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MovieDetailUiState())
@@ -503,6 +504,13 @@ class MovieDetailViewModel(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Trigger non-blocking Media Content Understanding v2 enrichment & cache
+                    hybridRecommendationCoordinator?.let { coordinator ->
+                        launch {
+                            coordinator.enrichSingleMediaIfNeeded(details.summary, details)
                         }
                     }
 

@@ -137,7 +137,8 @@ class MoviesHomeViewModel(
     private val collectionRepository: CollectionRepository? = null,
     private val computeDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Main.immediate,
     private val userUnderstandingRepository: UserUnderstandingRepository? = null,
-    private val remoteConfigManager: RemoteConfigManager? = null
+    private val remoteConfigManager: RemoteConfigManager? = null,
+    private val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MoviesHomeUiState())
@@ -147,6 +148,7 @@ class MoviesHomeViewModel(
     private var filterJob: Job? = null
     private var suggestJob: Job? = null
     private var discoveryJob: Job? = null
+    private var cloudDiscoveryJob: Job? = null
     private var suggestRequestSeq: Long = 0L
     private var filterRequestSeq: Long = 0L
     private var activeSuggestedNormalized: String? = null
@@ -1170,16 +1172,65 @@ class MoviesHomeViewModel(
             val updated = kotlinx.coroutines.withContext(computeDispatcher) {
                 computeDiscoverySnapshot(snapshot)
             }
+            val coordinator = hybridRecommendationCoordinator
+            val watchlistSnapshot = effectiveWatchlist()
+            val candidatePool = com.laterbox.app.movies.domain.engine.MovieBoxPriorityDeduplicator
+                .deduplicateSummariesPreferringMovieBox(
+                    snapshot.feed?.featuredBanners.orEmpty() +
+                        snapshot.feed?.sections.orEmpty().flatMap { it.items } +
+                        snapshot.topRatedRail +
+                        latestNewestPool
+                )
+            val cachedOverlay = if (coordinator != null && remoteExperienceIntelligenceEnabled && candidatePool.isNotEmpty()) {
+                runCatching {
+                    coordinator.getCachedOverlayIfValid(
+                        candidatePool = candidatePool,
+                        hiddenMediaKeys = snapshot.hiddenMediaKeys,
+                        watchHistory = latestNonTrailerHistory
+                    )
+                }.getOrNull()
+            } else null
+
             _uiState.update { current ->
                 current.copy(
-                    becauseYouWatchedGroups = updated.becauseYouWatchedGroups,
-                    personalizedForYouRail = updated.personalizedForYouRail,
+                    becauseYouWatchedGroups = cachedOverlay?.becauseYouWatchedGroups?.takeIf { it.isNotEmpty() }
+                        ?: updated.becauseYouWatchedGroups,
+                    personalizedForYouRail = cachedOverlay?.pickedForYou?.takeIf { it.isNotEmpty() }
+                        ?: updated.personalizedForYouRail,
                     isPersonalizationActive = updated.isPersonalizationActive,
-                    recentlyAddedRail = updated.recentlyAddedRail,
+                    recentlyAddedRail = cachedOverlay?.recentlyAdded?.takeIf { it.isNotEmpty() }
+                        ?: updated.recentlyAddedRail,
                     personalizedSections = updated.personalizedSections,
                     availableLanguages = updated.availableLanguages,
-                    surprisePick = updated.surprisePick
+                    surprisePick = cachedOverlay?.surprisePick ?: updated.surprisePick
                 )
+            }
+
+            if (coordinator != null && remoteExperienceIntelligenceEnabled && candidatePool.isNotEmpty()) {
+                cloudDiscoveryJob?.cancel()
+                cloudDiscoveryJob = viewModelScope.launch {
+                    val cloudOverlay = runCatching {
+                        coordinator.fetchHybridOverlay(
+                            candidatePool = candidatePool,
+                            watchHistory = latestNonTrailerHistory,
+                            watchlist = watchlistSnapshot,
+                            hiddenMediaKeys = _uiState.value.hiddenMediaKeys,
+                            sessionExposureCounts = sessionExposureCounts.toMap()
+                        )
+                    }.getOrNull() ?: return@launch
+
+                    _uiState.update { current ->
+                        current.copy(
+                            becauseYouWatchedGroups = cloudOverlay.becauseYouWatchedGroups.takeIf { it.isNotEmpty() }
+                                ?: current.becauseYouWatchedGroups,
+                            personalizedForYouRail = cloudOverlay.pickedForYou.takeIf { it.isNotEmpty() }
+                                ?: current.personalizedForYouRail,
+                            recentlyAddedRail = cloudOverlay.recentlyAdded.takeIf { it.isNotEmpty() }
+                                ?: current.recentlyAddedRail,
+                            surprisePick = cloudOverlay.surprisePick ?: current.surprisePick
+                        )
+                    }
+                }
             }
         }
     }

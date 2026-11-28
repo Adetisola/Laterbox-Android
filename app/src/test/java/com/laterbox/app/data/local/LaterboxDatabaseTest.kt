@@ -2340,4 +2340,53 @@ class LaterboxDatabaseTest {
             context.deleteDatabase(dbName)
         }
     }
+
+    @Test
+    fun migrate_23_to_24_addsEiCloudSyncTablesAndPreservesSignals() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val helper = androidx.room.testing.MigrationTestHelper(
+            instrumentation,
+            LaterboxDatabase::class.java
+        )
+        val dbName = "migration_23_24_test.db"
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(dbName)
+
+        helper.createDatabase(dbName, 23).use { db ->
+            db.execSQL(
+                "INSERT INTO `intelligence_signals` (`signal_type`, `surface_scope`, `target_key`, `topics_csv`, `is_media_cue`, `strength`, `created_at_ms`) " +
+                    "VALUES ('TITLE_LIKE', 'MOVIES', 'moviebox:99', 'genre:thriller', 1, 1.0, 5000)"
+            )
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            dbName,
+            24,
+            true,
+            LaterboxDatabase.MIGRATION_23_24
+        )
+        try {
+            val tableNames = mutableSetOf<String>()
+            migratedDb.query("SELECT `name` FROM `sqlite_master` WHERE `type` = 'table'").use { c ->
+                while (c.moveToNext()) {
+                    tableNames += c.getString(0)
+                }
+            }
+            assertTrue(tableNames.contains("ei_cloud_user_profiles"))
+            assertTrue(tableNames.contains("ei_media_content_profiles"))
+            assertTrue(tableNames.contains("ei_cached_recommendations"))
+            assertTrue(tableNames.contains("ei_sync_checkpoints"))
+
+            migratedDb.query("SELECT `event_id`, `account_scope`, `sync_state`, `target_key` FROM `intelligence_signals`").use { c ->
+                assertTrue(c.moveToFirst())
+                assertTrue(c.getString(0).startsWith("legacy-"))
+                assertEquals("guest", c.getString(1))
+                assertEquals("PENDING", c.getString(2))
+                assertEquals("moviebox:99", c.getString(3))
+            }
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
 }

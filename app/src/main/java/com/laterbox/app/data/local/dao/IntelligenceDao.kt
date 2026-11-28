@@ -4,8 +4,12 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import com.laterbox.app.data.local.entity.CachedRecommendationEntity
+import com.laterbox.app.data.local.entity.CloudUserProfileCacheEntity
 import com.laterbox.app.data.local.entity.IntelligenceSignalEntity
+import com.laterbox.app.data.local.entity.MediaContentProfileEntity
 import com.laterbox.app.data.local.entity.SuggestionDismissalEntity
+import com.laterbox.app.data.local.entity.SyncCheckpointEntity
 import com.laterbox.app.data.local.entity.TitleFeedbackEntity
 import com.laterbox.app.data.local.entity.UserTasteFacetEntity
 import kotlinx.coroutines.flow.Flow
@@ -72,10 +76,10 @@ interface IntelligenceDao {
     @Query("DELETE FROM user_taste_facets")
     suspend fun clearAllFacets()
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSignal(signal: IntelligenceSignalEntity): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSignals(signals: List<IntelligenceSignalEntity>)
 
     @Query("SELECT COUNT(*) FROM intelligence_signals")
@@ -86,6 +90,23 @@ interface IntelligenceDao {
 
     @Query("SELECT * FROM intelligence_signals ORDER BY created_at_ms DESC LIMIT :limit")
     suspend fun getRecentSignalsSnapshot(limit: Int = 500): List<IntelligenceSignalEntity>
+
+    @Query(
+        """
+        SELECT * FROM intelligence_signals
+        WHERE sync_state IN ('PENDING', 'FAILED')
+          AND sync_attempts < :maxAttempts
+        ORDER BY created_at_ms ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getPendingSignalsForSync(limit: Int = 100, maxAttempts: Int = 8): List<IntelligenceSignalEntity>
+
+    @Query("UPDATE intelligence_signals SET sync_state = 'SYNCED', synced_at_ms = :syncedAtMs, last_sync_error = NULL WHERE event_id IN (:eventIds)")
+    suspend fun markSignalsSynced(eventIds: List<String>, syncedAtMs: Long)
+
+    @Query("UPDATE intelligence_signals SET sync_state = 'FAILED', sync_attempts = sync_attempts + 1, last_sync_error = :error WHERE event_id IN (:eventIds)")
+    suspend fun markSignalsSyncFailed(eventIds: List<String>, error: String?)
 
     @Query(
         """
@@ -108,6 +129,9 @@ interface IntelligenceDao {
         """
     )
     suspend fun sanitizeLegacySearchSignals(): Int
+
+    @Query("DELETE FROM intelligence_signals WHERE created_at_ms < :cutoffMs AND sync_state = 'SYNCED'")
+    suspend fun deleteSyncedSignalsOlderThan(cutoffMs: Long): Int
 
     @Query("DELETE FROM intelligence_signals WHERE created_at_ms < :cutoffMs")
     suspend fun deleteSignalsOlderThan(cutoffMs: Long): Int
@@ -162,6 +186,9 @@ interface IntelligenceDao {
     @Query("DELETE FROM title_feedback WHERE media_key = :mediaKey OR canonical_id = :mediaKey OR composite_id = :compositeId")
     suspend fun deleteTitleFeedback(mediaKey: String, compositeId: String)
 
+    @Query("DELETE FROM title_feedback")
+    suspend fun clearAllTitleFeedback()
+
     @Query(
         """
         SELECT * FROM suggestion_dismissals
@@ -188,4 +215,53 @@ interface IntelligenceDao {
 
     @Query("DELETE FROM suggestion_dismissals")
     suspend fun clearAllDismissals()
+
+    // -------------------------------------------------------------------------
+    // EI 2.0 Cloud Profile Cache, Content Profiles, Recommendations & Sync
+    // -------------------------------------------------------------------------
+
+    @Query("SELECT * FROM ei_cloud_user_profiles WHERE account_scope = :accountScope LIMIT 1")
+    suspend fun getCloudUserProfile(accountScope: String): CloudUserProfileCacheEntity?
+
+    @Query("SELECT * FROM ei_cloud_user_profiles WHERE account_scope = :accountScope LIMIT 1")
+    fun observeCloudUserProfile(accountScope: String): Flow<CloudUserProfileCacheEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCloudUserProfile(profile: CloudUserProfileCacheEntity)
+
+    @Query("DELETE FROM ei_cloud_user_profiles WHERE account_scope = :accountScope")
+    suspend fun deleteCloudUserProfile(accountScope: String)
+
+    @Query("DELETE FROM ei_cloud_user_profiles")
+    suspend fun clearAllCloudUserProfiles()
+
+    @Query("SELECT * FROM ei_media_content_profiles WHERE media_key = :mediaKey LIMIT 1")
+    suspend fun getMediaContentProfile(mediaKey: String): MediaContentProfileEntity?
+
+    @Query("SELECT * FROM ei_media_content_profiles WHERE media_key IN (:mediaKeys)")
+    suspend fun getMediaContentProfiles(mediaKeys: List<String>): List<MediaContentProfileEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMediaContentProfiles(profiles: List<MediaContentProfileEntity>)
+
+    @Query("SELECT * FROM ei_cached_recommendations WHERE cache_key = :cacheKey LIMIT 1")
+    suspend fun getCachedRecommendation(cacheKey: String): CachedRecommendationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCachedRecommendation(entry: CachedRecommendationEntity)
+
+    @Query("DELETE FROM ei_cached_recommendations WHERE account_scope = :accountScope")
+    suspend fun deleteCachedRecommendationsForScope(accountScope: String)
+
+    @Query("DELETE FROM ei_cached_recommendations")
+    suspend fun clearAllCachedRecommendations()
+
+    @Query("SELECT * FROM ei_sync_checkpoints WHERE account_scope = :accountScope LIMIT 1")
+    suspend fun getSyncCheckpoint(accountScope: String): SyncCheckpointEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncCheckpoint(checkpoint: SyncCheckpointEntity)
+
+    @Query("DELETE FROM ei_sync_checkpoints")
+    suspend fun clearAllSyncCheckpoints()
 }

@@ -59,13 +59,14 @@ class ReminderReceiver : BroadcastReceiver() {
                                     link = linkRepository.getLinkById(linkId).first() ?: link
                                 }
 
+                                val backendAiClient = (context.applicationContext as? com.laterbox.app.LaterboxApplication)?.container?.backendAiClient
                                 val userName = prefs.userName.ifBlank { null }
                                 val aiResult = withNonBlockingTimeout(AI_COPY_TIMEOUT_MS) {
                                     SmartDigestEngine.generateDigestCopy(
                                         link = link,
                                         userName = userName,
                                         origin = ReminderOrigin.MANUAL,
-                                        customApiKey = prefs.geminiApiKey.ifBlank { null }
+                                        backendAiClient = backendAiClient
                                     )
                                 }
 
@@ -149,12 +150,13 @@ class ReminderReceiver : BroadcastReceiver() {
                                             currentLink = linkRepository.getLinkById(candidate.id).first() ?: candidate
                                         }
 
+                                        val backendAiClient = (context.applicationContext as? com.laterbox.app.LaterboxApplication)?.container?.backendAiClient
                                         val result = withNonBlockingTimeout(AI_COPY_TIMEOUT_MS) {
                                             SmartDigestEngine.generateDigestCopy(
                                                 link = currentLink,
                                                 userName = prefs.userName.ifBlank { null },
                                                 origin = ReminderOrigin.SMART_DIGEST,
-                                                customApiKey = prefs.geminiApiKey.ifBlank { null }
+                                                backendAiClient = backendAiClient
                                             )
                                         }
 
