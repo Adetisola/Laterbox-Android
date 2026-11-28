@@ -244,6 +244,9 @@ interface MoviesDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWatchHistory(item: MovieWatchHistoryEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWatchHistoryBatch(items: List<MovieWatchHistoryEntity>)
+
     @Query("UPDATE movie_watch_history SET hidden_from_continue_watching = :hidden WHERE composite_id = :compositeId OR (:canonicalId IS NOT NULL AND canonical_id = :canonicalId)")
     suspend fun setHiddenFromContinueWatching(compositeId: String, canonicalId: String?, hidden: Boolean)
 

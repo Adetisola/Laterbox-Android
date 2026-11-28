@@ -73,8 +73,8 @@ android {
         minSdk = 26
         buildConfigField("boolean", "ENABLE_JANK_STATS", "false")
         targetSdk = 35
-        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 87
-        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.87"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 88
+        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.88"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

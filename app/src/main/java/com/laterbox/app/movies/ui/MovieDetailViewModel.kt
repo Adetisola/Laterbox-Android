@@ -123,6 +123,10 @@ class MovieDetailViewModel(
     private val _uiState = MutableStateFlow(MovieDetailUiState())
     val uiState: StateFlow<MovieDetailUiState> = _uiState.asStateFlow()
 
+    private val _markingWatchedState = MutableStateFlow<MarkingWatchedToastState>(MarkingWatchedToastState.Idle)
+    val markingWatchedState: StateFlow<MarkingWatchedToastState> = _markingWatchedState.asStateFlow()
+    private val markWatchedSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
     private var loadJob: Job? = null
     private var watchlistJob: Job? = null
     private var feedbackJob: Job? = null
@@ -636,65 +640,152 @@ class MovieDetailViewModel(
         _uiState.update { it.copy(actionFeedbackMessage = null) }
     }
 
+    fun clearMarkingWatchedState() {
+        _markingWatchedState.value = MarkingWatchedToastState.Idle
+    }
+
+    fun markRelatedWatched(item: MovieTitleSummary) {
+        val reqId = markWatchedSeq.incrementAndGet()
+        if (item.kind.isEpisodic) {
+            _markingWatchedState.value = MarkingWatchedToastState.InProgress(
+                requestId = reqId,
+                message = "Marking episodes as watched..."
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                if (item.kind.isEpisodic) {
+                    val relatedDetails = moviesRepository.getDetails(item.providerId, item.id, forceRefresh = false).getOrNull()
+                    val seasons = relatedDetails?.seasons.orEmpty()
+                    val markedCount = if (seasons.isNotEmpty()) {
+                        moviesRepository.markSeriesWatched(item = item, seasons = seasons)
+                    } else {
+                        val season1Eps = moviesRepository.getEpisodes(item.providerId, item.id, 1).getOrNull().orEmpty()
+                        if (season1Eps.isNotEmpty()) {
+                            moviesRepository.markSeriesWatched(
+                                item = item,
+                                seasons = listOf(
+                                    SeasonSummary(
+                                        seasonNumber = 1,
+                                        episodeCount = season1Eps.size,
+                                        availableEpisodes = season1Eps.map { it.episodeNumber }
+                                    )
+                                ),
+                                episodesBySeason = mapOf(1 to season1Eps)
+                            )
+                        } else {
+                            0
+                        }
+                    }
+                    if (markedCount <= 0) {
+                        moviesRepository.markWatched(
+                            item = item,
+                            durationMs = (item.durationMinutes ?: 45) * 60_000L
+                        )
+                    }
+                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                        requestId = reqId,
+                        message = "Series marked as watched."
+                    )
+                } else {
+                    moviesRepository.markWatched(
+                        item = item,
+                        durationMs = (item.durationMinutes ?: 90) * 60_000L
+                    )
+                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                        requestId = reqId,
+                        message = "Marked ${item.title} as watched"
+                    )
+                }
+            }.onFailure {
+                _markingWatchedState.value = MarkingWatchedToastState.Failed(
+                    requestId = reqId,
+                    message = "Couldn't mark ${item.title} as watched."
+                )
+            }
+        }
+    }
+
     fun markTitleWatched(isRewatch: Boolean = false) {
         val state = _uiState.value
         val details = state.details ?: return
         val summary = details.summary
+        val reqId = markWatchedSeq.incrementAndGet()
+        if (summary.kind.isEpisodic) {
+            _markingWatchedState.value = MarkingWatchedToastState.InProgress(
+                requestId = reqId,
+                message = "Marking episodes as watched..."
+            )
+        }
         viewModelScope.launch {
-            if (summary.kind.isEpisodic) {
-                val epMap = state.selectedSeasonNumber?.let { sn ->
-                    if (state.episodes.isNotEmpty()) mapOf(sn to state.episodes) else emptyMap()
-                } ?: emptyMap()
-                val effectiveSeasons = when {
-                    details.seasons.isNotEmpty() -> details.seasons
-                    state.episodes.isNotEmpty() -> state.episodes.groupBy { it.seasonNumber }.map { (sn, eps) ->
-                        SeasonSummary(
-                            seasonNumber = sn,
-                            episodeCount = eps.size,
-                            availableEpisodes = eps.map { it.episodeNumber }
+            runCatching {
+                if (summary.kind.isEpisodic) {
+                    val epMap = state.selectedSeasonNumber?.let { sn ->
+                        if (state.episodes.isNotEmpty()) mapOf(sn to state.episodes) else emptyMap()
+                    } ?: emptyMap()
+                    val effectiveSeasons = when {
+                        details.seasons.isNotEmpty() -> details.seasons
+                        state.episodes.isNotEmpty() -> state.episodes.groupBy { it.seasonNumber }.map { (sn, eps) ->
+                            SeasonSummary(
+                                seasonNumber = sn,
+                                episodeCount = eps.size,
+                                availableEpisodes = eps.map { it.episodeNumber }
+                            )
+                        }
+                        else -> emptyList()
+                    }
+                    val markedCount = moviesRepository.markSeriesWatched(
+                        item = summary,
+                        seasons = effectiveSeasons,
+                        episodesBySeason = epMap,
+                        isRewatch = isRewatch
+                    )
+                    if (markedCount <= 0) {
+                        _markingWatchedState.value = MarkingWatchedToastState.Idle
+                        _uiState.update {
+                            it.copy(actionFeedbackMessage = "No episode list available to mark watched")
+                        }
+                        return@launch
+                    }
+                    val nextTarget = moviesRepository.computeNextUnwatchedEpisode(
+                        summary.providerId,
+                        summary.id,
+                        effectiveSeasons,
+                        epMap
+                    )
+                    _uiState.update {
+                        it.copy(
+                            isTitleCompleted = nextTarget == null,
+                            nextUnwatchedTarget = nextTarget,
+                            savedPositionMs = 0L
                         )
                     }
-                    else -> emptyList()
-                }
-                val markedCount = moviesRepository.markSeriesWatched(
-                    item = summary,
-                    seasons = effectiveSeasons,
-                    episodesBySeason = epMap,
-                    isRewatch = isRewatch
-                )
-                if (markedCount <= 0) {
+                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                        requestId = reqId,
+                        message = if (isRewatch) "Logged series rewatch." else "Series marked as watched."
+                    )
+                } else {
+                    moviesRepository.markWatched(
+                        item = summary,
+                        durationMs = (summary.durationMinutes ?: 90) * 60_000L,
+                        isRewatch = isRewatch
+                    )
                     _uiState.update {
-                        it.copy(actionFeedbackMessage = "No episode list available to mark watched")
+                        it.copy(
+                            isTitleCompleted = true,
+                            savedPositionMs = 0L
+                        )
                     }
-                    return@launch
-                }
-                val nextTarget = moviesRepository.computeNextUnwatchedEpisode(
-                    summary.providerId,
-                    summary.id,
-                    effectiveSeasons,
-                    epMap
-                )
-                _uiState.update {
-                    it.copy(
-                        isTitleCompleted = nextTarget == null,
-                        nextUnwatchedTarget = nextTarget,
-                        savedPositionMs = 0L,
-                        actionFeedbackMessage = if (isRewatch) "Logged series rewatch" else "Marked series as watched"
+                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                        requestId = reqId,
+                        message = if (isRewatch) "Logged rewatch" else "Marked as watched"
                     )
                 }
-            } else {
-                moviesRepository.markWatched(
-                    item = summary,
-                    durationMs = (summary.durationMinutes ?: 90) * 60_000L,
-                    isRewatch = isRewatch
+            }.onFailure {
+                _markingWatchedState.value = MarkingWatchedToastState.Failed(
+                    requestId = reqId,
+                    message = "Couldn't mark ${summary.title} as watched."
                 )
-                _uiState.update {
-                    it.copy(
-                        isTitleCompleted = true,
-                        savedPositionMs = 0L,
-                        actionFeedbackMessage = if (isRewatch) "Logged rewatch" else "Marked as watched"
-                    )
-                }
             }
         }
     }

@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -2255,5 +2256,144 @@ class MoviesViewModelsTest {
         )
         assertEquals("task_ep1", statesWithDiskFile[1 to 1]?.taskId)
         assertEquals("720p", statesWithDiskFile[1 to 1]?.qualityLabel)
+    }
+
+    @Test
+    fun `markWatched on series from Home and Catalogue ViewModels marks all episodes and emits dynamic toast states`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = createIsolatedPrefs(context)
+        val series = MovieTitleSummary(
+            id = "csm_tv_1",
+            providerId = "moviebox",
+            kind = MediaKind.TV_SERIES,
+            title = "Chainsaw Man",
+            releaseYear = 2022,
+            genres = listOf("Anime", "Action"),
+            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+        )
+        val markGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val markedSeasonsCalls = mutableListOf<List<SeasonSummary>>()
+        val repo = object : MoviesRepository by FakeMoviesRepository() {
+            override suspend fun getDetails(providerId: String, titleId: String, forceRefresh: Boolean): Result<MediaDetails> {
+                return Result.success(
+                    MediaDetails(
+                        summary = series,
+                        fullDescription = "Chainsaw Man",
+                        seasons = listOf(
+                            SeasonSummary(1, "Season 1", 2),
+                            SeasonSummary(2, "Season 2", 1)
+                        )
+                    )
+                )
+            }
+
+            override suspend fun markSeriesWatched(
+                item: MovieTitleSummary,
+                seasons: List<SeasonSummary>,
+                episodesBySeason: Map<Int, List<EpisodeItem>>,
+                isRewatch: Boolean
+            ): Int {
+                markGate.await()
+                markedSeasonsCalls += seasons
+                return seasons.sumOf { it.episodeCount }
+            }
+        }
+
+        val homeVm = MoviesHomeViewModel(repo, prefs)
+        val catVm = MoviesCatalogueViewModel(repo)
+        advanceUntilIdle()
+
+        homeVm.markWatched(series)
+        runCurrent()
+        val inProgressHome = homeVm.markingWatchedState.value
+        assertTrue(inProgressHome is com.laterbox.app.movies.ui.MarkingWatchedToastState.InProgress)
+        assertEquals(
+            "Marking episodes as watched...",
+            (inProgressHome as com.laterbox.app.movies.ui.MarkingWatchedToastState.InProgress).message
+        )
+
+        markGate.complete(Unit)
+        advanceUntilIdle()
+
+        val completedHome = homeVm.markingWatchedState.value
+        assertTrue(completedHome is com.laterbox.app.movies.ui.MarkingWatchedToastState.Completed)
+        assertEquals(
+            "Series marked as watched.",
+            (completedHome as com.laterbox.app.movies.ui.MarkingWatchedToastState.Completed).message
+        )
+        assertEquals(1, markedSeasonsCalls.size)
+        assertEquals(2, markedSeasonsCalls.first().size)
+
+        catVm.markWatched(series)
+        advanceUntilIdle()
+        val completedCat = catVm.markingWatchedState.value
+        assertTrue(completedCat is com.laterbox.app.movies.ui.MarkingWatchedToastState.Completed)
+        assertEquals(
+            "Series marked as watched.",
+            (completedCat as com.laterbox.app.movies.ui.MarkingWatchedToastState.Completed).message
+        )
+        assertEquals(2, markedSeasonsCalls.size)
+    }
+
+    @Test
+    fun `homeViewModel emits Continue Watching immediately while slow catalogue feed is still loading`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = createIsolatedPrefs(context)
+        val feedGate = kotlinx.coroutines.CompletableDeferred<MoviesHomeFeed>()
+        val cwItem = WatchHistoryItem(
+            compositeId = "moviebox:csm_1",
+            providerId = "moviebox",
+            titleId = "csm_1",
+            title = "Chainsaw Man",
+            posterUrl = null,
+            kind = MediaKind.TV_SERIES,
+            seasonNumber = 1,
+            episodeNumber = 3,
+            episodeLabel = "S1 · E3",
+            positionMs = 300_000L,
+            durationMs = 1_400_000L,
+            isCompleted = false,
+            lastWatchedAt = 5_000L
+        )
+        val cwFlow = MutableStateFlow(listOf(cwItem))
+        val heroMovie = MovieTitleSummary(
+            id = "hero_1",
+            providerId = "moviebox",
+            kind = MediaKind.MOVIE,
+            title = "Hero Movie",
+            releaseYear = 2025,
+            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+        )
+        val repo = object : MoviesRepository by FakeMoviesRepository() {
+            override fun observeContinueWatching(limit: Int): Flow<List<WatchHistoryItem>> = cwFlow
+            override suspend fun getHomeFeed(forceRefresh: Boolean): Result<MoviesHomeFeed> {
+                return Result.success(feedGate.await())
+            }
+        }
+
+        val vm = MoviesHomeViewModel(repo, prefs)
+        runCurrent()
+
+        assertFalse(vm.continueWatchingState.value.isLoading)
+        assertEquals(1, vm.continueWatchingState.value.items.size)
+        assertEquals("Chainsaw Man", vm.continueWatchingState.value.items.first().title)
+        assertTrue(vm.heroCarouselState.value.isLoading)
+        assertTrue(vm.catalogueRowsState.value.isLoading)
+
+        feedGate.complete(
+            MoviesHomeFeed(
+                featuredBanners = listOf(heroMovie),
+                sections = listOf(
+                    BrowseSection("sec_fast", "Popular Now", null, SectionStyle.RAIL, listOf(heroMovie))
+                ),
+                genres = listOf("All", "Action")
+            )
+        )
+        advanceUntilIdle()
+
+        assertFalse(vm.heroCarouselState.value.isLoading)
+        assertEquals("Hero Movie", vm.heroCarouselState.value.banners.first().title)
+        assertFalse(vm.catalogueRowsState.value.isLoading)
+        assertEquals("Chainsaw Man", vm.continueWatchingState.value.items.first().title)
     }
 }

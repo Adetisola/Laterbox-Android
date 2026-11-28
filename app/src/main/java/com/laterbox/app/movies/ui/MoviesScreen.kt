@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +70,7 @@ import com.laterbox.app.movies.domain.model.CatalogueSort
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut
+import com.laterbox.app.movies.domain.model.MoviesHomeFeed
 import com.laterbox.app.movies.domain.model.RuntimeBucket
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
 import com.laterbox.app.ui.components.LaterboxIconButton
@@ -76,6 +80,9 @@ import com.laterbox.app.ui.components.LaterboxSecondaryButton
 import com.laterbox.app.ui.components.LaterboxTabHeader
 import com.laterbox.app.ui.theme.LaterboxTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.math.abs
 
 private val YEAR_FILTER_OPTIONS = listOf("All", "2025", "2024", "2020s", "2010s", "2000s", "Classic")
@@ -132,6 +139,12 @@ fun MoviesScreen(
     onRecordCardExposure: (String) -> Unit = {},
     onSetTitleReaction: (MovieTitleSummary, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
     onSetHistoryTitleReaction: (WatchHistoryItem, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
+    continueWatchingStateFlow: StateFlow<ContinueWatchingSectionState>? = null,
+    heroCarouselStateFlow: StateFlow<HeroCarouselSectionState>? = null,
+    catalogueRowsStateFlow: StateFlow<CatalogueRowsSectionState>? = null,
+    homeListState: LazyListState = rememberLazyListState(),
+    filteredListState: LazyListState = rememberLazyListState(),
+    scrollToTopSignal: Flow<Unit> = emptyFlow(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -139,11 +152,15 @@ fun MoviesScreen(
     val focusManager = LocalFocusManager.current
     val moviesContext = androidx.compose.ui.platform.LocalContext.current
 
-    val homeListState = rememberLazyListState()
-    val filteredListState = rememberLazyListState()
     val activeListState = if (uiState.isFilteredMode) filteredListState else homeListState
 
     var isFilterRowVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(scrollToTopSignal, uiState.isFilteredMode) {
+        scrollToTopSignal.collect {
+            isFilterRowVisible = true
+            activeListState.animateScrollToItem(0)
+        }
+    }
     var showExpandedFilters by remember { mutableStateOf(false) }
     var isGenresExpanded by rememberSaveable { mutableStateOf(false) }
     var isRegionsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -276,11 +293,67 @@ fun MoviesScreen(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxSize()) {
+                val catalogueState by (catalogueRowsStateFlow?.collectAsState()
+                    ?: remember(
+                        uiState.isCatalogueRowsLoading,
+                        uiState.isLoading,
+                        uiState.feed,
+                        uiState.topRatedRail,
+                        uiState.recentlyAddedRail,
+                        uiState.personalizedSections,
+                        uiState.becauseYouWatchedGroups,
+                        uiState.personalizedForYouRail,
+                        uiState.surprisePick,
+                        uiState.isPersonalizationActive,
+                        uiState.errorMessage
+                    ) {
+                        mutableStateOf(
+                            CatalogueRowsSectionState(
+                                isLoading = uiState.isCatalogueRowsLoading || (uiState.isLoading && uiState.feed == null),
+                                feed = uiState.feed,
+                                topRatedRail = uiState.topRatedRail,
+                                recentlyAddedRail = uiState.recentlyAddedRail,
+                                personalizedSections = uiState.personalizedSections,
+                                becauseYouWatchedGroups = uiState.becauseYouWatchedGroups,
+                                personalizedForYouRail = uiState.personalizedForYouRail,
+                                surprisePick = uiState.surprisePick,
+                                isPersonalizationActive = uiState.isPersonalizationActive,
+                                errorMessage = uiState.errorMessage
+                            )
+                        )
+                    })
+                val heroState by (heroCarouselStateFlow?.collectAsState()
+                    ?: remember(uiState.isHeroCarouselLoading, uiState.isLoading, uiState.feed, uiState.errorMessage) {
+                        mutableStateOf(
+                            HeroCarouselSectionState(
+                                isLoading = uiState.isHeroCarouselLoading || (uiState.isLoading && uiState.feed == null),
+                                banners = uiState.feed?.featuredBanners.orEmpty(),
+                                errorMessage = uiState.errorMessage
+                            )
+                        )
+                    })
+                val continueWatchingState by (continueWatchingStateFlow?.collectAsState()
+                    ?: remember(uiState.isContinueWatchingLoading, uiState.continueWatching) {
+                        mutableStateOf(
+                            ContinueWatchingSectionState(
+                                isLoading = uiState.isContinueWatchingLoading,
+                                items = uiState.continueWatching
+                            )
+                        )
+                    })
+
+                val feed = catalogueState.feed ?: uiState.feed
+                val effectiveErrorMessage = catalogueState.errorMessage ?: uiState.errorMessage
+                val showFullScreenError = !uiState.isFilteredMode &&
+                    feed == null &&
+                    effectiveErrorMessage != null &&
+                    !heroState.isLoading &&
+                    !catalogueState.isLoading &&
+                    heroState.banners.isEmpty() &&
+                    continueWatchingState.items.isEmpty()
+
                 when {
-                    uiState.isLoading && uiState.feed == null -> {
-                        MoviesHomeSkeleton()
-                    }
-                    uiState.feed == null && uiState.errorMessage != null -> {
+                    showFullScreenError -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -310,7 +383,7 @@ fun MoviesScreen(
                                         color = colors.textPrimary
                                     )
                                     Text(
-                                        text = uiState.errorMessage,
+                                        text = effectiveErrorMessage.orEmpty(),
                                         style = typography.bodySecondary,
                                         color = colors.textSecondary
                                     )
@@ -336,15 +409,14 @@ fun MoviesScreen(
                         }
                     }
                     else -> {
-                        val feed = uiState.feed ?: return@Column
                         val watchlistIds = remember(uiState.watchlist) {
                             uiState.watchlist.map { it.compositeId }.toSet()
                         }
                         val offlineLookup = remember(uiState.offlineMatches) {
                             OfflineMediaLookup.from(uiState.offlineMatches)
                         }
-                        val orderedGenres = remember(feed.genres) {
-                            val raw = feed.genres
+                        val orderedGenres = remember(feed?.genres) {
+                            val raw = feed?.genres.orEmpty()
                                 .map { it.trim() }
                                 .filter {
                                     it.isNotBlank() &&
@@ -836,18 +908,24 @@ fun MoviesScreen(
                                 }
                             }
                         } else {
-                            // Curated Discovery Feed
-                            val visibleBanners = remember(feed.featuredBanners, uiState.hiddenMediaKeys) {
-                                feed.featuredBanners.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                            // Curated Discovery Feed (renders progressively per section)
+                            val visibleTopRated by remember(catalogueState.topRatedRail, uiState.hiddenMediaKeys) {
+                                derivedStateOf {
+                                    catalogueState.topRatedRail.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                                }
                             }
-                            val visibleTopRated = remember(uiState.topRatedRail, uiState.hiddenMediaKeys) {
-                                uiState.topRatedRail.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                            val visibleRecentlyAdded by remember(catalogueState.recentlyAddedRail, uiState.hiddenMediaKeys) {
+                                derivedStateOf {
+                                    catalogueState.recentlyAddedRail.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                                }
                             }
-                            val sourceSections = uiState.personalizedSections.ifEmpty { feed.sections }
-                            val visibleSections = remember(sourceSections, uiState.hiddenMediaKeys) {
-                                sourceSections.mapNotNull { section ->
-                                    val filtered = section.items.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
-                                    if (filtered.isEmpty()) null else section to filtered
+                            val sourceSections = catalogueState.personalizedSections.ifEmpty { feed?.sections.orEmpty() }
+                            val visibleSections by remember(sourceSections, uiState.hiddenMediaKeys) {
+                                derivedStateOf {
+                                    sourceSections.mapNotNull { section ->
+                                        val filtered = section.items.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                                        if (filtered.isEmpty()) null else section to filtered
+                                    }
                                 }
                             }
 
@@ -858,6 +936,13 @@ fun MoviesScreen(
                                 )
                             }
 
+                            val hasCatalogueContent = visibleRecentlyAdded.isNotEmpty() ||
+                                visibleTopRated.isNotEmpty() ||
+                                visibleSections.isNotEmpty() ||
+                                (catalogueState.isPersonalizationActive && catalogueState.personalizedForYouRail.isNotEmpty()) ||
+                                catalogueState.becauseYouWatchedGroups.any { it.items.isNotEmpty() } ||
+                                catalogueState.surprisePick != null
+
                             LazyColumn(
                                 state = homeListState,
                                 modifier = Modifier
@@ -867,7 +952,7 @@ fun MoviesScreen(
                                 verticalArrangement = Arrangement.spacedBy(20.dp)
                             ) {
                                 // Notice banner for offline cache / sample fixtures
-                                if (feed.isOfflineCached || feed.containsSampleFixtures || !feed.activeProviderNotice.isNullOrBlank()) {
+                                if (feed != null && (feed.isOfflineCached || feed.containsSampleFixtures || !feed.activeProviderNotice.isNullOrBlank())) {
                                     item(key = "notice_banner") {
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
@@ -911,6 +996,8 @@ fun MoviesScreen(
                                     }
                                 }
 
+                                var catalogueFallbackEmitted = false
+
                                 // Server-driven allowlisted UI components & ordered rails
                                 renderSlots.forEach { slot ->
                                     when (slot.kind) {
@@ -929,76 +1016,42 @@ fun MoviesScreen(
 
                                         com.laterbox.app.remoteconfig.MoviesHomeSlotKind.HERO_CAROUSEL -> {
                                             val heroSlides = slot.component?.slides.orEmpty()
-                                            val cappedBanners = visibleBanners.take(slot.maxItems)
-                                            if (heroSlides.any { it.enabled } || cappedBanners.isNotEmpty()) {
+                                            if (heroSlides.any { it.enabled } || heroState.isLoading || heroState.banners.isNotEmpty()) {
                                                 item(key = "hero_carousel") {
-                                                    MoviesHeroCarousel(
-                                                        banners = cappedBanners,
+                                                    MoviesHeroCarouselSection(
+                                                        heroCarouselStateFlow = heroCarouselStateFlow,
+                                                        fallbackState = heroState,
+                                                        hiddenMediaKeys = uiState.hiddenMediaKeys,
                                                         watchlistIds = watchlistIds,
-                                                        onBannerClick = { item -> onOpenDetail(item.providerId, item.id) },
-                                                        onPlayClick = { item ->
-                                                            val defaultSeason = if (item.kind.isEpisodic) 1 else null
-                                                            val defaultEpisode = if (item.kind.isEpisodic) 1 else null
-                                                            onOpenPlayer(item.providerId, item.id, defaultSeason, defaultEpisode)
-                                                        },
-                                                        onToggleWatchlist = onToggleWatchlist,
+                                                        heroSlides = heroSlides,
+                                                        maxItems = slot.maxItems,
                                                         autoAdvanceIntervalMs = (slot.component?.autoAdvanceMs?.toLong() ?: 6_000L),
-                                                        customSlides = heroSlides,
-                                                        onCustomSlideAction = onRemoteAction,
+                                                        onOpenDetail = onOpenDetail,
+                                                        onOpenPlayer = onOpenPlayer,
+                                                        onToggleWatchlist = onToggleWatchlist,
+                                                        onRemoteAction = onRemoteAction
                                                     )
                                                 }
                                             }
                                         }
 
                                         com.laterbox.app.remoteconfig.MoviesHomeSlotKind.CONTENT_RAIL -> when (slot.railId) {
-                                            "continue_watching" -> if (uiState.continueWatching.isNotEmpty()) {
+                                            "continue_watching" -> if (continueWatchingState.items.isNotEmpty() || continueWatchingState.isLoading) {
                                                 item(key = "continue_watching_rail") {
-                                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                        SectionHeaderRow(
-                                                            title = slot.customTitle.ifBlank { "Continue Watching" },
-                                                            subtitle = "Pick up where you left off",
-                                                            onSeeAll = null
-                                                        )
-                                                        LazyRow(
-                                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                                        ) {
-                                                            items(
-                                                                uiState.continueWatching.take(slot.maxItems),
-                                                                key = { it.compositeId + (it.episodeLabel ?: "") },
-                                                                contentType = { "continue_watching" }
-                                                            ) { entry ->
-                                                                val isOffline = if (entry.seasonNumber != null && entry.episodeNumber != null) {
-                                                                    offlineLookup.hasEpisode(
-                                                                        entry.providerId,
-                                                                        entry.titleId,
-                                                                        entry.seasonNumber,
-                                                                        entry.episodeNumber
-                                                                    )
-                                                                } else {
-                                                                    offlineLookup.hasTitle(entry.providerId, entry.titleId)
-                                                                }
-                                                                ContinueWatchingCard(
-                                                                    item = entry,
-                                                                    onClick = {
-                                                                        onOpenPlayer(
-                                                                            entry.providerId,
-                                                                            entry.titleId,
-                                                                            entry.seasonNumber,
-                                                                            entry.episodeNumber
-                                                                        )
-                                                                    },
-                                                                    isOfflineDownloaded = isOffline,
-                                                                    onOpenDetail = { onOpenDetail(entry.providerId, entry.titleId) },
-                                                                    onRestartFromBeginning = { onRestartContinueWatching(entry) },
-                                                                    onMarkWatched = { onMarkContinueWatchingWatched(entry) },
-                                                                    onRemoveFromContinueWatching = { onRemoveContinueWatching(entry) },
-                                                                    titleReaction = uiState.reactionForHistory(entry),
-                                                                    onSetTitleReaction = { reaction -> onSetHistoryTitleReaction(entry, reaction) }
-                                                                )
-                                                            }
-                                                        }
-                                                    }
+                                                    MoviesContinueWatchingSection(
+                                                        continueWatchingStateFlow = continueWatchingStateFlow,
+                                                        fallbackState = continueWatchingState,
+                                                        customTitle = slot.customTitle,
+                                                        maxItems = slot.maxItems,
+                                                        offlineLookup = offlineLookup,
+                                                        onOpenPlayer = onOpenPlayer,
+                                                        onOpenDetail = onOpenDetail,
+                                                        onRestartContinueWatching = onRestartContinueWatching,
+                                                        onMarkContinueWatchingWatched = onMarkContinueWatchingWatched,
+                                                        onRemoveContinueWatching = onRemoveContinueWatching,
+                                                        reactionForHistory = uiState::reactionForHistory,
+                                                        onSetHistoryTitleReaction = onSetHistoryTitleReaction
+                                                    )
                                                 }
                                             }
 
@@ -1043,7 +1096,7 @@ fun MoviesScreen(
                                             "recently_viewed" -> Unit
 
                                             "because_you_watched" -> if (recommendationsEnabled) {
-                                                if (uiState.isPersonalizationActive && uiState.personalizedForYouRail.isNotEmpty()) {
+                                                if (catalogueState.isPersonalizationActive && catalogueState.personalizedForYouRail.isNotEmpty()) {
                                                     item(key = "personalized_for_you_rail") {
                                                         Column(
                                                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1068,7 +1121,7 @@ fun MoviesScreen(
                                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                             ) {
                                                                 items(
-                                                                    uiState.personalizedForYouRail.take(slot.maxItems),
+                                                                    catalogueState.personalizedForYouRail.take(slot.maxItems),
                                                                     key = { "fy_${it.item.compositeId}" },
                                                                     contentType = { "movie_card" }
                                                                 ) { rec ->
@@ -1096,7 +1149,7 @@ fun MoviesScreen(
                                                         }
                                                     }
                                                 }
-                                                uiState.becauseYouWatchedGroups.forEachIndexed { idx, group ->
+                                                catalogueState.becauseYouWatchedGroups.forEachIndexed { idx, group ->
                                                     if (group.items.isNotEmpty()) {
                                                         item(key = "byw_${idx}_${group.anchorTitle}") {
                                                             Column(
@@ -1136,7 +1189,7 @@ fun MoviesScreen(
                                                         }
                                                     }
                                                 }
-                                                uiState.surprisePick?.let { surprise ->
+                                                catalogueState.surprisePick?.let { surprise ->
                                                     item(key = "surprise_me_card") {
                                                         Surface(
                                                             shape = RoundedCornerShape(16.dp),
@@ -1165,7 +1218,7 @@ fun MoviesScreen(
                                                                 ) {
                                                                     if (!surprise.pick.posterUrl.isNullOrBlank()) {
                                                                         AsyncImage(
-                                                                            model = surprise.pick.posterUrl,
+                                                                            model = LaterboxImageRequests.poster(moviesContext, surprise.pick.posterUrl),
                                                                             contentDescription = surprise.pick.title,
                                                                             contentScale = ContentScale.Crop,
                                                                             modifier = Modifier.fillMaxSize()
@@ -1192,7 +1245,7 @@ fun MoviesScreen(
                                                                             style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                                                             color = colors.accentPrimary
                                                                         )
-                                                                        if (uiState.isPersonalizationActive) {
+                                                                        if (catalogueState.isPersonalizationActive) {
                                                                             Text(
                                                                                 text = if (surprise.signalTags.isNotEmpty()) {
                                                                                     "Why this? ${surprise.signalTags.joinToString(" • ")}"
@@ -1247,7 +1300,7 @@ fun MoviesScreen(
                                                 }
                                             }
 
-                                            "recently_added" -> if (uiState.recentlyAddedRail.isNotEmpty()) {
+                                            "recently_added" -> if (visibleRecentlyAdded.isNotEmpty()) {
                                                 item(key = "recently_added_rail") {
                                                     Column(
                                                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1262,7 +1315,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(uiState.recentlyAddedRail.take(slot.maxItems), key = { "ra_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(visibleRecentlyAdded.take(slot.maxItems), key = { "ra_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
                                                                 MoviePosterCard(
                                                                     item = item,
@@ -1279,6 +1332,16 @@ fun MoviesScreen(
                                                                 )
                                                             }
                                                         }
+                                                    }
+                                                }
+                                            } else if (!catalogueFallbackEmitted && catalogueState.isLoading && !hasCatalogueContent) {
+                                                catalogueFallbackEmitted = true
+                                                item(key = "catalogue_loading_skeleton") {
+                                                    Box(modifier = Modifier.testTag("movies_loading_skeleton")) {
+                                                        CatalogueRailsSkeleton(
+                                                            railCount = 2,
+                                                            modifier = Modifier.testTag("movies_catalogue_skeleton")
+                                                        )
                                                     }
                                                 }
                                             }
@@ -1317,41 +1380,109 @@ fun MoviesScreen(
                                                         }
                                                     }
                                                 }
+                                            } else if (!catalogueFallbackEmitted && catalogueState.isLoading && !hasCatalogueContent) {
+                                                catalogueFallbackEmitted = true
+                                                item(key = "catalogue_loading_skeleton") {
+                                                    Box(modifier = Modifier.testTag("movies_loading_skeleton")) {
+                                                        CatalogueRailsSkeleton(
+                                                            railCount = 2,
+                                                            modifier = Modifier.testTag("movies_catalogue_skeleton")
+                                                        )
+                                                    }
+                                                }
                                             }
 
                                             "discovery_sections" -> {
-                                                items(visibleSections, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
-                                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                        val inferKind = sectionItems.firstOrNull()?.kind
-                                                        SectionHeaderRow(
-                                                            title = section.title,
-                                                            subtitle = section.subtitle,
-                                                            onSeeAll = { onOpenCatalogue(inferKind, null) }
-                                                        )
-                                                        LazyRow(
-                                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                if (visibleSections.isNotEmpty()) {
+                                                    items(visibleSections, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
+                                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                            val inferKind = sectionItems.firstOrNull()?.kind
+                                                            SectionHeaderRow(
+                                                                title = section.title,
+                                                                subtitle = section.subtitle,
+                                                                onSeeAll = { onOpenCatalogue(inferKind, null) }
+                                                            )
+                                                            LazyRow(
+                                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                            ) {
+                                                                items(sectionItems.take(slot.maxItems), key = { "${section.id}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                                    val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                                                                    MoviePosterCard(
+                                                                        item = item,
+                                                                        onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                        isOfflineDownloaded = isOffline,
+                                                                        isInWatchlist = item.compositeId in watchlistIds,
+                                                                        onToggleWatchlist = onToggleWatchlist,
+                                                                        onAddToCollection = { collectionPickerTarget = it },
+                                                                        onMarkWatched = onMarkWatched,
+                                                                        onHideTitle = onHideTitle,
+                                                                        onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                        titleReaction = uiState.reactionFor(item),
+                                                                        onSetTitleReaction = onSetTitleReaction
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                } else if (!catalogueFallbackEmitted && catalogueState.isLoading && !hasCatalogueContent) {
+                                                    catalogueFallbackEmitted = true
+                                                    item(key = "catalogue_loading_skeleton") {
+                                                        Box(modifier = Modifier.testTag("movies_loading_skeleton")) {
+                                                            CatalogueRailsSkeleton(
+                                                                railCount = 2,
+                                                                modifier = Modifier.testTag("movies_catalogue_skeleton")
+                                                            )
+                                                        }
+                                                    }
+                                                } else if (!catalogueFallbackEmitted && feed == null && effectiveErrorMessage != null && !catalogueState.isLoading) {
+                                                    catalogueFallbackEmitted = true
+                                                    item(key = "catalogue_error_banner") {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(16.dp),
+                                                            color = colors.surfacePrimary,
+                                                            border = BorderStroke(1.dp, colors.borderSubtle),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 16.dp)
                                                         ) {
-                                                            items(sectionItems.take(slot.maxItems), key = { "${section.id}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
-                                                                val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
-                                                                MoviePosterCard(
-                                                                    item = item,
-                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
-                                                                    isOfflineDownloaded = isOffline,
-                                                                    isInWatchlist = item.compositeId in watchlistIds,
-                                                                    onToggleWatchlist = onToggleWatchlist,
-                                                                    onAddToCollection = { collectionPickerTarget = it },
-                                                                    onMarkWatched = onMarkWatched,
-                                                                    onHideTitle = onHideTitle,
-                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
-                                                                    titleReaction = uiState.reactionFor(item),
-                                                                    onSetTitleReaction = onSetTitleReaction
+                                                            Column(
+                                                                modifier = Modifier.padding(16.dp),
+                                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "Could not load catalogue",
+                                                                    style = typography.titleLarge,
+                                                                    color = colors.textPrimary
                                                                 )
+                                                                Text(
+                                                                    text = effectiveErrorMessage,
+                                                                    style = typography.bodySecondary,
+                                                                    color = colors.textSecondary
+                                                                )
+                                                                Button(
+                                                                    onClick = onRefresh,
+                                                                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
+                                                                    modifier = Modifier.testTag("movies_retry_button")
+                                                                ) {
+                                                                    Text("Retry")
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+
+                                if (!catalogueFallbackEmitted && catalogueState.isLoading && !hasCatalogueContent) {
+                                    item(key = "catalogue_loading_skeleton") {
+                                        Box(modifier = Modifier.testTag("movies_loading_skeleton")) {
+                                            CatalogueRailsSkeleton(
+                                                railCount = 2,
+                                                modifier = Modifier.testTag("movies_catalogue_skeleton")
+                                            )
                                         }
                                     }
                                 }
@@ -1361,6 +1492,127 @@ fun MoviesScreen(
                 }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun MoviesHeroCarouselSection(
+    heroCarouselStateFlow: StateFlow<HeroCarouselSectionState>?,
+    fallbackState: HeroCarouselSectionState,
+    hiddenMediaKeys: Set<String>,
+    watchlistIds: Set<String>,
+    heroSlides: List<com.laterbox.app.remoteconfig.RemoteHeroSlide>,
+    maxItems: Int,
+    autoAdvanceIntervalMs: Long,
+    onOpenDetail: (String, String) -> Unit,
+    onOpenPlayer: (String, String, Int?, Int?) -> Unit,
+    onToggleWatchlist: (MovieTitleSummary) -> Unit,
+    onRemoteAction: (String) -> Unit
+) {
+    val state by (heroCarouselStateFlow?.collectAsState()
+        ?: remember(fallbackState) { mutableStateOf(fallbackState) })
+    val cappedBanners by remember(state.banners, hiddenMediaKeys, maxItems) {
+        derivedStateOf {
+            state.banners
+                .filterNot { it.stableMediaKey in hiddenMediaKeys }
+                .take(maxItems)
+        }
+    }
+    when {
+        heroSlides.any { it.enabled } || cappedBanners.isNotEmpty() -> {
+            MoviesHeroCarousel(
+                banners = cappedBanners,
+                watchlistIds = watchlistIds,
+                onBannerClick = { item -> onOpenDetail(item.providerId, item.id) },
+                onPlayClick = { item ->
+                    val defaultSeason = if (item.kind.isEpisodic) 1 else null
+                    val defaultEpisode = if (item.kind.isEpisodic) 1 else null
+                    onOpenPlayer(item.providerId, item.id, defaultSeason, defaultEpisode)
+                },
+                onToggleWatchlist = onToggleWatchlist,
+                autoAdvanceIntervalMs = autoAdvanceIntervalMs,
+                customSlides = heroSlides,
+                onCustomSlideAction = onRemoteAction,
+            )
+        }
+        state.isLoading -> {
+            HeroCarouselSkeleton(modifier = Modifier.testTag("movies_hero_skeleton"))
+        }
+    }
+}
+
+@Composable
+private fun MoviesContinueWatchingSection(
+    continueWatchingStateFlow: StateFlow<ContinueWatchingSectionState>?,
+    fallbackState: ContinueWatchingSectionState,
+    customTitle: String,
+    maxItems: Int,
+    offlineLookup: OfflineMediaLookup,
+    onOpenPlayer: (String, String, Int?, Int?) -> Unit,
+    onOpenDetail: (String, String) -> Unit,
+    onRestartContinueWatching: (WatchHistoryItem) -> Unit,
+    onMarkContinueWatchingWatched: (WatchHistoryItem) -> Unit,
+    onRemoveContinueWatching: (WatchHistoryItem) -> Unit,
+    reactionForHistory: (WatchHistoryItem) -> com.laterbox.app.data.local.entity.TitleReaction?,
+    onSetHistoryTitleReaction: (WatchHistoryItem, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit
+) {
+    val state by (continueWatchingStateFlow?.collectAsState()
+        ?: remember(fallbackState) { mutableStateOf(fallbackState) })
+    val visibleItems by remember(state.items, maxItems) {
+        derivedStateOf { state.items.take(maxItems) }
+    }
+    when {
+        visibleItems.isNotEmpty() -> {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeaderRow(
+                    title = customTitle.ifBlank { "Continue Watching" },
+                    subtitle = "Pick up where you left off",
+                    onSeeAll = null
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(
+                        visibleItems,
+                        key = { it.compositeId + (it.episodeLabel ?: "") },
+                        contentType = { "continue_watching" }
+                    ) { entry ->
+                        val isOffline = if (entry.seasonNumber != null && entry.episodeNumber != null) {
+                            offlineLookup.hasEpisode(
+                                entry.providerId,
+                                entry.titleId,
+                                entry.seasonNumber,
+                                entry.episodeNumber
+                            )
+                        } else {
+                            offlineLookup.hasTitle(entry.providerId, entry.titleId)
+                        }
+                        ContinueWatchingCard(
+                            item = entry,
+                            onClick = {
+                                onOpenPlayer(
+                                    entry.providerId,
+                                    entry.titleId,
+                                    entry.seasonNumber,
+                                    entry.episodeNumber
+                                )
+                            },
+                            isOfflineDownloaded = isOffline,
+                            onOpenDetail = { onOpenDetail(entry.providerId, entry.titleId) },
+                            onRestartFromBeginning = { onRestartContinueWatching(entry) },
+                            onMarkWatched = { onMarkContinueWatchingWatched(entry) },
+                            onRemoveFromContinueWatching = { onRemoveContinueWatching(entry) },
+                            titleReaction = reactionForHistory(entry),
+                            onSetTitleReaction = { reaction -> onSetHistoryTitleReaction(entry, reaction) }
+                        )
+                    }
+                }
+            }
+        }
+        state.isLoading -> {
+            ContinueWatchingSectionSkeleton(modifier = Modifier.testTag("movies_continue_watching_skeleton"))
         }
     }
 }

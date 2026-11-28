@@ -1921,4 +1921,84 @@ class MoviesRepositoryTest {
         assertTrue(historyItem.isCompleted)
         assertEquals(120_000L, historyItem.positionMs)
     }
+
+    @Test
+    fun reconcileOfflineWatchHistory_reconstructsOfflineProgressAndRetainsOlderTitlesBeyond100Rows() = runTest {
+        val repo = MoviesRepositoryImpl(
+            moviesDao = db.moviesDao(),
+            internetArchiveProvider = InternetArchiveMoviesProvider(OkHttpClient(), server.url("/").toString().trimEnd('/')),
+            tvMazeProvider = TvMazeSeriesProvider(OkHttpClient(), server.url("/").toString().trimEnd('/')),
+            tmdbProvider = TmdbOptionalMoviesProvider(OkHttpClient(), apiKeyProvider = { "" }, baseUrl = server.url("/").toString().trimEnd('/')),
+            downloadedAssetDao = db.downloadedAssetDao(),
+            downloadPlaybackProgressDao = db.downloadPlaybackProgressDao(),
+            useSampleFixturesOnlyProvider = { false },
+            nowMs = { fakeClockMs }
+        )
+
+        db.downloadedAssetDao().insertAsset(
+            com.laterbox.app.media.data.db.entity.DownloadedAssetEntity(
+                id = "asset_csm_1",
+                savedLinkId = null,
+                sourcePlatform = "moviebox",
+                originalSourceUrl = "https://example.com/csm_e1.mp4",
+                title = "Chainsaw Man · S1 · E1 (720p)",
+                mimeType = "video/mp4",
+                mediaType = "VIDEO",
+                localPath = "/tmp/csm_s1_e1.mp4",
+                fileStatus = "AVAILABLE",
+                fileSize = 4096L,
+                qualityLabel = "720p",
+                checksum = "abc123",
+                createdAt = 1_400_000L,
+                artworkUrl = "https://example.com/csm.jpg",
+                contentCategory = "EPISODE",
+                sourceRef = "moviebox|csm_1|1|1|720p"
+            )
+        )
+        db.downloadPlaybackProgressDao().upsert(
+            com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressEntity(
+                progressKey = "moviebox|csm_1|1|1",
+                assetId = "asset_csm_1",
+                sourceRef = "moviebox|csm_1|1|1|720p",
+                positionMs = 450_000L,
+                durationMs = 1_400_000L,
+                updatedAt = 1_500_000L
+            )
+        )
+
+        // Insert 115 newer completed entries so LIMIT 100 would have truncated Chainsaw Man.
+        for (i in 1..115) {
+            fakeClockMs = 2_000_000L + (i * 1_000L)
+            repo.markWatched(
+                MovieTitleSummary(
+                    id = "newer_movie_$i",
+                    providerId = "moviebox",
+                    title = "Newer Movie $i",
+                    kind = MediaKind.MOVIE,
+                    releaseYear = 2024,
+                    sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+                ),
+                durationMs = 5_000_000L
+            )
+        }
+
+        val reconciled = repo.reconcileOfflineWatchHistory()
+        assertEquals(1, reconciled)
+
+        val continueWatching = repo.observeContinueWatching(12).first()
+        val csmContinue = continueWatching.firstOrNull { it.titleId == "csm_1" }
+        assertTrue(csmContinue != null)
+        assertEquals("Chainsaw Man", csmContinue?.title)
+
+        val viewingHistory = repo.observeViewingHistory().first()
+        val csmHistory = viewingHistory.firstOrNull { it.titleId == "csm_1" }
+        assertTrue(csmHistory != null)
+        assertEquals("Chainsaw Man", csmHistory?.title)
+        assertEquals(450_000L, csmHistory?.positionMs)
+
+        // Removing from Continue Watching must hide from Continue Watching but keep in Viewing History
+        repo.removeFromContinueWatching("moviebox", "csm_1")
+        assertFalse(repo.observeContinueWatching(12).first().any { it.titleId == "csm_1" })
+        assertTrue(repo.observeViewingHistory().first().any { it.titleId == "csm_1" })
+    }
 }

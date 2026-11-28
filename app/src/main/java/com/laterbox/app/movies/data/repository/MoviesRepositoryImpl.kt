@@ -56,6 +56,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -2044,6 +2045,181 @@ class MoviesRepositoryImpl(
             .map { entities -> entities.map { it.toDomain() } }
             .flowOn(defaultDispatcher)
 
+    private suspend fun resolveCleanOfflineSummary(
+        item: MovieTitleSummary,
+        seasonNumber: Int?,
+        episodeNumber: Int?
+    ): MovieTitleSummary {
+        val rawTitle = item.title.trim()
+        val existingHistory = moviesDao.getAnyHistoryForTitle(item.compositeId, item.canonicalId)
+        val recent = if (existingHistory == null) {
+            moviesDao.getRecentlyViewedForTitle(item.compositeId, item.canonicalId)
+        } else null
+        val watchlist = if (existingHistory == null && recent == null) {
+            moviesDao.getWatchlistItem(item.compositeId)
+                ?: item.canonicalId?.let { moviesDao.getWatchlistItemByCanonical(it) }
+        } else null
+
+        val strippedTitle = stripDownloadEpisodeAndQualitySuffix(rawTitle)
+        val isDownloadSuffixTitle = rawTitle.isBlank() || strippedTitle != rawTitle
+        val cleanTitle = if (isDownloadSuffixTitle) {
+            existingHistory?.title?.takeIf { it.isNotBlank() }
+                ?: recent?.title?.takeIf { it.isNotBlank() }
+                ?: watchlist?.title?.takeIf { it.isNotBlank() }
+                ?: strippedTitle.ifBlank { rawTitle }
+        } else {
+            rawTitle
+        }
+        val cleanKind = when {
+            item.kind == MediaKind.SHORT_DRAMA -> MediaKind.SHORT_DRAMA
+            !isDownloadSuffixTitle -> item.kind
+            existingHistory != null -> MediaKind.fromWire(existingHistory.kind)
+            recent != null -> MediaKind.fromWire(recent.kind)
+            watchlist != null -> MediaKind.fromWire(watchlist.kind)
+            seasonNumber != null || episodeNumber != null -> MediaKind.TV_SERIES
+            else -> item.kind
+        }
+        return item.copy(
+            title = cleanTitle,
+            kind = cleanKind,
+            posterUrl = item.posterUrl ?: existingHistory?.posterUrl ?: recent?.posterUrl ?: watchlist?.posterUrl,
+            backdropUrl = item.backdropUrl ?: existingHistory?.backdropUrl ?: recent?.backdropUrl ?: watchlist?.backdropUrl
+        )
+    }
+
+    private fun stripDownloadEpisodeAndQualitySuffix(rawTitle: String): String {
+        val trimmed = rawTitle.trim()
+        if (trimmed.isEmpty()) return trimmed
+        // Matches suffixes added by MoviesDownloadBridge, e.g. "Chainsaw Man · S1 · E1 (720p)" or "Arrival (1080p)"
+        return trimmed
+            .replace(Regex("\\s*·\\s*S\\d+\\s*·\\s*E\\d+(?:\\s*\\([^)]+\\))?$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*\\((?:360p|480p|720p|1080p|2160p|4K|HD|SD|CAM)\\)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
+
+    override suspend fun reconcileOfflineWatchHistory(): Int = withContext(ioDispatcher) {
+        val progressDao = downloadPlaybackProgressDao ?: return@withContext 0
+        val progressEntries = progressDao.getAllSnapshot()
+        if (progressEntries.isEmpty()) return@withContext 0
+
+        val offlineAssets = downloadedAssetDao?.getAvailableOfflineMovieAssetsSnapshot().orEmpty()
+        val assetsById = offlineAssets.associateBy { it.id }
+        val assetsBySourceRef = offlineAssets.mapNotNull { asset ->
+            asset.sourceRef?.takeIf { it.isNotBlank() }?.let { ref ->
+                (com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey.fromSourceRef(ref) ?: ref) to asset
+            }
+        }.toMap()
+
+        val toInsert = mutableListOf<MovieWatchHistoryEntity>()
+        for (dl in progressEntries) {
+            if (dl.positionMs <= 0L && dl.durationMs <= 0L) continue
+            val parts = com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey.parseMediaParts(dl.sourceRef)
+                ?: parseMediaPartsFromProgressKey(dl.progressKey)
+                ?: continue
+
+            val (resolvedProviderId, resolvedTitleId) = mediaResolver.resolveConcreteTarget(
+                parts.providerId,
+                parts.titleId,
+                preferPlayable = false
+            )
+            val cid = mediaResolver.resolveCanonicalIdForProvider(parts.providerId, parts.titleId)
+                ?: mediaResolver.resolveCanonicalIdForProvider(resolvedProviderId, resolvedTitleId)
+            val key = buildHistoryKey(resolvedProviderId, resolvedTitleId, parts.seasonNumber, parts.episodeNumber)
+            val rawKey = buildHistoryKey(parts.providerId, parts.titleId, parts.seasonNumber, parts.episodeNumber)
+
+            val existing = moviesDao.getWatchHistoryByKey(key)
+                ?: (if (rawKey != key) moviesDao.getWatchHistoryByKey(rawKey) else null)
+                ?: cid?.let { moviesDao.getWatchHistoryByCanonical(it, parts.seasonNumber ?: 0, parts.episodeNumber ?: 0) }
+            if (existing != null) continue
+
+            val asset = assetsById[dl.assetId] ?: assetsBySourceRef[dl.progressKey]
+            val cachedSummary = getCachedSummary(resolvedProviderId, resolvedTitleId)
+                ?: getCachedSummary(parts.providerId, parts.titleId)
+            val rawComposite = "${resolvedProviderId}:${resolvedTitleId}"
+            val anyHistory = moviesDao.getAnyHistoryForTitle(rawComposite, cid)
+            val recent = moviesDao.getRecentlyViewedForTitle(rawComposite, cid)
+            val watchlist = moviesDao.getWatchlistItem(rawComposite) ?: cid?.let { moviesDao.getWatchlistItemByCanonical(it) }
+
+            val cleanTitle = cachedSummary?.title?.takeIf { it.isNotBlank() }
+                ?: anyHistory?.title?.takeIf { it.isNotBlank() }
+                ?: recent?.title?.takeIf { it.isNotBlank() }
+                ?: watchlist?.title?.takeIf { it.isNotBlank() }
+                ?: stripDownloadEpisodeAndQualitySuffix(asset?.title.orEmpty()).takeIf { it.isNotBlank() }
+                ?: continue
+
+            val cleanKind = when {
+                cachedSummary != null -> cachedSummary.kind
+                anyHistory != null -> MediaKind.fromWire(anyHistory.kind)
+                recent != null -> MediaKind.fromWire(recent.kind)
+                watchlist != null -> MediaKind.fromWire(watchlist.kind)
+                parts.seasonNumber != null || parts.episodeNumber != null -> MediaKind.TV_SERIES
+                asset?.contentCategory == "EPISODE" -> MediaKind.TV_SERIES
+                else -> MediaKind.MOVIE
+            }
+            val cleanPoster = cachedSummary?.posterUrl
+                ?: anyHistory?.posterUrl
+                ?: recent?.posterUrl
+                ?: watchlist?.posterUrl
+                ?: asset?.artworkUrl
+            val cleanBackdrop = cachedSummary?.backdropUrl
+                ?: anyHistory?.backdropUrl
+                ?: recent?.backdropUrl
+                ?: watchlist?.backdropUrl
+            val cleanDur = dl.durationMs.coerceAtLeast(0L)
+            val cleanPos = dl.positionMs.coerceAtLeast(0L)
+            val completed = cleanDur > 0L && (cleanPos.toFloat() / cleanDur.toFloat()) >= 0.96f
+            val epLabel = if (parts.seasonNumber != null && parts.episodeNumber != null) {
+                "S${parts.seasonNumber} · E${parts.episodeNumber}"
+            } else null
+
+            toInsert += MovieWatchHistoryEntity(
+                historyKey = key,
+                compositeId = rawComposite,
+                providerId = resolvedProviderId,
+                titleId = resolvedTitleId,
+                kind = cleanKind.wireValue,
+                title = cleanTitle,
+                episodeLabel = epLabel,
+                seasonNumber = parts.seasonNumber,
+                episodeNumber = parts.episodeNumber,
+                posterUrl = cleanPoster,
+                backdropUrl = cleanBackdrop,
+                positionMs = cleanPos,
+                durationMs = cleanDur,
+                lastWatchedAt = dl.updatedAt,
+                canonicalId = cid,
+                isTrailer = false,
+                isCompleted = completed,
+                completedAt = if (completed) dl.updatedAt else null,
+                rewatchCount = 0,
+                hiddenFromContinueWatching = false,
+                isHiddenTitle = false
+            )
+        }
+        if (toInsert.isNotEmpty()) {
+            moviesDao.upsertWatchHistoryBatch(toInsert)
+        }
+        toInsert.size
+    }
+
+    private fun parseMediaPartsFromProgressKey(
+        progressKey: String
+    ): com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey.MovieRefParts? {
+        if (!progressKey.startsWith("media:")) return null
+        val parts = progressKey.removePrefix("media:").split("|")
+        if (parts.size < 4) return null
+        val providerId = parts[0].trim().takeIf { it.isNotBlank() } ?: return null
+        val titleId = parts[1].trim().takeIf { it.isNotBlank() } ?: return null
+        val se = parts[2].trim().toIntOrNull()?.takeIf { it > 0 }
+        val ep = parts[3].trim().toIntOrNull()?.takeIf { it > 0 }
+        return com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey.MovieRefParts(
+            providerId = providerId,
+            titleId = titleId,
+            seasonNumber = se,
+            episodeNumber = ep
+        )
+    }
+
     override suspend fun saveWatchProgress(
         item: MovieTitleSummary,
         positionMs: Long,
@@ -2052,7 +2228,8 @@ class MoviesRepositoryImpl(
         episodeNumber: Int?,
         episodeLabel: String?
     ) = withContext(ioDispatcher) {
-        val resolved = if (item.canonicalId != null) item else mediaResolver.resolveOrRegister(item)
+        val baseResolved = if (item.canonicalId != null) item else mediaResolver.resolveOrRegister(item)
+        val resolved = resolveCleanOfflineSummary(baseResolved, seasonNumber, episodeNumber)
         cacheSummaries(listOf(resolved))
         val key = buildHistoryKey(resolved.providerId, resolved.id, seasonNumber, episodeNumber)
         val rawKey = buildHistoryKey(item.providerId, item.id, seasonNumber, episodeNumber)
@@ -2385,11 +2562,31 @@ class MoviesRepositoryImpl(
         val targets = mutableListOf<EpisodeTarget>()
         val sortedSeasons = seasons.sortedBy { it.seasonNumber }
         if (sortedSeasons.isNotEmpty()) {
-            for (season in sortedSeasons) {
+            val resolvedSeasons = sortedSeasons.map { season ->
+                val cached = episodesBySeason[season.seasonNumber]?.takeIf { it.isNotEmpty() }
+                if (cached != null) {
+                    season to cached
+                } else {
+                    null
+                }
+            }
+            val missingIndices = sortedSeasons.indices.filter { resolvedSeasons[it] == null }
+            val fetchedMissing = if (missingIndices.isNotEmpty()) {
+                coroutineScope {
+                    missingIndices.map { idx ->
+                        async {
+                            val season = sortedSeasons[idx]
+                            idx to runCatching {
+                                getEpisodes(resolved.providerId, resolved.id, season.seasonNumber).getOrNull()
+                            }.getOrNull()?.takeIf { it.isNotEmpty() }
+                        }
+                    }.awaitAll().toMap()
+                }
+            } else emptyMap()
+
+            sortedSeasons.forEachIndexed { idx, season ->
                 val loaded = episodesBySeason[season.seasonNumber]?.takeIf { it.isNotEmpty() }
-                    ?: runCatching {
-                        getEpisodes(resolved.providerId, resolved.id, season.seasonNumber).getOrNull()
-                    }.getOrNull()?.takeIf { it.isNotEmpty() }
+                    ?: fetchedMissing[idx]
                 if (loaded != null) {
                     loaded.sortedBy { it.episodeNumber }.forEach { ep ->
                         targets.add(
@@ -2443,6 +2640,7 @@ class MoviesRepositoryImpl(
         }.toMap()
         val now = nowMs()
 
+        val toUpsert = ArrayList<MovieWatchHistoryEntity>(targets.size)
         targets.forEach { target ->
             val key = buildHistoryKey(resolved.providerId, resolved.id, target.seasonNumber, target.episodeNumber)
             val existing = existingByEp[target.seasonNumber to target.episodeNumber]
@@ -2460,31 +2658,32 @@ class MoviesRepositoryImpl(
             if (!isRewatch && alreadyCompleted) {
                 return@forEach
             }
-            moviesDao.upsertWatchHistory(
-                MovieWatchHistoryEntity(
-                    historyKey = existing?.historyKey ?: key,
-                    compositeId = existing?.compositeId ?: resolved.compositeId,
-                    providerId = resolved.providerId,
-                    titleId = resolved.id,
-                    kind = resolved.kind.wireValue,
-                    title = resolved.title,
-                    episodeLabel = "S${target.seasonNumber} · E${target.episodeNumber}",
-                    seasonNumber = target.seasonNumber,
-                    episodeNumber = target.episodeNumber,
-                    posterUrl = resolved.posterUrl ?: existing?.posterUrl,
-                    backdropUrl = resolved.backdropUrl ?: existing?.backdropUrl,
-                    positionMs = effectiveDuration,
-                    durationMs = effectiveDuration,
-                    lastWatchedAt = now,
-                    canonicalId = resolved.canonicalId ?: existing?.canonicalId,
-                    isTrailer = false,
-                    isCompleted = true,
-                    completedAt = now,
-                    rewatchCount = newRewatchCount,
-                    hiddenFromContinueWatching = false,
-                    isHiddenTitle = false
-                )
+            toUpsert += MovieWatchHistoryEntity(
+                historyKey = existing?.historyKey ?: key,
+                compositeId = existing?.compositeId ?: resolved.compositeId,
+                providerId = resolved.providerId,
+                titleId = resolved.id,
+                kind = resolved.kind.wireValue,
+                title = resolved.title,
+                episodeLabel = "S${target.seasonNumber} · E${target.episodeNumber}",
+                seasonNumber = target.seasonNumber,
+                episodeNumber = target.episodeNumber,
+                posterUrl = resolved.posterUrl ?: existing?.posterUrl,
+                backdropUrl = resolved.backdropUrl ?: existing?.backdropUrl,
+                positionMs = effectiveDuration,
+                durationMs = effectiveDuration,
+                lastWatchedAt = now,
+                canonicalId = resolved.canonicalId ?: existing?.canonicalId,
+                isTrailer = false,
+                isCompleted = true,
+                completedAt = now,
+                rewatchCount = newRewatchCount,
+                hiddenFromContinueWatching = false,
+                isHiddenTitle = false
             )
+        }
+        if (toUpsert.isNotEmpty()) {
+            moviesDao.upsertWatchHistoryBatch(toUpsert)
         }
         if (targets.isNotEmpty()) {
             val totalDurationMs = targets.sumOf { it.durationMs }.coerceAtLeast(45 * 60_000L)

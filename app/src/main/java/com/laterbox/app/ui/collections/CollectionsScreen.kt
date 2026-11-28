@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,8 @@ import com.laterbox.app.ui.components.LaterboxSearchField
 import com.laterbox.app.ui.components.LaterboxShapeTokens
 import com.laterbox.app.ui.components.LaterboxTabHeader
 import com.laterbox.app.ui.theme.LaterboxTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 @Composable
 fun CollectionsScreen(
@@ -75,11 +78,18 @@ fun CollectionsScreen(
     onSearchQueryChange: (String) -> Unit = {},
     onClearSearch: () -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
+    scrollToTopSignal: Flow<Unit> = emptyFlow(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+
+    LaunchedEffect(scrollToTopSignal, gridState) {
+        scrollToTopSignal.collect {
+            gridState.animateScrollToItem(0)
+        }
+    }
 
     Box(
         modifier = modifier

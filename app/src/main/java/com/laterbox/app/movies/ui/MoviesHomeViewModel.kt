@@ -42,9 +42,56 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+sealed interface MarkingWatchedToastState {
+    data object Idle : MarkingWatchedToastState
+    data class InProgress(
+        val requestId: Long,
+        val message: String = "Marking episodes as watched..."
+    ) : MarkingWatchedToastState
+    data class Completed(
+        val requestId: Long,
+        val message: String
+    ) : MarkingWatchedToastState
+    data class Failed(
+        val requestId: Long,
+        val message: String
+    ) : MarkingWatchedToastState
+}
+
+@androidx.compose.runtime.Immutable
+data class ContinueWatchingSectionState(
+    val isLoading: Boolean = true,
+    val items: List<WatchHistoryItem> = emptyList()
+)
+
+@androidx.compose.runtime.Immutable
+data class HeroCarouselSectionState(
+    val isLoading: Boolean = true,
+    val banners: List<MovieTitleSummary> = emptyList(),
+    val errorMessage: String? = null
+)
+
+@androidx.compose.runtime.Immutable
+data class CatalogueRowsSectionState(
+    val isLoading: Boolean = true,
+    val feed: MoviesHomeFeed? = null,
+    val topRatedRail: List<MovieTitleSummary> = emptyList(),
+    val recentlyAddedRail: List<MovieTitleSummary> = emptyList(),
+    val personalizedSections: List<com.laterbox.app.movies.domain.model.BrowseSection> = emptyList(),
+    val becauseYouWatchedGroups: List<BecauseYouWatchedGroup> = emptyList(),
+    val personalizedForYouRail: List<PersonalizedTitleRecommendation> = emptyList(),
+    val surprisePick: SurprisePickResult? = null,
+    val isPersonalizationActive: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@androidx.compose.runtime.Immutable
 data class MoviesHomeUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val isContinueWatchingLoading: Boolean = false,
+    val isHeroCarouselLoading: Boolean = false,
+    val isCatalogueRowsLoading: Boolean = false,
     val feed: MoviesHomeFeed? = null,
     val topRatedRail: List<MovieTitleSummary> = emptyList(),
     val watchlist: List<MovieTitleSummary> = emptyList(),
@@ -141,8 +188,28 @@ class MoviesHomeViewModel(
     private val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator? = null
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(MoviesHomeUiState())
+    private val _uiState = MutableStateFlow(
+        MoviesHomeUiState(
+            isLoading = true,
+            isContinueWatchingLoading = true,
+            isHeroCarouselLoading = true,
+            isCatalogueRowsLoading = true
+        )
+    )
     val uiState: StateFlow<MoviesHomeUiState> = _uiState.asStateFlow()
+
+    private val _continueWatchingState = MutableStateFlow(ContinueWatchingSectionState())
+    val continueWatchingState: StateFlow<ContinueWatchingSectionState> = _continueWatchingState.asStateFlow()
+
+    private val _heroCarouselState = MutableStateFlow(HeroCarouselSectionState())
+    val heroCarouselState: StateFlow<HeroCarouselSectionState> = _heroCarouselState.asStateFlow()
+
+    private val _catalogueRowsState = MutableStateFlow(CatalogueRowsSectionState())
+    val catalogueRowsState: StateFlow<CatalogueRowsSectionState> = _catalogueRowsState.asStateFlow()
+
+    private val _markingWatchedState = MutableStateFlow<MarkingWatchedToastState>(MarkingWatchedToastState.Idle)
+    val markingWatchedState: StateFlow<MarkingWatchedToastState> = _markingWatchedState.asStateFlow()
+    private val markWatchedSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
     private var loadJob: Job? = null
     private var filterJob: Job? = null
@@ -175,6 +242,31 @@ class MoviesHomeViewModel(
     @Volatile private var latestBehavioralSignals: List<IntelligenceSignalEntity> = emptyList()
     @Volatile private var remoteExperienceIntelligenceEnabled: Boolean = true
     private val sessionExposureCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun syncSectionFlowsFromUiState() {
+        val current = _uiState.value
+        _continueWatchingState.value = ContinueWatchingSectionState(
+            isLoading = current.isContinueWatchingLoading,
+            items = current.continueWatching
+        )
+        _heroCarouselState.value = HeroCarouselSectionState(
+            isLoading = current.isHeroCarouselLoading,
+            banners = current.feed?.featuredBanners.orEmpty(),
+            errorMessage = if (current.feed == null) current.errorMessage else null
+        )
+        _catalogueRowsState.value = CatalogueRowsSectionState(
+            isLoading = current.isCatalogueRowsLoading,
+            feed = current.feed,
+            topRatedRail = current.topRatedRail,
+            recentlyAddedRail = current.recentlyAddedRail,
+            personalizedSections = current.personalizedSections,
+            becauseYouWatchedGroups = current.becauseYouWatchedGroups,
+            personalizedForYouRail = current.personalizedForYouRail,
+            surprisePick = current.surprisePick,
+            isPersonalizationActive = current.isPersonalizationActive,
+            errorMessage = if (current.feed == null) current.errorMessage else null
+        )
+    }
 
     private fun effectiveHiddenKeys(): Set<String> =
         if (pendingHiddenMediaKeys.isEmpty()) rawHiddenKeys else rawHiddenKeys + pendingHiddenMediaKeys
@@ -221,6 +313,9 @@ class MoviesHomeViewModel(
 
     init {
         viewModelScope.launch {
+            runCatching { moviesRepository.reconcileOfflineWatchHistory() }
+        }
+        viewModelScope.launch {
             moviesRepository.observeWatchlist().collect { list ->
                 rawWatchlist = list
                 _uiState.update { current ->
@@ -249,7 +344,17 @@ class MoviesHomeViewModel(
                         }
                     }
                 }
-                _uiState.update { it.copy(continueWatching = effectiveContinueWatching()) }
+                val cwEffective = effectiveContinueWatching()
+                _uiState.update {
+                    it.copy(
+                        isContinueWatchingLoading = false,
+                        continueWatching = cwEffective
+                    )
+                }
+                _continueWatchingState.value = ContinueWatchingSectionState(
+                    isLoading = false,
+                    items = cwEffective
+                )
             }
         }
         viewModelScope.launch {
@@ -316,6 +421,7 @@ class MoviesHomeViewModel(
                         filteredItems = filtered
                     )
                 }
+                syncSectionFlowsFromUiState()
                 scheduleDiscoveryRecompute()
             }
         }
@@ -434,10 +540,13 @@ class MoviesHomeViewModel(
                         immediate.copy(
                             isLoading = false,
                             isRefreshing = cachedSnapshot.isStale,
+                            isHeroCarouselLoading = false,
+                            isCatalogueRowsLoading = false,
                             feed = cachedSnapshot.feed,
                             errorMessage = null
                         )
                     }
+                    syncSectionFlowsFromUiState()
                     swrHasCached = true
                     swrPaintedFresh = !cachedSnapshot.isStale
                 }
@@ -447,29 +556,16 @@ class MoviesHomeViewModel(
                     it.copy(
                         isLoading = !swrHasCached,
                         isRefreshing = swrHasCached && forceRefresh,
+                        isHeroCarouselLoading = !swrHasCached,
+                        isCatalogueRowsLoading = !swrHasCached,
                         errorMessage = null
                     )
                 }
-            }
-            // Priority 1: render main home feed as soon as it resolves (cache or live),
-            // while Top Rated & Newest discovery rails load concurrently without blocking first render.
-            val topRatedDeferred = async {
-                moviesRepository.getCatalogue(
-                    kind = null,
-                    page = 1,
-                    pageSize = 12,
-                    sort = CatalogueSort.TOP_RATED
-                ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
-            }
-            val newestDeferred = async {
-                moviesRepository.getCatalogue(
-                    kind = null,
-                    page = 1,
-                    pageSize = 12,
-                    sort = CatalogueSort.NEWEST
-                ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
+                syncSectionFlowsFromUiState()
             }
 
+            // Priority 1: Resolve primary hero/home feed cleanly before secondary catalogue rails so
+            // Continue Watching and Hero Carousel never wait on slower catalogue calls.
             val effectiveForceRefresh = forceRefresh || (swrHasCached && !swrPaintedFresh)
             val result = if (swrPaintedFresh && !forceRefresh) Result.success(_uiState.value.feed!!) else moviesRepository.getHomeFeed(forceRefresh = effectiveForceRefresh)
             result.fold(
@@ -479,10 +575,13 @@ class MoviesHomeViewModel(
                         immediateDiscovery.copy(
                             isLoading = false,
                             isRefreshing = false,
+                            isHeroCarouselLoading = false,
+                            isCatalogueRowsLoading = false,
                             feed = feed,
                             errorMessage = null
                         )
                     }
+                    syncSectionFlowsFromUiState()
                     val missingHeroMovies = feed.featuredBanners.filter {
                         it.kind == MediaKind.MOVIE && (it.durationMinutes == null || it.durationMinutes <= 0)
                     }
@@ -523,6 +622,7 @@ class MoviesHomeViewModel(
                                     )
                                     current.copy(feed = updatedFeed)
                                 }
+                                syncSectionFlowsFromUiState()
                             }
                         }
                     }
@@ -532,17 +632,37 @@ class MoviesHomeViewModel(
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
+                            isHeroCarouselLoading = false,
+                            isCatalogueRowsLoading = false,
                             errorMessage = error.message?.takeIf { msg -> msg.isNotBlank() }
                                 ?: "Could not load Movies & TV discovery feed."
                         )
                     }
+                    syncSectionFlowsFromUiState()
                 }
             )
 
-            // Update progressive secondary discovery rails when ready
+            // Priority 2: Load secondary Top Rated & Newest discovery rails concurrently after hero/feed
+            val topRatedDeferred = async {
+                moviesRepository.getCatalogue(
+                    kind = null,
+                    page = 1,
+                    pageSize = 12,
+                    sort = CatalogueSort.TOP_RATED
+                ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
+            }
+            val newestDeferred = async {
+                moviesRepository.getCatalogue(
+                    kind = null,
+                    page = 1,
+                    pageSize = 12,
+                    sort = CatalogueSort.NEWEST
+                ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
+            }
             val topRated = topRatedDeferred.await()
             if (topRated.isNotEmpty()) {
                 _uiState.update { it.copy(topRatedRail = topRated) }
+                syncSectionFlowsFromUiState()
                 scheduleDiscoveryRecompute()
             }
             val newest = newestDeferred.await()
@@ -920,10 +1040,69 @@ class MoviesHomeViewModel(
         sessionExposureCounts[mediaKey] = (sessionExposureCounts[mediaKey] ?: 0) + 1
     }
 
+    fun clearMarkingWatchedState() {
+        _markingWatchedState.value = MarkingWatchedToastState.Idle
+    }
+
     fun markWatched(item: MovieTitleSummary) {
+        val reqId = markWatchedSeq.incrementAndGet()
+        if (item.kind.isEpisodic) {
+            _markingWatchedState.value = MarkingWatchedToastState.InProgress(
+                requestId = reqId,
+                message = "Marking episodes as watched..."
+            )
+        }
         viewModelScope.launch {
-            moviesRepository.markWatched(item = item, durationMs = (item.durationMinutes ?: 90) * 60_000L)
-            _uiState.update { it.copy(actionFeedbackMessage = "Marked ${item.title} as watched") }
+            runCatching {
+                if (item.kind.isEpisodic) {
+                    val details = moviesRepository.getDetails(item.providerId, item.id, forceRefresh = false).getOrNull()
+                    val seasons = details?.seasons.orEmpty()
+                    val markedCount = if (seasons.isNotEmpty()) {
+                        moviesRepository.markSeriesWatched(item = item, seasons = seasons)
+                    } else {
+                        val season1Eps = moviesRepository.getEpisodes(item.providerId, item.id, 1).getOrNull().orEmpty()
+                        if (season1Eps.isNotEmpty()) {
+                            moviesRepository.markSeriesWatched(
+                                item = item,
+                                seasons = listOf(
+                                    com.laterbox.app.movies.domain.model.SeasonSummary(
+                                        seasonNumber = 1,
+                                        episodeCount = season1Eps.size,
+                                        availableEpisodes = season1Eps.map { it.episodeNumber }
+                                    )
+                                ),
+                                episodesBySeason = mapOf(1 to season1Eps)
+                            )
+                        } else {
+                            0
+                        }
+                    }
+                    if (markedCount <= 0) {
+                        moviesRepository.markWatched(
+                            item = item,
+                            durationMs = (item.durationMinutes ?: 45) * 60_000L
+                        )
+                    }
+                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                        requestId = reqId,
+                        message = "Series marked as watched."
+                    )
+                } else {
+                    moviesRepository.markWatched(
+                        item = item,
+                        durationMs = (item.durationMinutes ?: 90) * 60_000L
+                    )
+                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                        requestId = reqId,
+                        message = "Marked ${item.title} as watched"
+                    )
+                }
+            }.onFailure {
+                _markingWatchedState.value = MarkingWatchedToastState.Failed(
+                    requestId = reqId,
+                    message = "Couldn't mark ${item.title} as watched."
+                )
+            }
         }
     }
 
@@ -954,6 +1133,7 @@ class MoviesHomeViewModel(
                 actionErrorMessage = null
             )
         }
+        syncSectionFlowsFromUiState()
         scheduleDiscoveryRecompute()
 
         viewModelScope.launch {
@@ -983,6 +1163,7 @@ class MoviesHomeViewModel(
                             actionErrorMessage = "Couldn't hide ${item.title}. Please try again."
                         )
                     }
+                    syncSectionFlowsFromUiState()
                     scheduleDiscoveryRecompute()
                 } else {
                     if (keys.any { it in rawHiddenKeys }) {
@@ -1025,6 +1206,7 @@ class MoviesHomeViewModel(
                 actionErrorMessage = null
             )
         }
+        syncSectionFlowsFromUiState()
         viewModelScope.launch {
             try {
                 val res = runCatching { moviesRepository.removeFromContinueWatching(entry.providerId, entry.titleId) }
@@ -1037,6 +1219,7 @@ class MoviesHomeViewModel(
                             actionErrorMessage = "Couldn't remove ${entry.title} from Continue Watching."
                         )
                     }
+                    syncSectionFlowsFromUiState()
                 } else {
                     val stillInRaw = rawContinueWatching.any {
                         (it.stableMediaKey in keys || it.compositeId in keys) && it.lastWatchedAt <= removedAt
@@ -1205,6 +1388,7 @@ class MoviesHomeViewModel(
                     surprisePick = cachedOverlay?.surprisePick ?: updated.surprisePick
                 )
             }
+            syncSectionFlowsFromUiState()
 
             if (coordinator != null && remoteExperienceIntelligenceEnabled && candidatePool.isNotEmpty()) {
                 cloudDiscoveryJob?.cancel()
@@ -1230,6 +1414,7 @@ class MoviesHomeViewModel(
                             surprisePick = cloudOverlay.surprisePick ?: current.surprisePick
                         )
                     }
+                    syncSectionFlowsFromUiState()
                 }
             }
         }

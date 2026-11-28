@@ -278,6 +278,9 @@ fun LaterboxApp(
     val inboxListState = rememberLazyListState()
     val collectionsGridState = rememberLazyGridState()
     val archiveListState = rememberLazyListState()
+    val downloadsListState = rememberLazyListState()
+    val moviesHomeListState = rememberLazyListState()
+    val moviesFilteredListState = rememberLazyListState()
     var inboxComposerText by rememberSaveable { mutableStateOf("") }
     var isInboxComposerExpanded by rememberSaveable { mutableStateOf(false) }
     var inboxOverlayHeightPx by remember { mutableIntStateOf(0) }
@@ -547,6 +550,11 @@ fun LaterboxApp(
                 LaterboxDestination.Archive.route
             )
         }
+        val scrollToTopByRoute = remember(topLevelBottomBarRoutes) {
+            topLevelBottomBarRoutes.associateWith {
+                kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+            }
+        }
         val isLocalVideoViewerActive = activeViewerAsset?.mediaType == com.laterbox.app.media.domain.model.MediaType.VIDEO
         val isInboxOverlayVisible = activeTabDockSpec != null &&
             !isLocalVideoViewerActive &&
@@ -569,12 +577,16 @@ fun LaterboxApp(
         val navigateTopLevel: (String) -> Unit = { route ->
             haptics.tick()
             closeDrawerIfNarrow()
-            navController.navigate(route) {
-                popUpTo(navController.graph.startDestinationId) {
-                    saveState = true
+            if (route == currentRoute && route in topLevelBottomBarRoutes) {
+                scrollToTopByRoute[route]?.tryEmit(Unit)
+            } else {
+                navController.navigate(route) {
+                    popUpTo(navController.graph.startDestinationId) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
                 }
-                launchSingleTop = true
-                restoreState = true
             }
         }
 
@@ -828,7 +840,8 @@ fun LaterboxApp(
                                     inboxViewModel.onAcceptCollectionSuggestion(suggestion)
                                     toastController.showSuccess("Added to \"${suggestion.collection.name}\"")
                                 },
-                                onDismissCollectionSuggestion = inboxViewModel::onDismissCollectionSuggestion
+                                onDismissCollectionSuggestion = inboxViewModel::onDismissCollectionSuggestion,
+                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Inbox.route)
                             )
                         }
 
@@ -1163,7 +1176,8 @@ fun LaterboxApp(
                                 onMenuClick = openMenuHandler,
                                 onSearchQueryChange = collectionsViewModel::onSearchQueryChange,
                                 onClearSearch = collectionsViewModel::onClearSearch,
-                                gridState = collectionsGridState
+                                gridState = collectionsGridState,
+                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Collections.route)
                             )
                         }
 
@@ -1238,7 +1252,8 @@ fun LaterboxApp(
                                 viewMode = preferences.inboxViewMode,
                                 mediaReadyLinkIds = inboxUiState.mediaReadyLinkIds,
                                 onToggleRead = { link -> inboxViewModel.onToggleRead(link.id, link.isRead) },
-                                listState = archiveListState
+                                listState = archiveListState,
+                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Archive.route)
                             )
                         }
 
@@ -1277,7 +1292,9 @@ fun LaterboxApp(
                                     navController.navigate(
                                         LaterboxDestination.DownloadedSeriesDetail.createRoute(series.seriesKey)
                                     )
-                                }
+                                },
+                                listState = downloadsListState,
+                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Downloads.route)
                             )
                         }
 
@@ -1343,6 +1360,32 @@ fun LaterboxApp(
                         composable(LaterboxDestination.Movies.route) {
                             val moviesHomeViewModel: com.laterbox.app.movies.ui.MoviesHomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
                             val moviesUiState by moviesHomeViewModel.uiState.collectAsState()
+                            val markingWatchedState by moviesHomeViewModel.markingWatchedState.collectAsState()
+                            LaunchedEffect(markingWatchedState) {
+                                when (val state = markingWatchedState) {
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.InProgress -> {
+                                        toastController.showLoading(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                    }
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.Completed -> {
+                                        toastController.showSuccess(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                        moviesHomeViewModel.clearMarkingWatchedState()
+                                    }
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.Failed -> {
+                                        toastController.showError(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                        moviesHomeViewModel.clearMarkingWatchedState()
+                                    }
+                                    com.laterbox.app.movies.ui.MarkingWatchedToastState.Idle -> Unit
+                                }
+                            }
                             LaunchedEffect(moviesUiState.actionFeedbackMessage) {
                                 val msg = moviesUiState.actionFeedbackMessage ?: return@LaunchedEffect
                                 toastController.showSuccess(msg)
@@ -1442,7 +1485,13 @@ fun LaterboxApp(
                                 onDismissRemoteAnnouncement = { id -> remoteConfigManager?.dismissAnnouncement(id) },
                                 onRecordCardExposure = moviesHomeViewModel::recordCardExposure,
                                 onSetTitleReaction = moviesHomeViewModel::setTitleReaction,
-                                onSetHistoryTitleReaction = moviesHomeViewModel::setHistoryTitleReaction
+                                onSetHistoryTitleReaction = moviesHomeViewModel::setHistoryTitleReaction,
+                                continueWatchingStateFlow = moviesHomeViewModel.continueWatchingState,
+                                heroCarouselStateFlow = moviesHomeViewModel.heroCarouselState,
+                                catalogueRowsStateFlow = moviesHomeViewModel.catalogueRowsState,
+                                homeListState = moviesHomeListState,
+                                filteredListState = moviesFilteredListState,
+                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Movies.route)
                             )
                         }
 
@@ -1457,6 +1506,32 @@ fun LaterboxApp(
                                 factory = AppViewModelProvider.Factory
                             )
                             val watchlistUiState by moviesHomeViewModel.uiState.collectAsState()
+                            val markingWatchedState by moviesHomeViewModel.markingWatchedState.collectAsState()
+                            LaunchedEffect(markingWatchedState) {
+                                when (val state = markingWatchedState) {
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.InProgress -> {
+                                        toastController.showLoading(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                    }
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.Completed -> {
+                                        toastController.showSuccess(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                        moviesHomeViewModel.clearMarkingWatchedState()
+                                    }
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.Failed -> {
+                                        toastController.showError(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                        moviesHomeViewModel.clearMarkingWatchedState()
+                                    }
+                                    com.laterbox.app.movies.ui.MarkingWatchedToastState.Idle -> Unit
+                                }
+                            }
                             LaunchedEffect(watchlistUiState.actionFeedbackMessage) {
                                 val msg = watchlistUiState.actionFeedbackMessage ?: return@LaunchedEffect
                                 toastController.showSuccess(msg)
@@ -1533,6 +1608,32 @@ fun LaterboxApp(
                             }
 
                             val catState by moviesCatalogueViewModel.uiState.collectAsState()
+                            val markingWatchedState by moviesCatalogueViewModel.markingWatchedState.collectAsState()
+                            LaunchedEffect(markingWatchedState) {
+                                when (val state = markingWatchedState) {
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.InProgress -> {
+                                        toastController.showLoading(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                    }
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.Completed -> {
+                                        toastController.showSuccess(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                        moviesCatalogueViewModel.clearMarkingWatchedState()
+                                    }
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.Failed -> {
+                                        toastController.showError(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                        moviesCatalogueViewModel.clearMarkingWatchedState()
+                                    }
+                                    com.laterbox.app.movies.ui.MarkingWatchedToastState.Idle -> Unit
+                                }
+                            }
                             LaunchedEffect(catState.actionFeedbackMessage) {
                                 val msg = catState.actionFeedbackMessage ?: return@LaunchedEffect
                                 toastController.showSuccess(msg)
@@ -1602,6 +1703,32 @@ fun LaterboxApp(
                                 movieDetailViewModel.load(providerId, titleId)
                             }
                             val detailState by movieDetailViewModel.uiState.collectAsState()
+                            val markingWatchedState by movieDetailViewModel.markingWatchedState.collectAsState()
+                            LaunchedEffect(markingWatchedState) {
+                                when (val state = markingWatchedState) {
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.InProgress -> {
+                                        toastController.showLoading(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                    }
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.Completed -> {
+                                        toastController.showSuccess(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                        movieDetailViewModel.clearMarkingWatchedState()
+                                    }
+                                    is com.laterbox.app.movies.ui.MarkingWatchedToastState.Failed -> {
+                                        toastController.showError(
+                                            message = state.message,
+                                            dedupeKey = "mark_watched_progress"
+                                        )
+                                        movieDetailViewModel.clearMarkingWatchedState()
+                                    }
+                                    com.laterbox.app.movies.ui.MarkingWatchedToastState.Idle -> Unit
+                                }
+                            }
                             LaunchedEffect(detailState.actionFeedbackMessage) {
                                 val msg = detailState.actionFeedbackMessage ?: return@LaunchedEffect
                                 toastController.showSuccess(msg)
@@ -1680,7 +1807,8 @@ fun LaterboxApp(
                                 onSelectEpisodeDownloadSource = movieDetailViewModel::startEpisodeDownloadWithSource,
                                 onDismissEpisodeResolutionPicker = movieDetailViewModel::dismissEpisodeResolutionPicker,
                                 onSetTitleReaction = movieDetailViewModel::setTitleReaction,
-                                onSetRelatedTitleReaction = movieDetailViewModel::setRelatedTitleReaction
+                                onSetRelatedTitleReaction = movieDetailViewModel::setRelatedTitleReaction,
+                                onMarkRelatedWatched = movieDetailViewModel::markRelatedWatched
                             )
                         }
 
@@ -2235,6 +2363,9 @@ fun LaterboxApp(
                                         }
                                         if (targetRoute != currentRoute) {
                                             navigateTopLevel(targetRoute)
+                                        } else {
+                                            haptics.tick()
+                                            scrollToTopByRoute[targetRoute]?.tryEmit(Unit)
                                         }
                                     },
                                     modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height }

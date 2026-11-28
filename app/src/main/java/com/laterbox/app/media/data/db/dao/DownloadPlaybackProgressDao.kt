@@ -12,6 +12,9 @@ interface DownloadPlaybackProgressDao {
     @Query("SELECT * FROM download_playback_progress ORDER BY updated_at DESC")
     fun observeAll(): Flow<List<DownloadPlaybackProgressEntity>>
 
+    @Query("SELECT * FROM download_playback_progress ORDER BY updated_at DESC")
+    suspend fun getAllSnapshot(): List<DownloadPlaybackProgressEntity>
+
     @Query("SELECT * FROM download_playback_progress WHERE progress_key = :progressKey LIMIT 1")
     suspend fun getByKey(progressKey: String): DownloadPlaybackProgressEntity?
 

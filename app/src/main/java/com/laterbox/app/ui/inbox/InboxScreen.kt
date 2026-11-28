@@ -16,6 +16,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -156,6 +158,7 @@ fun InboxScreen(
     onDismissResurfacedLink: (SavedLink) -> Unit = {},
     onAcceptCollectionSuggestion: (LinkCollectionSuggestion) -> Unit = {},
     onDismissCollectionSuggestion: (LinkCollectionSuggestion) -> Unit = {},
+    scrollToTopSignal: Flow<Unit> = emptyFlow(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -184,6 +187,14 @@ fun InboxScreen(
     var headerHeightPx by remember { mutableFloatStateOf(0f) }
     var headerOffsetPx by rememberSaveable { mutableFloatStateOf(0f) }
     var pendingViewModeAnchor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    LaunchedEffect(scrollToTopSignal, listState) {
+        scrollToTopSignal.collect {
+            scrollJob?.cancel()
+            headerOffsetPx = 0f
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LaunchedEffect(headerHeightPx) {
         if (headerHeightPx > 0f) {

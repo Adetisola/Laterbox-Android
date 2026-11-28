@@ -134,11 +134,12 @@ interface MoviesRepository {
         episodeNumber: Int? = null
     ): Long
 
-    fun observeViewingHistory(limit: Int = 50): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
-    fun observeMovieWatchHistory(limit: Int = 50): Flow<List<WatchHistoryItem>> = observeViewingHistory(limit)
-    fun observeEpisodeWatchHistory(limit: Int = 50): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
-    fun observeTrailerHistory(limit: Int = 50): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
-    fun observeHiddenHistory(limit: Int = 50): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
+    fun observeViewingHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
+    fun observeMovieWatchHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> = observeViewingHistory(limit)
+    fun observeEpisodeWatchHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
+    fun observeTrailerHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
+    fun observeHiddenHistory(limit: Int = 500): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
+    suspend fun reconcileOfflineWatchHistory(): Int = 0
 
     fun observeSeriesProgress(
         providerId: String,

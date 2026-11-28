@@ -270,7 +270,7 @@ class EiSyncCoordinator(
             }
         }
 
-        for (h in mDao.getWatchHistorySnapshot(120)) {
+        for (h in mDao.getWatchHistorySnapshot(1_000)) {
             if (h.lastWatchedAt >= sinceMs) {
                 items += SyncEntityEnvelopeDto(
                     entityType = "movie_watch_history",

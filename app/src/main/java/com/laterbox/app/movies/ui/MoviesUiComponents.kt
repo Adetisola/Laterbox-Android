@@ -1294,23 +1294,92 @@ fun MoviesHeroCarousel(
 }
 
 @Composable
+fun HeroCarouselSkeleton(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .aspectRatio(16f / 9f)
+            .heightIn(min = 216.dp, max = 300.dp)
+            .skeletonShimmer(shape = RoundedCornerShape(20.dp))
+    )
+}
+
+@Composable
+fun ContinueWatchingSectionSkeleton(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(160.dp)
+                .height(20.dp)
+                .skeletonShimmer(shape = RoundedCornerShape(6.dp))
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(2) {
+                Box(
+                    modifier = Modifier
+                        .width(196.dp)
+                        .aspectRatio(16f / 9f)
+                        .skeletonShimmer(shape = RoundedCornerShape(14.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CatalogueRailsSkeleton(
+    railCount: Int = 2,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        repeat(railCount) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(180.dp)
+                        .height(20.dp)
+                        .skeletonShimmer(shape = RoundedCornerShape(6.dp))
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .width(132.dp)
+                                .aspectRatio(2f / 3f)
+                                .skeletonShimmer(shape = RoundedCornerShape(14.dp))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun MoviesHomeSkeleton(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp)
+            .padding(vertical = 16.dp)
             .testTag("movies_loading_skeleton"),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Box(
+        HeroCarouselSkeleton()
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .heightIn(min = 216.dp, max = 300.dp)
-                .skeletonShimmer(shape = RoundedCornerShape(20.dp))
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
@@ -1332,24 +1401,8 @@ fun MoviesHomeSkeleton(modifier: Modifier = Modifier) {
                     .skeletonShimmer(shape = RoundedCornerShape(16.dp))
             )
         }
-        repeat(2) {
-            Box(
-                modifier = Modifier
-                    .width(180.dp)
-                    .height(20.dp)
-                    .skeletonShimmer(shape = RoundedCornerShape(6.dp))
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(3) {
-                    Box(
-                        modifier = Modifier
-                            .width(132.dp)
-                            .aspectRatio(2f / 3f)
-                            .skeletonShimmer(shape = RoundedCornerShape(14.dp))
-                    )
-                }
-            }
-        }
+        ContinueWatchingSectionSkeleton()
+        CatalogueRailsSkeleton(railCount = 2)
     }
 }
 

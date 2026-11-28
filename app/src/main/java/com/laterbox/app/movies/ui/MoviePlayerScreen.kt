@@ -514,6 +514,11 @@ fun LocalVideoPlayerScreen(
                             )
                         )
                         if (movieRefParts != null && moviesRepo != null && cleanPos > 0L) {
+                            val cleanFallbackTitle = displayTitle
+                                .replace(Regex("\\s*·\\s*S\\d+\\s*·\\s*E\\d+(?:\\s*\\([^)]+\\))?$", RegexOption.IGNORE_CASE), "")
+                                .replace(Regex("\\s*\\((?:360p|480p|720p|1080p|2160p|4K|HD|SD|CAM)\\)$", RegexOption.IGNORE_CASE), "")
+                                .trim()
+                                .ifBlank { displayTitle }
                             val summary = moviesRepo.getCachedSummary(movieRefParts.providerId, movieRefParts.titleId)
                                 ?: MovieTitleSummary(
                                     id = movieRefParts.titleId,
@@ -523,7 +528,7 @@ fun LocalVideoPlayerScreen(
                                     } else {
                                         MediaKind.MOVIE
                                     },
-                                    title = displayTitle,
+                                    title = cleanFallbackTitle,
                                     posterUrl = asset.artworkUrl,
                                     sourceBadge = DataSourceBadge.LIVE_MOVIEBOX,
                                     isPlayableHint = true

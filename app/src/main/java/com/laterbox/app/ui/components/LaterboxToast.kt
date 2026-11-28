@@ -66,6 +66,7 @@ data class LaterboxToastItem(
     val durationMs: Long? = LaterboxToastController.DEFAULT_DURATION_MS,
     val dedupeKey: String? = null,
     val persistent: Boolean = false,
+    val isLoading: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
@@ -160,6 +161,20 @@ class LaterboxToastController(
         persistent = true
     )
 
+    fun showLoading(
+        message: String,
+        dedupeKey: String,
+        onDismiss: (() -> Unit)? = null
+    ): String = show(
+        message = message,
+        variant = LaterboxToastVariant.NEUTRAL,
+        onDismiss = onDismiss,
+        durationMs = null,
+        dedupeKey = dedupeKey,
+        persistent = true,
+        isLoading = true
+    )
+
     fun show(
         message: String,
         variant: LaterboxToastVariant = LaterboxToastVariant.NEUTRAL,
@@ -168,7 +183,8 @@ class LaterboxToastController(
         onDismiss: (() -> Unit)? = null,
         durationMs: Long? = if (variant == LaterboxToastVariant.OFFLINE) null else DEFAULT_DURATION_MS,
         dedupeKey: String? = null,
-        persistent: Boolean = variant == LaterboxToastVariant.OFFLINE
+        persistent: Boolean = variant == LaterboxToastVariant.OFFLINE,
+        isLoading: Boolean = false
     ): String {
         val cleanMessage = message.trim()
         if (cleanMessage.isEmpty()) return ""
@@ -195,6 +211,7 @@ class LaterboxToastController(
                     onDismiss = onDismiss,
                     durationMs = effectiveDuration,
                     persistent = persistent,
+                    isLoading = isLoading,
                     createdAtMs = now
                 )
                 // Place updated notification at top as newest feedback
@@ -210,6 +227,7 @@ class LaterboxToastController(
                     durationMs = effectiveDuration,
                     dedupeKey = effectiveDedupeKey,
                     persistent = persistent,
+                    isLoading = isLoading,
                     createdAtMs = now
                 )
                 current.add(0, resultItem)
@@ -443,12 +461,20 @@ private fun LaterboxToastCard(
                     .background(accentColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    painter = painterResource(id = badgeIconRes),
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = accentColor
-                )
+                if (toast.isLoading) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        color = accentColor,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(id = badgeIconRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = accentColor
+                    )
+                }
             }
 
             Text(

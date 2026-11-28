@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,8 @@ import com.laterbox.app.ui.components.LaterboxTabHeader
 import com.laterbox.app.ui.components.SavedLinkCard
 import com.laterbox.app.ui.components.savedLinkCardContentType
 import com.laterbox.app.ui.theme.LaterboxTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -80,12 +83,19 @@ fun ArchiveScreen(
     mediaReadyLinkIds: Set<Long> = emptySet(),
     onToggleRead: ((SavedLink) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
+    scrollToTopSignal: Flow<Unit> = emptyFlow(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(scrollToTopSignal, listState) {
+        scrollToTopSignal.collect {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     var collapsedGroups by rememberSaveable { mutableStateOf(setOf<String>()) }
 

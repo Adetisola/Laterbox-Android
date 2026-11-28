@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +79,8 @@ import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.LaterboxShapeTokens
 import com.laterbox.app.ui.components.LaterboxTabHeader
 import com.laterbox.app.ui.theme.LaterboxTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 @Composable
 fun DownloadsScreen(
@@ -89,7 +92,9 @@ fun DownloadsScreen(
     onOpenVideoAsset: ((MediaAsset) -> Unit)? = null,
     onOpenSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
     playbackPreferences: com.laterbox.app.movies.ui.PlayerPlaybackPreferences = com.laterbox.app.movies.ui.PlayerPlaybackPreferences(),
-    onSubtitleStyleChange: (com.laterbox.app.data.preferences.SubtitleStyleConfig) -> Unit = {}
+    onSubtitleStyleChange: (com.laterbox.app.data.preferences.SubtitleStyleConfig) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
+    scrollToTopSignal: Flow<Unit> = emptyFlow()
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -175,6 +180,8 @@ fun DownloadsScreen(
         onToggleSeriesSelection = { group ->
             viewModel.onToggleSeriesSelection(group.allAssets.map { it.id })
         },
+        listState = listState,
+        scrollToTopSignal = scrollToTopSignal,
         modifier = modifier
     )
 
@@ -255,13 +262,20 @@ internal fun DownloadsScreenContent(
     onExportSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
     onDeleteSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
     onToggleSeriesSelection: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
+    scrollToTopSignal: Flow<Unit> = emptyFlow(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
     val keyboardController = LocalSoftwareKeyboardController.current
-    val listState = rememberLazyListState()
+
+    LaunchedEffect(scrollToTopSignal, listState) {
+        scrollToTopSignal.collect {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     var isSearchVisible by remember { mutableStateOf(false) }
     var showStorageSheet by remember { mutableStateOf(false) }

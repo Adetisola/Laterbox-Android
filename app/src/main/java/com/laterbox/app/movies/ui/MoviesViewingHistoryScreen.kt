@@ -660,7 +660,7 @@ private fun ViewingHistoryRowCard(
                 val thumbUrl = item.backdropUrl ?: item.posterUrl
                 if (!thumbUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = thumbUrl,
+                        model = LaterboxImageRequests.backdrop(androidx.compose.ui.platform.LocalContext.current, thumbUrl),
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -842,7 +842,7 @@ private fun ViewingHistorySeriesCard(
             ) {
                 if (!series.artworkUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = series.artworkUrl,
+                        model = LaterboxImageRequests.backdrop(androidx.compose.ui.platform.LocalContext.current, series.artworkUrl),
                         contentDescription = series.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -984,7 +984,7 @@ private fun ViewingHistorySeasonCard(
             ) {
                 if (!season.artworkUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = season.artworkUrl,
+                        model = LaterboxImageRequests.backdrop(androidx.compose.ui.platform.LocalContext.current, season.artworkUrl),
                         contentDescription = season.label,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1108,7 +1108,7 @@ private fun RecentlyViewedRowCard(
             ) {
                 if (!item.posterUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = item.posterUrl,
+                        model = LaterboxImageRequests.poster(androidx.compose.ui.platform.LocalContext.current, item.posterUrl),
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

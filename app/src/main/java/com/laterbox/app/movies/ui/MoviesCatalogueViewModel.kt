@@ -77,6 +77,10 @@ class MoviesCatalogueViewModel(
     private val _uiState = MutableStateFlow(MoviesCatalogueUiState())
     val uiState: StateFlow<MoviesCatalogueUiState> = _uiState.asStateFlow()
 
+    private val _markingWatchedState = MutableStateFlow<MarkingWatchedToastState>(MarkingWatchedToastState.Idle)
+    val markingWatchedState: StateFlow<MarkingWatchedToastState> = _markingWatchedState.asStateFlow()
+    private val markWatchedSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
     private var fetchJob: Job? = null
     private var suggestJob: Job? = null
     private var librarySuggestJob: Job? = null
@@ -572,10 +576,69 @@ class MoviesCatalogueViewModel(
         }
     }
 
+    fun clearMarkingWatchedState() {
+        _markingWatchedState.value = MarkingWatchedToastState.Idle
+    }
+
     fun markWatched(item: MovieTitleSummary) {
+        val reqId = markWatchedSeq.incrementAndGet()
+        if (item.kind.isEpisodic) {
+            _markingWatchedState.value = MarkingWatchedToastState.InProgress(
+                requestId = reqId,
+                message = "Marking episodes as watched..."
+            )
+        }
         viewModelScope.launch {
-            moviesRepository.markWatched(item = item, durationMs = (item.durationMinutes ?: 90) * 60_000L)
-            _uiState.update { it.copy(actionFeedbackMessage = "Marked ${item.title} as watched") }
+            runCatching {
+                if (item.kind.isEpisodic) {
+                    val details = moviesRepository.getDetails(item.providerId, item.id, forceRefresh = false).getOrNull()
+                    val seasons = details?.seasons.orEmpty()
+                    val markedCount = if (seasons.isNotEmpty()) {
+                        moviesRepository.markSeriesWatched(item = item, seasons = seasons)
+                    } else {
+                        val season1Eps = moviesRepository.getEpisodes(item.providerId, item.id, 1).getOrNull().orEmpty()
+                        if (season1Eps.isNotEmpty()) {
+                            moviesRepository.markSeriesWatched(
+                                item = item,
+                                seasons = listOf(
+                                    com.laterbox.app.movies.domain.model.SeasonSummary(
+                                        seasonNumber = 1,
+                                        episodeCount = season1Eps.size,
+                                        availableEpisodes = season1Eps.map { it.episodeNumber }
+                                    )
+                                ),
+                                episodesBySeason = mapOf(1 to season1Eps)
+                            )
+                        } else {
+                            0
+                        }
+                    }
+                    if (markedCount <= 0) {
+                        moviesRepository.markWatched(
+                            item = item,
+                            durationMs = (item.durationMinutes ?: 45) * 60_000L
+                        )
+                    }
+                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                        requestId = reqId,
+                        message = "Series marked as watched."
+                    )
+                } else {
+                    moviesRepository.markWatched(
+                        item = item,
+                        durationMs = (item.durationMinutes ?: 90) * 60_000L
+                    )
+                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                        requestId = reqId,
+                        message = "Marked ${item.title} as watched"
+                    )
+                }
+            }.onFailure {
+                _markingWatchedState.value = MarkingWatchedToastState.Failed(
+                    requestId = reqId,
+                    message = "Couldn't mark ${item.title} as watched."
+                )
+            }
         }
     }
 

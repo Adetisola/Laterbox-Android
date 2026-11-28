@@ -806,13 +806,21 @@ class SettingsViewModel(
     private val _viewingHistoryOverrides = MutableStateFlow(OptimisticHistoryOverrides())
     private val inFlightViewingHistoryOps = mutableSetOf<String>()
 
+    init {
+        if (moviesRepository != null) {
+            viewModelScope.launch {
+                runCatching { moviesRepository.reconcileOfflineWatchHistory() }
+            }
+        }
+    }
+
     val viewingHistoryUiState: StateFlow<ViewingHistoryUiState> = if (moviesRepository == null) {
         MutableStateFlow(ViewingHistoryUiState(isLoading = false)).asStateFlow()
     } else {
         combine(
-            moviesRepository.observeViewingHistory(100),
-            moviesRepository.observeRecentlyViewed(50),
-            moviesRepository.observeHiddenHistory(100),
+            moviesRepository.observeViewingHistory(5_000),
+            moviesRepository.observeRecentlyViewed(200),
+            moviesRepository.observeHiddenHistory(500),
             _viewingHistoryOverrides
         ) { history, recent, hidden, overrides ->
             val visibleHistory = when {
@@ -859,22 +867,22 @@ class SettingsViewModel(
         _viewingHistoryOverrides.update { it.copy(actionFeedbackMessage = null, actionErrorMessage = null) }
     }
 
-    fun observeViewingHistory(limit: Int = 100): Flow<List<WatchHistoryItem>> =
+    fun observeViewingHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> =
         moviesRepository?.observeViewingHistory(limit) ?: emptyFlow()
 
-    fun observeMovieWatchHistory(limit: Int = 100): Flow<List<WatchHistoryItem>> =
+    fun observeMovieWatchHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> =
         moviesRepository?.observeMovieWatchHistory(limit) ?: emptyFlow()
 
-    fun observeEpisodeWatchHistory(limit: Int = 100): Flow<List<WatchHistoryItem>> =
+    fun observeEpisodeWatchHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> =
         moviesRepository?.observeEpisodeWatchHistory(limit) ?: emptyFlow()
 
-    fun observeTrailerHistory(limit: Int = 100): Flow<List<WatchHistoryItem>> =
+    fun observeTrailerHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> =
         moviesRepository?.observeTrailerHistory(limit) ?: emptyFlow()
 
-    fun observeHiddenHistory(limit: Int = 100): Flow<List<WatchHistoryItem>> =
+    fun observeHiddenHistory(limit: Int = 500): Flow<List<WatchHistoryItem>> =
         moviesRepository?.observeHiddenHistory(limit) ?: emptyFlow()
 
-    fun observeRecentlyViewed(limit: Int = 50): Flow<List<MovieTitleSummary>> =
+    fun observeRecentlyViewed(limit: Int = 200): Flow<List<MovieTitleSummary>> =
         moviesRepository?.observeRecentlyViewed(limit) ?: emptyFlow()
 
     fun unhideMovieTitle(providerId: String, titleId: String) {
