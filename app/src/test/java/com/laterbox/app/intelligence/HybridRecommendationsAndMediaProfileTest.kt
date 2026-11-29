@@ -184,4 +184,140 @@ class HybridRecommendationsAndMediaProfileTest {
         assertEquals("/ei/v2/media/analyze", reqMedia.path)
         assertNotNull(db.intelligenceDao().getMediaContentProfile("moviebox:m1"))
     }
+
+    @Test
+    fun cachedOverlay_invalidatesOnLocalChanges_cloudVersion_candidates_accountSwitch_andLegacyEntries() = runBlocking {
+        val baseUrl = server.url("").toString().trimEnd('/')
+        val eiClient = LaterboxEiClient(
+            baseUrlProvider = { baseUrl },
+            authHeaderProvider = { "X-Firebase-AppCheck" to "appcheck-tok" }
+        )
+        val understandingRepo = UserUnderstandingRepository(db.intelligenceDao(), prefsRepo)
+        val coordinator = HybridRecommendationCoordinator(
+            intelligenceDao = db.intelligenceDao(),
+            userUnderstandingRepository = understandingRepo,
+            userPreferencesRepository = prefsRepo,
+            eiClient = eiClient,
+            nowMs = { 100_000L }
+        )
+
+        val m1 = MovieTitleSummary("m1", "moviebox", MediaKind.MOVIE, "Arrival", genres = listOf("Sci-Fi"), releaseDate = "2016-11-11")
+        val m2 = MovieTitleSummary("m2", "moviebox", MediaKind.MOVIE, "Annihilation", genres = listOf("Sci-Fi"), releaseDate = "2018-02-23")
+        val m3 = MovieTitleSummary("m3", "moviebox", MediaKind.MOVIE, "Dune", genres = listOf("Sci-Fi"), releaseDate = "2021-10-22")
+
+        val recJson = JSONObject().apply {
+            put("rankingVersion", "ei-rec-2.0")
+            put("profileVersion", 4)
+            put("usedCloudModel", false)
+            put("usedDecision1", false)
+            put("pickedForYou", JSONArray().put(JSONObject().apply {
+                put("mediaKey", "moviebox:m2")
+                put("score", 4.5)
+                put("deterministicScore", 4.0)
+                put("confidence", 0.8)
+            }))
+            put("becauseYouWatchedGroups", JSONArray())
+            put("recentlyAdded", JSONArray())
+        }
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        val pool = listOf(m1, m2)
+        val initial = coordinator.fetchHybridOverlay(
+            candidatePool = pool,
+            watchHistory = emptyList(),
+            watchlist = emptyList(),
+            hiddenMediaKeys = emptySet(),
+            sessionExposureCounts = emptyMap()
+        )
+        assertNotNull(initial)
+        // Baseline offline cache hit with identical inputs
+        assertNotNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+
+        // 1. Candidate catalogue change invalidates cache
+        org.junit.Assert.assertNull(
+            coordinator.getCachedOverlayIfValid(listOf(m1, m2, m3), emptySet(), emptyList())
+        )
+        // Still valid with original pool
+        assertNotNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+
+        // 2. Hidden exclusions change invalidates cache
+        org.junit.Assert.assertNull(
+            coordinator.getCachedOverlayIfValid(pool, setOf("moviebox:m2"), emptyList())
+        )
+
+        // 3. Explicit title reaction change invalidates cache
+        db.intelligenceDao().upsertTitleFeedback(
+            com.laterbox.app.data.local.entity.TitleFeedbackEntity(
+                mediaKey = "moviebox:m1",
+                compositeId = "moviebox:m1",
+                providerId = "moviebox",
+                titleId = "m1",
+                kind = MediaKind.MOVIE.name,
+                title = "Arrival",
+                reaction = "LIKE",
+                genresCsv = "Sci-Fi",
+                updatedAtMs = 100_500L
+            )
+        )
+        org.junit.Assert.assertNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+
+        // Re-fetch to capture updated fingerprint including title feedback
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        assertNotNull(coordinator.fetchHybridOverlay(pool, emptyList(), emptyList(), emptySet(), emptyMap()))
+        assertNotNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+
+        // 4. Local MOVIES facet update invalidates cache
+        db.intelligenceDao().upsertFacet(
+            com.laterbox.app.data.local.entity.UserTasteFacetEntity(
+                facetKey = "genre:thriller",
+                facetType = com.laterbox.app.data.local.entity.TasteFacetType.ENDURING_INTEREST.name,
+                surfaceScope = com.laterbox.app.data.local.entity.IntelligenceSurfaceScope.MOVIES.name,
+                displayLabel = "Thriller",
+                score = 0.85,
+                confidence = 0.8,
+                provenance = "Local signal",
+                evidenceSummary = "Test",
+                hasBehavioralEvidence = true,
+                firstObservedAtMs = 101_000L,
+                lastReinforcedAtMs = 101_000L
+            )
+        )
+        org.junit.Assert.assertNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+
+        // Re-fetch with facet included
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        assertNotNull(coordinator.fetchHybridOverlay(pool, emptyList(), emptyList(), emptySet(), emptyMap()))
+        assertNotNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+
+        // 5. Cloud user profile version change invalidates cache
+        db.intelligenceDao().upsertCloudUserProfile(
+            com.laterbox.app.data.local.entity.CloudUserProfileCacheEntity(
+                accountScope = "guest",
+                profileVersion = 6,
+                modelVersion = "v2",
+                summaryNarrative = "Updated cloud profile",
+                profileJson = "{}",
+                updatedAtMs = 102_000L,
+                lastSyncedAtMs = 102_000L
+            )
+        )
+        org.junit.Assert.assertNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+
+        // 6. Account scope switch isolates cache cleanly
+        prefsRepo.setSignedInAccount("user_42", "user42@example.com")
+        org.junit.Assert.assertNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+
+        // 7. Legacy raw cache entry without structured identity envelope misses safely without crash
+        db.intelligenceDao().upsertCachedRecommendation(
+            com.laterbox.app.data.local.entity.CachedRecommendationEntity(
+                cacheKey = HybridRecommendationCoordinator.cacheKey("account:user_42"),
+                accountScope = "account:user_42",
+                surfaceKey = "movies_home",
+                profileVersion = 4,
+                payloadJson = recJson.toString(),
+                generatedAtMs = 100_000L
+            )
+        )
+        org.junit.Assert.assertNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
+    }
 }
