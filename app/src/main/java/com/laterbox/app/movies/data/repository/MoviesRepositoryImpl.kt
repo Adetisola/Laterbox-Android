@@ -59,6 +59,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
@@ -181,6 +182,15 @@ class MoviesRepositoryImpl(
         val expiresAtMs: Long
     )
 
+    private data class MemoryHomeFeedEntry(
+        val cacheKey: String,
+        val updatedAtMs: Long,
+        val isOfflineCached: Boolean,
+        val feed: MoviesHomeFeed
+    )
+
+    @Volatile
+    private var memoryHomeFeedCache: MemoryHomeFeedEntry? = null
     private val registeredCanonicalCache = ConcurrentHashMap<String, String>()
     private val summaryMemoryCache = ConcurrentHashMap<String, MovieTitleSummary>()
     private val detailsMemoryCache = android.util.LruCache<String, CachedDetailsEntry>(48)
@@ -410,8 +420,18 @@ class MoviesRepositoryImpl(
         for (key in keys) {
             val entry = moviesDao.getCacheEntry(key) ?: continue
             if ((currentMs - entry.updatedAt) > StaleAge.HOME_MS) continue
-            val decoded = withContext(defaultDispatcher) {
+            val memHit = memoryHomeFeedCache?.takeIf {
+                it.cacheKey == key && it.updatedAtMs == entry.updatedAt && !it.isOfflineCached
+            }?.feed
+            val decoded = memHit ?: withContext(defaultDispatcher) {
                 MoviesCacheJsonCodec.decodeHomeFeed(entry.payloadJson, isOfflineCached = false)
+            }?.also { freshDecoded ->
+                memoryHomeFeedCache = MemoryHomeFeedEntry(
+                    cacheKey = key,
+                    updatedAtMs = entry.updatedAt,
+                    isOfflineCached = false,
+                    feed = freshDecoded
+                )
             } ?: continue
             cacheSummaries(decoded.featuredBanners)
             decoded.sections.forEach { cacheSummaries(it.items) }
@@ -440,11 +460,21 @@ class MoviesRepositoryImpl(
 
         if (mb != null && mbCacheKey != null) {
             if (!forceRefresh && mbCachedEntry != null && mbCachedEntry.expiresAt > currentMs) {
-                val decoded = withContext(defaultDispatcher) {
+                val memHit = memoryHomeFeedCache?.takeIf {
+                    it.cacheKey == mbCacheKey && it.updatedAtMs == mbCachedEntry.updatedAt && !it.isOfflineCached
+                }?.feed
+                val decoded = memHit ?: withContext(defaultDispatcher) {
                     MoviesCacheJsonCodec.decodeHomeFeed(mbCachedEntry.payloadJson, isOfflineCached = false)
                 }
                 if (decoded != null) {
-                    return@withContext Result.success(registerFeedCanonical(decoded))
+                    val registered = registerFeedCanonical(decoded)
+                    memoryHomeFeedCache = MemoryHomeFeedEntry(
+                        cacheKey = mbCacheKey,
+                        updatedAtMs = mbCachedEntry.updatedAt,
+                        isOfflineCached = false,
+                        feed = registered
+                    )
+                    return@withContext Result.success(registered)
                 }
             }
 
@@ -468,6 +498,12 @@ class MoviesRepositoryImpl(
                         updatedAt = currentMs,
                         expiresAt = currentMs + CACHE_TTL_MS
                     )
+                )
+                memoryHomeFeedCache = MemoryHomeFeedEntry(
+                    cacheKey = mbCacheKey,
+                    updatedAtMs = currentMs,
+                    isOfflineCached = false,
+                    feed = enrichedFeed
                 )
                 moviesDao.pruneExpiredCache(currentMs - STALE_RETENTION_MS)
                 return@withContext Result.success(enrichedFeed)
@@ -2017,10 +2053,11 @@ class MoviesRepositoryImpl(
             .map { entities ->
                 entities.map { it.toDomain() }.also { cacheSummaries(it) }
             }
+            .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 
     override fun observeIsInWatchlist(compositeId: String): Flow<Boolean> =
-        moviesDao.observeIsInWatchlist(compositeId).flowOn(ioDispatcher)
+        moviesDao.observeIsInWatchlist(compositeId).distinctUntilChanged().flowOn(ioDispatcher)
 
     override suspend fun toggleWatchlist(item: MovieTitleSummary): Boolean = withContext(ioDispatcher) {
         val resolved = mediaResolver.resolveOrRegister(item)
@@ -2043,6 +2080,7 @@ class MoviesRepositoryImpl(
     override fun observeContinueWatching(limit: Int): Flow<List<WatchHistoryItem>> =
         moviesDao.observeContinueWatching(limit)
             .map { entities -> entities.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 
     private suspend fun resolveCleanOfflineSummary(
@@ -2365,26 +2403,31 @@ class MoviesRepositoryImpl(
     override fun observeViewingHistory(limit: Int): Flow<List<WatchHistoryItem>> =
         moviesDao.observeViewingHistory(limit)
             .map { entities -> entities.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 
     override fun observeMovieWatchHistory(limit: Int): Flow<List<WatchHistoryItem>> =
         moviesDao.observeMovieWatchHistory(limit)
             .map { entities -> entities.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 
     override fun observeEpisodeWatchHistory(limit: Int): Flow<List<WatchHistoryItem>> =
         moviesDao.observeEpisodeWatchHistory(limit)
             .map { entities -> entities.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 
     override fun observeTrailerHistory(limit: Int): Flow<List<WatchHistoryItem>> =
         moviesDao.observeTrailerHistory(limit)
             .map { entities -> entities.map { it.toDomain() } }
+            .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 
     override fun observeHiddenHistory(limit: Int): Flow<List<WatchHistoryItem>> =
         moviesDao.observeHiddenTitles(limit)
             .map { entities -> entities.map { it.toDomainHistoryItem() } }
+            .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 
     override fun observeSeriesProgress(
@@ -2905,6 +2948,7 @@ class MoviesRepositoryImpl(
     override fun observeRecentlyViewed(limit: Int): Flow<List<MovieTitleSummary>> =
         moviesDao.observeRecentlyViewed(limit)
             .map { list -> list.map { it.toDomain() }.also { cacheSummaries(it) } }
+            .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 
     override suspend fun recordRecentlyViewed(item: MovieTitleSummary) = withContext(ioDispatcher) {

@@ -1359,8 +1359,8 @@ fun LaterboxApp(
                         // Movies & TV Discovery Home
                         composable(LaterboxDestination.Movies.route) {
                             val moviesHomeViewModel: com.laterbox.app.movies.ui.MoviesHomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
-                            val moviesUiState by moviesHomeViewModel.uiState.collectAsState()
-                            val markingWatchedState by moviesHomeViewModel.markingWatchedState.collectAsState()
+                            val moviesUiState by moviesHomeViewModel.uiState.collectAsStateWithLifecycle()
+                            val markingWatchedState by moviesHomeViewModel.markingWatchedState.collectAsStateWithLifecycle()
                             LaunchedEffect(markingWatchedState) {
                                 when (val state = markingWatchedState) {
                                     is com.laterbox.app.movies.ui.MarkingWatchedToastState.InProgress -> {
@@ -1505,8 +1505,8 @@ fun LaterboxApp(
                                 viewModelStoreOwner = moviesParentEntry,
                                 factory = AppViewModelProvider.Factory
                             )
-                            val watchlistUiState by moviesHomeViewModel.uiState.collectAsState()
-                            val markingWatchedState by moviesHomeViewModel.markingWatchedState.collectAsState()
+                            val watchlistUiState by moviesHomeViewModel.uiState.collectAsStateWithLifecycle()
+                            val markingWatchedState by moviesHomeViewModel.markingWatchedState.collectAsStateWithLifecycle()
                             LaunchedEffect(markingWatchedState) {
                                 when (val state = markingWatchedState) {
                                     is com.laterbox.app.movies.ui.MarkingWatchedToastState.InProgress -> {

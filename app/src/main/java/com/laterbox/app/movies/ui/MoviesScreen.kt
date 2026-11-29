@@ -42,7 +42,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -293,7 +293,7 @@ fun MoviesScreen(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxSize()) {
-                val catalogueState by (catalogueRowsStateFlow?.collectAsState()
+                val catalogueState by (catalogueRowsStateFlow?.collectAsStateWithLifecycle()
                     ?: remember(
                         uiState.isCatalogueRowsLoading,
                         uiState.isLoading,
@@ -322,7 +322,7 @@ fun MoviesScreen(
                             )
                         )
                     })
-                val heroState by (heroCarouselStateFlow?.collectAsState()
+                val heroState by (heroCarouselStateFlow?.collectAsStateWithLifecycle()
                     ?: remember(uiState.isHeroCarouselLoading, uiState.isLoading, uiState.feed, uiState.errorMessage) {
                         mutableStateOf(
                             HeroCarouselSectionState(
@@ -332,7 +332,7 @@ fun MoviesScreen(
                             )
                         )
                     })
-                val continueWatchingState by (continueWatchingStateFlow?.collectAsState()
+                val continueWatchingState by (continueWatchingStateFlow?.collectAsStateWithLifecycle()
                     ?: remember(uiState.isContinueWatchingLoading, uiState.continueWatching) {
                         mutableStateOf(
                             ContinueWatchingSectionState(
@@ -1510,7 +1510,7 @@ private fun MoviesHeroCarouselSection(
     onToggleWatchlist: (MovieTitleSummary) -> Unit,
     onRemoteAction: (String) -> Unit
 ) {
-    val state by (heroCarouselStateFlow?.collectAsState()
+    val state by (heroCarouselStateFlow?.collectAsStateWithLifecycle()
         ?: remember(fallbackState) { mutableStateOf(fallbackState) })
     val cappedBanners by remember(state.banners, hiddenMediaKeys, maxItems) {
         derivedStateOf {
@@ -1557,7 +1557,7 @@ private fun MoviesContinueWatchingSection(
     reactionForHistory: (WatchHistoryItem) -> com.laterbox.app.data.local.entity.TitleReaction?,
     onSetHistoryTitleReaction: (WatchHistoryItem, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit
 ) {
-    val state by (continueWatchingStateFlow?.collectAsState()
+    val state by (continueWatchingStateFlow?.collectAsStateWithLifecycle()
         ?: remember(fallbackState) { mutableStateOf(fallbackState) })
     val visibleItems by remember(state.items, maxItems) {
         derivedStateOf { state.items.take(maxItems) }
