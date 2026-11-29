@@ -71,6 +71,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -103,6 +104,23 @@ class MoviesSessionStabilityTest {
             .setQueryExecutor(directExecutor)
             .setTransactionExecutor(directExecutor)
             .build()
+    }
+
+    private suspend fun TestScope.awaitCondition(
+        executor: ExecutorService,
+        timeoutMs: Long = 10_000L,
+        condition: () -> Boolean
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw AssertionError("Timed out after ${timeoutMs}ms waiting for MoviesSessionStabilityTest condition")
+            }
+            testScheduler.advanceTimeBy(50L)
+            advanceUntilIdle()
+            executor.submit {}.get()
+            Thread.sleep(10L)
+        }
     }
 
     private fun createBaseRepo(
@@ -235,9 +253,10 @@ class MoviesSessionStabilityTest {
                 computeDispatcher = executor.asCoroutineDispatcher(),
                 userUnderstandingRepository = userRepo
             )
-            vm.uiState.first { it.feed != null && !it.isLoading && it.personalizedForYouRail.isNotEmpty() }
-            advanceUntilIdle()
-            executor.submit {}.get()
+            awaitCondition(executor) {
+                val state = vm.uiState.value
+                state.feed != null && !state.isLoading && state.personalizedForYouRail.isNotEmpty()
+            }
 
             val initialRailIds = vm.uiState.value.personalizedForYouRail.map { it.item.id }
             assertEquals("scifi_1", initialRailIds.first())
@@ -274,10 +293,7 @@ class MoviesSessionStabilityTest {
                     )
                 )
             )
-            testScheduler.advanceTimeBy(100L)
-            advanceUntilIdle()
-            executor.submit {}.get()
-            vm.hasPendingSessionRefresh.first { it }
+            awaitCondition(executor) { vm.hasPendingSessionRefresh.value }
 
             // Active browsing rail must NOT rearrange mid-session, but pending refresh is staged
             assertEquals(initialRailIds, vm.uiState.value.personalizedForYouRail.map { it.item.id })
@@ -329,9 +345,10 @@ class MoviesSessionStabilityTest {
                 userPreferencesRepository = prefs,
                 computeDispatcher = executor.asCoroutineDispatcher()
             )
-            vm.uiState.first { it.feed != null && !it.isLoading && it.becauseYouWatchedGroups.isNotEmpty() }
-            advanceUntilIdle()
-            executor.submit {}.get()
+            awaitCondition(executor) {
+                val state = vm.uiState.value
+                state.feed != null && !state.isLoading && state.becauseYouWatchedGroups.isNotEmpty()
+            }
 
             val initialAnchors = vm.uiState.value.becauseYouWatchedGroups.map { it.anchorTitle }
             val initialForYou = vm.uiState.value.personalizedForYouRail.map { it.item.id }
@@ -339,10 +356,7 @@ class MoviesSessionStabilityTest {
             // Passive watch history update arrives (e.g. synced from another device)
             fakeClock += 5_000L
             baseRepo.markWatched(allMovies[2], durationMs = 100_000L)
-            testScheduler.advanceTimeBy(100L)
-            advanceUntilIdle()
-            executor.submit {}.get()
-            vm.hasPendingSessionRefresh.first { it }
+            awaitCondition(executor) { vm.hasPendingSessionRefresh.value }
 
             assertEquals(initialAnchors, vm.uiState.value.becauseYouWatchedGroups.map { it.anchorTitle })
             assertEquals(initialForYou, vm.uiState.value.personalizedForYouRail.map { it.item.id })
@@ -350,8 +364,10 @@ class MoviesSessionStabilityTest {
 
             // Explicit pull-to-refresh applies immediately
             vm.refresh()
-            advanceUntilIdle()
-            executor.submit {}.get()
+            awaitCondition(executor) {
+                !vm.hasPendingSessionRefresh.value &&
+                    vm.uiState.value.becauseYouWatchedGroups.any { it.anchorTitle == "Midnight Brunch" }
+            }
             assertFalse(vm.hasPendingSessionRefresh.value)
             assertTrue(vm.uiState.value.becauseYouWatchedGroups.any { it.anchorTitle == "Midnight Brunch" })
         } finally {
@@ -420,16 +436,17 @@ class MoviesSessionStabilityTest {
                 userUnderstandingRepository = userRepo,
                 hybridRecommendationCoordinator = coordinator
             )
-            vm.uiState.first { it.feed != null && !it.isLoading && it.personalizedForYouRail.isNotEmpty() }
-            advanceUntilIdle()
-            executor.submit {}.get()
+            awaitCondition(executor) {
+                val state = vm.uiState.value
+                state.feed != null && !state.isLoading && state.personalizedForYouRail.isNotEmpty()
+            }
 
             val activeIdsBeforeCloud = vm.uiState.value.personalizedForYouRail.map { it.item.id }
             assertTrue("Local picked for you should not start with drama_4 alone", activeIdsBeforeCloud != listOf("drama_4"))
 
             // Release late async cloud overlay response while user is actively viewing
             overlayGate.complete(Unit)
-            vm.hasPendingSessionRefresh.first { it }
+            awaitCondition(executor) { vm.hasPendingSessionRefresh.value }
             advanceUntilIdle()
 
             // Active feed must remain untouched, staged for next entry

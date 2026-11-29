@@ -8,6 +8,7 @@ import com.laterbox.app.data.local.entity.SavedLinkEntity
 import com.laterbox.app.data.local.entity.SyncCheckpointEntity
 import com.laterbox.app.data.local.entity.TitleFeedbackEntity
 import com.laterbox.app.data.local.entity.TitleReaction
+import com.laterbox.app.data.preferences.ThemeMode
 import com.laterbox.app.data.preferences.UserPreferencesRepository
 import com.laterbox.app.domain.model.ContentType
 import com.laterbox.app.domain.model.MetadataStatus
@@ -56,6 +57,7 @@ class EiSyncReliabilityTest {
             prefsRepo.clearSignedInAccount()
             prefsRepo.setUserName("")
             prefsRepo.setAssistantPersonalContextEnabled(false)
+            prefsRepo.setThemeMode(ThemeMode.SYSTEM)
         }
         server = MockWebServer()
         server.start()
@@ -67,6 +69,7 @@ class EiSyncReliabilityTest {
             prefsRepo.clearSignedInAccount()
             prefsRepo.setUserName("")
             prefsRepo.setAssistantPersonalContextEnabled(false)
+            prefsRepo.setThemeMode(ThemeMode.SYSTEM)
         }
         server.shutdown()
         db.close()
