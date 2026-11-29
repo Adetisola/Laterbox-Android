@@ -1359,6 +1359,21 @@ fun LaterboxApp(
                         // Movies & TV Discovery Home
                         composable(LaterboxDestination.Movies.route) {
                             val moviesHomeViewModel: com.laterbox.app.movies.ui.MoviesHomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
+                            val moviesLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                            androidx.compose.runtime.DisposableEffect(moviesLifecycleOwner, moviesHomeViewModel) {
+                                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                                    when (event) {
+                                        androidx.lifecycle.Lifecycle.Event.ON_START -> moviesHomeViewModel.onMoviesSessionEntered()
+                                        androidx.lifecycle.Lifecycle.Event.ON_STOP -> moviesHomeViewModel.onMoviesSessionExited()
+                                        else -> Unit
+                                    }
+                                }
+                                moviesLifecycleOwner.lifecycle.addObserver(observer)
+                                onDispose {
+                                    moviesLifecycleOwner.lifecycle.removeObserver(observer)
+                                    moviesHomeViewModel.onMoviesSessionExited()
+                                }
+                            }
                             val moviesUiState by moviesHomeViewModel.uiState.collectAsStateWithLifecycle()
                             val markingWatchedState by moviesHomeViewModel.markingWatchedState.collectAsStateWithLifecycle()
                             LaunchedEffect(markingWatchedState) {

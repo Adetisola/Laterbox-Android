@@ -1070,7 +1070,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(uiState.watchlist.take(slot.maxItems), key = { "wl_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(uiState.watchlist.distinctBy { it.compositeId }.take(slot.maxItems), key = { "wl_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
                                                                 MoviePosterCard(
                                                                     item = item,
@@ -1121,7 +1121,7 @@ fun MoviesScreen(
                                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                             ) {
                                                                 items(
-                                                                    catalogueState.personalizedForYouRail.take(slot.maxItems),
+                                                                    catalogueState.personalizedForYouRail.distinctBy { it.item.compositeId }.take(slot.maxItems),
                                                                     key = { "fy_${it.item.compositeId}" },
                                                                     contentType = { "movie_card" }
                                                                 ) { rec ->
@@ -1149,9 +1149,14 @@ fun MoviesScreen(
                                                         }
                                                     }
                                                 }
-                                                catalogueState.becauseYouWatchedGroups.forEachIndexed { idx, group ->
-                                                    if (group.items.isNotEmpty()) {
-                                                        item(key = "byw_${idx}_${group.anchorTitle}") {
+                                                val distinctBywGroups = catalogueState.becauseYouWatchedGroups
+                                                    .filter { it.items.isNotEmpty() }
+                                                    .distinctBy { "${it.anchorKind.wireValue}:${it.anchorTitle.trim().lowercase()}" }
+                                                distinctBywGroups.forEachIndexed { idx, group ->
+                                                    val distinctGroupItems = group.items.distinctBy { it.compositeId }
+                                                    if (distinctGroupItems.isNotEmpty()) {
+                                                        val groupKey = "byw_${group.anchorKind.wireValue}_${group.anchorTitle.trim().lowercase()}"
+                                                        item(key = groupKey) {
                                                             Column(
                                                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                                                 modifier = Modifier.testTag("movies_home_byw_rail_$idx")
@@ -1165,7 +1170,7 @@ fun MoviesScreen(
                                                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                                 ) {
-                                                                    items(group.items.take(slot.maxItems), key = { "byw_${idx}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                                    items(distinctGroupItems.take(slot.maxItems), key = { "${groupKey}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                         androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
                                                                             onRecordCardExposure(item.stableMediaKey)
                                                                         }
@@ -1315,7 +1320,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(visibleRecentlyAdded.take(slot.maxItems), key = { "ra_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(visibleRecentlyAdded.distinctBy { it.compositeId }.take(slot.maxItems), key = { "ra_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
                                                                 MoviePosterCard(
                                                                     item = item,
@@ -1361,7 +1366,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(visibleTopRated.take(slot.maxItems), key = { "tr_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(visibleTopRated.distinctBy { it.compositeId }.take(slot.maxItems), key = { "tr_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
                                                                 MoviePosterCard(
                                                                     item = item,
@@ -1394,7 +1399,7 @@ fun MoviesScreen(
 
                                             "discovery_sections" -> {
                                                 if (visibleSections.isNotEmpty()) {
-                                                    items(visibleSections, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
+                                                    items(visibleSections.distinctBy { (section, _) -> section.id }, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
                                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                                             val inferKind = sectionItems.firstOrNull()?.kind
                                                             SectionHeaderRow(
@@ -1406,7 +1411,7 @@ fun MoviesScreen(
                                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                             ) {
-                                                                items(sectionItems.take(slot.maxItems), key = { "${section.id}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                                items(sectionItems.distinctBy { it.compositeId }.take(slot.maxItems), key = { "${section.id}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                     val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
                                                                     MoviePosterCard(
                                                                         item = item,
