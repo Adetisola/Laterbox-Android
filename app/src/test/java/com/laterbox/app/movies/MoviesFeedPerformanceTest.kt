@@ -2,6 +2,9 @@ package com.laterbox.app.movies
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.laterbox.app.data.local.LaterboxDatabase
@@ -162,12 +165,20 @@ class MoviesFeedPerformanceTest {
             onGetHome = { Result.success(liveGate.await()) }
         )
 
+        val vmStore = ViewModelStore()
         try {
             val vm = MoviesHomeViewModel(
                 moviesRepository = repo,
                 userPreferencesRepository = prefs,
                 computeDispatcher = countingDispatcher
             )
+            @Suppress("UNCHECKED_CAST")
+            ViewModelProvider(
+                vmStore,
+                object : ViewModelProvider.Factory {
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T = vm as T
+                }
+            )["test_vm", MoviesHomeViewModel::class.java]
 
             // Wait until stale cached feed is painted (before liveGate completes)
             val cachedState = vm.uiState.first { it.feed?.featuredBanners?.firstOrNull()?.id == "cached_1" }
@@ -187,7 +198,10 @@ class MoviesFeedPerformanceTest {
                 "Korean" in liveState.availableLanguages
             )
         } finally {
+            vmStore.clear()
+            advanceUntilIdle()
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()
         }
     }
@@ -204,6 +218,7 @@ class MoviesFeedPerformanceTest {
             .build()
         val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "MoviesSignatureWorker") }
         val countingDispatcher = CountingDispatcher(executor.asCoroutineDispatcher())
+        val vmStore = ViewModelStore()
 
         try {
             val userRepo = UserUnderstandingRepository(
@@ -236,6 +251,13 @@ class MoviesFeedPerformanceTest {
                 computeDispatcher = countingDispatcher,
                 userUnderstandingRepository = userRepo
             )
+            @Suppress("UNCHECKED_CAST")
+            ViewModelProvider(
+                vmStore,
+                object : ViewModelProvider.Factory {
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T = vm as T
+                }
+            )["test_vm", MoviesHomeViewModel::class.java]
             vm.uiState.first { it.feed != null && !it.isLoading }
             advanceUntilIdle()
 
@@ -279,7 +301,10 @@ class MoviesFeedPerformanceTest {
                 afterDispatches
             )
         } finally {
+            vmStore.clear()
+            advanceUntilIdle()
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()
         }
     }
@@ -319,8 +344,16 @@ class MoviesFeedPerformanceTest {
         )
 
         val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "MoviesGenWorker") }
+        val vmStore = ViewModelStore()
         try {
             val vm = MoviesHomeViewModel(repo, prefs, computeDispatcher = executor.asCoroutineDispatcher())
+            @Suppress("UNCHECKED_CAST")
+            ViewModelProvider(
+                vmStore,
+                object : ViewModelProvider.Factory {
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T = vm as T
+                }
+            )["test_vm", MoviesHomeViewModel::class.java]
             vm.uiState.first { !it.isLoading || it.isRefreshing || callNum >= 1 }
             vm.refresh()
 
@@ -345,7 +378,10 @@ class MoviesFeedPerformanceTest {
             executor.submit {}.get()
             assertEquals("new_2", vm.uiState.value.feed?.featuredBanners?.firstOrNull()?.id)
         } finally {
+            vmStore.clear()
+            advanceUntilIdle()
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()
         }
     }
