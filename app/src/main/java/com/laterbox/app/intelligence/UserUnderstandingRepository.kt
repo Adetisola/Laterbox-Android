@@ -60,6 +60,18 @@ class UserUnderstandingRepository(
         cloudProfile: CloudUserProfileDto,
         syncedAtMs: Long = nowMs()
     ) = withContext(Dispatchers.IO) {
+        reconcileCloudProfileWithinTransaction(
+            accountScope = accountScope,
+            cloudProfile = cloudProfile,
+            syncedAtMs = syncedAtMs
+        )
+    }
+
+    internal suspend fun reconcileCloudProfileWithinTransaction(
+        accountScope: String,
+        cloudProfile: CloudUserProfileDto,
+        syncedAtMs: Long = nowMs()
+    ) {
         writeMutex.withLock {
             intelligenceDao.upsertCloudUserProfile(
                 CloudUserProfileCacheEntity(

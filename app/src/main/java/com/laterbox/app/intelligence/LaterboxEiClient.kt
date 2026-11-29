@@ -135,11 +135,13 @@ class LaterboxEiClient(
         clientProfileVersion: Int,
         items: List<SyncEntityEnvelopeDto>,
         events: List<EiSignalEventPayload> = emptyList(),
-        localProfileSnapshot: CloudUserProfileDto? = null
+        localProfileSnapshot: CloudUserProfileDto? = null,
+        operationId: String = ""
     ): Result<AccountSyncPushResultDto> {
         val body = JSONObject().apply {
             put("deviceId", deviceId.take(128))
             put("clientProfileVersion", clientProfileVersion.coerceAtLeast(0))
+            if (operationId.isNotBlank()) put("operationId", operationId.take(128))
             put("items", JSONArray().apply { items.take(500).forEach { put(it.toJson()) } })
             put("events", JSONArray().apply { events.take(200).forEach { put(it.toJson()) } })
             if (localProfileSnapshot != null) put("localProfileSnapshot", localProfileSnapshot.toJson())
@@ -156,10 +158,21 @@ class LaterboxEiClient(
         }
     }
 
-    suspend fun pullSync(sinceMs: Long = 0L): Result<AccountSyncPullResultDto> {
+    suspend fun pullSync(
+        sinceMs: Long = 0L,
+        limit: Int = 400,
+        cursorToken: String? = null
+    ): Result<AccountSyncPullResultDto> {
+        val params = buildMap {
+            put("sinceMs", sinceMs.coerceAtLeast(0L).toString())
+            put("limit", limit.coerceIn(1, 500).toString())
+            if (!cursorToken.isNullOrBlank()) {
+                put("cursorToken", cursorToken)
+            }
+        }
         return getJson(
             path = "ei/v2/sync/pull",
-            queryParams = mapOf("sinceMs" to sinceMs.coerceAtLeast(0L).toString())
+            queryParams = params
         ) { obj ->
             val itemsArr = obj.optJSONArray("items")
             val items = buildList {
@@ -169,9 +182,15 @@ class LaterboxEiClient(
                     }
                 }
             }
+            val nextToken = if (obj.has("nextCursorToken") && !obj.isNull("nextCursorToken")) {
+                obj.optString("nextCursorToken", "").takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
             AccountSyncPullResultDto(
                 scopeKey = obj.optString("scopeKey", ""),
                 serverCursorMs = obj.optLong("serverCursorMs", 0L),
+                nextCursorToken = nextToken,
                 profileVersion = obj.optInt("profileVersion", 1),
                 profile = obj.optJSONObject("profile")?.let { CloudUserProfileDto.fromJson(it) },
                 items = items,

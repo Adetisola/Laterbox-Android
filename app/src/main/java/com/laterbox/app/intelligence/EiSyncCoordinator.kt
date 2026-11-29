@@ -136,66 +136,256 @@ class EiSyncCoordinator(
         val scope = prefs.accountScope
         val installId = userPreferencesRepository.getOrCreateInstallId()
         val iDao = database.intelligenceDao()
+
+        val cycleStartMs = nowMs()
         val checkpoint = iDao.getSyncCheckpoint(scope)
-        val sinceMs = checkpoint?.lastCursorMs ?: 0L
+        val currentInboundCursorMs = checkpoint?.lastCursorMs ?: 0L
+        var meta = parseCursorMetadata(checkpoint)
+        val prevOutboundWatermarkMs = meta.outboundWatermarkMs
 
         val localCloudProfile = iDao.getCloudUserProfile(scope)
-        val clientProfileVersion = localCloudProfile?.profileVersion ?: 0
+        var clientProfileVersion = localCloudProfile?.profileVersion ?: 0
         val seedProfile = userUnderstandingRepository.buildSeedProfileSnapshot(scope)
-        val outboundItems = collectLocalSyncItems(sinceMs)
 
-        val pushResult = eiClient.pushSync(
-            deviceId = installId,
-            clientProfileVersion = clientProfileVersion,
-            items = outboundItems,
-            events = emptyList(),
-            localProfileSnapshot = seedProfile
+        val collected = collectLocalSyncItems(
+            meta = meta,
+            prefs = prefs,
+            cycleStartMs = cycleStartMs
         )
-        pushResult.onSuccess { pushRes ->
-            pushRes.profile?.let { profile ->
-                userUnderstandingRepository.reconcileCloudProfile(scope, profile, nowMs())
+        meta = collected.updatedMeta
+
+        val sortedOutbound = collected.items.sortedWith(
+            compareBy<SyncEntityEnvelopeDto>({ it.updatedAtMs }, { it.entityType }, { it.entityId })
+        )
+        val pendingOutbound = if (meta.drainKey.isEmpty()) {
+            sortedOutbound
+        } else {
+            sortedOutbound.filter { item ->
+                item.updatedAtMs > meta.drainMs ||
+                    (item.updatedAtMs == meta.drainMs && item.entityKey > meta.drainKey)
             }
         }
 
-        val pullResult = eiClient.pullSync(sinceMs = sinceMs)
-        return pullResult.fold(
-            onSuccess = { pullRes ->
-                val ts = nowMs()
-                applyPulledSyncItems(pullRes.items)
-                pullRes.profile?.let { profile ->
-                    userUnderstandingRepository.reconcileCloudProfile(scope, profile, ts)
-                }
-                val nextCursor = maxOf(sinceMs, pullRes.serverCursorMs, ts)
+        val batches = if (pendingOutbound.isEmpty()) {
+            listOf(emptyList())
+        } else {
+            pendingOutbound.chunked(MAX_SYNC_PUSH_BATCH_SIZE)
+        }
+
+        var latestPushProfile: CloudUserProfileDto? = null
+        batches.forEachIndexed { batchIndex, batch ->
+            val batchKey = if (batch.isEmpty()) {
+                "empty"
+            } else {
+                val first = batch.first()
+                val last = batch.last()
+                "${first.entityKey}..${last.entityKey}@${batch.size}@${last.updatedAtMs}"
+            }
+            val operationId = if (meta.pendingBatchOpId.isNotEmpty() && meta.pendingBatchKey == batchKey) {
+                meta.pendingBatchOpId
+            } else {
+                val generated = "${installId.take(36)}:${cycleStartMs}:$batchIndex:${batch.size}"
+                meta = meta.copy(pendingBatchOpId = generated, pendingBatchKey = batchKey)
                 iDao.upsertSyncCheckpoint(
                     SyncCheckpointEntity(
                         accountScope = scope,
-                        lastCursorMs = nextCursor,
-                        lastSyncAttemptMs = ts,
-                        lastSyncSuccessMs = ts,
-                        pendingTombstonesJson = "[]"
+                        lastCursorMs = currentInboundCursorMs,
+                        lastSyncAttemptMs = nowMs(),
+                        lastSyncSuccessMs = checkpoint?.lastSyncSuccessMs ?: 0L,
+                        pendingTombstonesJson = serializeCursorMetadata(meta)
                     )
                 )
-                userPreferencesRepository.setLastEiSyncAtMs(ts)
-                Result.success(Unit)
-            },
-            onFailure = { err ->
-                val ts = nowMs()
-                iDao.upsertSyncCheckpoint(
-                    (checkpoint ?: SyncCheckpointEntity(accountScope = scope)).copy(
-                        lastSyncAttemptMs = ts
-                    )
-                )
-                Result.failure(err)
+                generated
             }
+
+            val pushResult = eiClient.pushSync(
+                deviceId = installId,
+                clientProfileVersion = clientProfileVersion,
+                items = batch,
+                events = emptyList(),
+                localProfileSnapshot = if (batchIndex == 0) seedProfile else null,
+                operationId = operationId
+            )
+
+            if (pushResult.isFailure) {
+                iDao.upsertSyncCheckpoint(
+                    SyncCheckpointEntity(
+                        accountScope = scope,
+                        lastCursorMs = currentInboundCursorMs,
+                        lastSyncAttemptMs = nowMs(),
+                        lastSyncSuccessMs = checkpoint?.lastSyncSuccessMs ?: 0L,
+                        pendingTombstonesJson = serializeCursorMetadata(meta)
+                    )
+                )
+                return Result.failure(pushResult.exceptionOrNull()!!)
+            }
+
+            val pushRes = pushResult.getOrThrow()
+            pushRes.profile?.let { prof ->
+                latestPushProfile = pickNewerProfile(latestPushProfile, prof)
+                clientProfileVersion = maxOf(clientProfileVersion, prof.profileVersion)
+            }
+
+            meta = if (batch.isNotEmpty()) {
+                val lastItem = batch.last()
+                meta.copy(
+                    drainMs = lastItem.updatedAtMs,
+                    drainKey = lastItem.entityKey,
+                    pendingBatchOpId = "",
+                    pendingBatchKey = ""
+                )
+            } else {
+                meta.copy(pendingBatchOpId = "", pendingBatchKey = "")
+            }
+
+            if (batchIndex < batches.lastIndex) {
+                iDao.upsertSyncCheckpoint(
+                    SyncCheckpointEntity(
+                        accountScope = scope,
+                        lastCursorMs = currentInboundCursorMs,
+                        lastSyncAttemptMs = nowMs(),
+                        lastSyncSuccessMs = checkpoint?.lastSyncSuccessMs ?: 0L,
+                        pendingTombstonesJson = serializeCursorMetadata(meta)
+                    )
+                )
+            }
+        }
+
+        // Pull all available pages before advancing any checkpoint cursor.
+        var pullSinceMs = currentInboundCursorMs
+        var nextCursorToken: String? = null
+        val pulledByKey = LinkedHashMap<String, SyncEntityEnvelopeDto>()
+        var latestPullRes: AccountSyncPullResultDto? = null
+        var pageGuard = 0
+        while (pageGuard < MAX_PULL_PAGES) {
+            pageGuard++
+            val prevSinceMs = pullSinceMs
+            val pageResult = eiClient.pullSync(
+                sinceMs = pullSinceMs,
+                limit = SYNC_PULL_PAGE_SIZE,
+                cursorToken = nextCursorToken
+            )
+            if (pageResult.isFailure) {
+                iDao.upsertSyncCheckpoint(
+                    SyncCheckpointEntity(
+                        accountScope = scope,
+                        lastCursorMs = currentInboundCursorMs,
+                        lastSyncAttemptMs = nowMs(),
+                        lastSyncSuccessMs = checkpoint?.lastSyncSuccessMs ?: 0L,
+                        pendingTombstonesJson = serializeCursorMetadata(meta)
+                    )
+                )
+                return Result.failure(pageResult.exceptionOrNull()!!)
+            }
+
+            val pullPage = pageResult.getOrThrow()
+            latestPullRes = pullPage
+            for (item in pullPage.items) {
+                val prev = pulledByKey[item.entityKey]
+                if (prev == null || item.updatedAtMs >= prev.updatedAtMs) {
+                    pulledByKey[item.entityKey] = item
+                }
+            }
+            pullSinceMs = maxOf(pullSinceMs, pullPage.serverCursorMs)
+            if (!pullPage.hasMore) break
+
+            val candidateToken = pullPage.nextCursorToken?.takeIf { it.isNotBlank() }
+            if (candidateToken != null && candidateToken != nextCursorToken) {
+                nextCursorToken = candidateToken
+            } else if (pullPage.serverCursorMs > prevSinceMs) {
+                nextCursorToken = null
+            } else {
+                break
+            }
+        }
+
+        val sortedPulledItems = pulledByKey.values.sortedWith(
+            compareBy<SyncEntityEnvelopeDto>({ it.updatedAtMs }, { it.entityType }, { it.entityId })
         )
+        val ts = nowMs()
+        val finalProfile = pickNewerProfile(latestPushProfile, latestPullRes?.profile)
+        val nextInboundCursorMs = maxOf(currentInboundCursorMs, latestPullRes?.serverCursorMs ?: 0L)
+
+        var pulledPrefsUpdate: PulledUserPrefsUpdate? = null
+        database.withTransaction {
+            pulledPrefsUpdate = applyPulledRoomItemsInTransaction(
+                items = sortedPulledItems,
+                currentUserPrefsUpdatedAtMs = meta.userPrefsUpdatedAtMs
+            )
+            finalProfile?.let { profile ->
+                userUnderstandingRepository.reconcileCloudProfileWithinTransaction(scope, profile, ts)
+            }
+            val finalPrefsUpdatedAtMs = maxOf(
+                meta.userPrefsUpdatedAtMs,
+                pulledPrefsUpdate?.updatedAtMs ?: 0L
+            )
+            val finalPrefsHash = if (pulledPrefsUpdate != null) {
+                computeUserPrefsHash(
+                    userName = pulledPrefsUpdate!!.userName ?: prefs.userName,
+                    assistantPersonalContextEnabled = pulledPrefsUpdate!!.assistantPersonalContextEnabled
+                        ?: prefs.assistantPersonalContextEnabled,
+                    themeModeName = prefs.themeMode.name
+                )
+            } else {
+                meta.userPrefsHash
+            }
+            val finalMeta = meta.copy(
+                outboundWatermarkMs = maxOf(prevOutboundWatermarkMs, cycleStartMs),
+                drainMs = 0L,
+                drainKey = "",
+                pendingBatchOpId = "",
+                pendingBatchKey = "",
+                userPrefsHash = finalPrefsHash,
+                userPrefsUpdatedAtMs = finalPrefsUpdatedAtMs
+            )
+            iDao.upsertSyncCheckpoint(
+                SyncCheckpointEntity(
+                    accountScope = scope,
+                    lastCursorMs = nextInboundCursorMs,
+                    lastSyncAttemptMs = ts,
+                    lastSyncSuccessMs = ts,
+                    pendingTombstonesJson = serializeCursorMetadata(finalMeta)
+                )
+            )
+        }
+
+        pulledPrefsUpdate?.let { prefsUpdate ->
+            prefsUpdate.userName?.takeIf { it.isNotBlank() }?.let {
+                userPreferencesRepository.setUserName(it)
+            }
+            prefsUpdate.assistantPersonalContextEnabled?.let {
+                userPreferencesRepository.setAssistantPersonalContextEnabled(it)
+            }
+        }
+        userPreferencesRepository.setLastEiSyncAtMs(ts)
+        return Result.success(Unit)
     }
 
-    private suspend fun collectLocalSyncItems(sinceMs: Long): List<SyncEntityEnvelopeDto> {
+    private fun pickNewerProfile(
+        first: CloudUserProfileDto?,
+        second: CloudUserProfileDto?
+    ): CloudUserProfileDto? {
+        if (first == null) return second
+        if (second == null) return first
+        return if (second.profileVersion > first.profileVersion ||
+            (second.profileVersion == first.profileVersion && second.updatedAtMs >= first.updatedAtMs)
+        ) {
+            second
+        } else {
+            first
+        }
+    }
+
+    private suspend fun collectLocalSyncItems(
+        meta: SyncCursorMetadata,
+        prefs: com.laterbox.app.data.preferences.UserPreferences,
+        cycleStartMs: Long
+    ): CollectedOutboundSync {
         val linkDao = database.savedLinkDao()
         val colDao = database.collectionDao()
         val mDao = database.moviesDao()
         val iDao = database.intelligenceDao()
-        val prefs = userPreferencesRepository.userPreferencesFlow.first()
+        val sinceMs = meta.outboundWatermarkMs
 
         val items = mutableListOf<SyncEntityEnvelopeDto>()
 
@@ -214,7 +404,7 @@ class EiSyncCoordinator(
             }
         }
 
-        for (link in linkDao.getAllLinksSnapshot().take(150)) {
+        for (link in linkDao.getAllLinksSnapshot()) {
             if (link.updatedAt >= sinceMs) {
                 val safeKey = link.normalizedUrl.hashCode().toUInt().toString(16) + ":" + link.domain.take(40)
                 items += SyncEntityEnvelopeDto(
@@ -243,7 +433,7 @@ class EiSyncCoordinator(
             }
         }
 
-        for (w in mDao.getWatchlistSnapshot().take(150)) {
+        for (w in mDao.getWatchlistSnapshot()) {
             if (w.addedAt >= sinceMs) {
                 items += SyncEntityEnvelopeDto(
                     entityType = "movie_watchlist",
@@ -270,7 +460,7 @@ class EiSyncCoordinator(
             }
         }
 
-        for (h in mDao.getWatchHistorySnapshot(1_000)) {
+        for (h in mDao.getWatchHistorySnapshot(Int.MAX_VALUE)) {
             if (h.lastWatchedAt >= sinceMs) {
                 items += SyncEntityEnvelopeDto(
                     entityType = "movie_watch_history",
@@ -303,7 +493,7 @@ class EiSyncCoordinator(
             }
         }
 
-        for (fb in iDao.getAllTitleFeedbackSnapshot().take(200)) {
+        for (fb in iDao.getAllTitleFeedbackSnapshot()) {
             if (fb.updatedAtMs >= sinceMs) {
                 items += SyncEntityEnvelopeDto(
                     entityType = "title_feedback",
@@ -325,7 +515,7 @@ class EiSyncCoordinator(
             }
         }
 
-        for (hidden in mDao.getHiddenTitlesSnapshot(100)) {
+        for (hidden in mDao.getHiddenTitlesSnapshot(Int.MAX_VALUE)) {
             if (hidden.hiddenAt >= sinceMs) {
                 items += SyncEntityEnvelopeDto(
                     entityType = "hidden_title",
@@ -408,11 +598,31 @@ class EiSyncCoordinator(
             }
         }
 
-        if (sinceMs == 0L) {
+        val currentPrefsHash = computeUserPrefsHash(
+            userName = prefs.userName,
+            assistantPersonalContextEnabled = prefs.assistantPersonalContextEnabled,
+            themeModeName = prefs.themeMode.name
+        )
+        val hasCustomizedPrefs = prefs.userName.isNotBlank() ||
+            prefs.assistantPersonalContextEnabled ||
+            prefs.themeMode != ThemeMode.SYSTEM
+        val prefsChanged = when {
+            meta.userPrefsHash.isEmpty() -> hasCustomizedPrefs
+            else -> currentPrefsHash != meta.userPrefsHash
+        }
+        val effectivePrefsUpdatedAtMs = when {
+            prefsChanged -> maxOf(cycleStartMs, meta.userPrefsUpdatedAtMs + 1L)
+            else -> meta.userPrefsUpdatedAtMs
+        }
+        val updatedMeta = meta.copy(
+            userPrefsHash = currentPrefsHash,
+            userPrefsUpdatedAtMs = effectivePrefsUpdatedAtMs
+        )
+        if (effectivePrefsUpdatedAtMs > 0L && (prefsChanged || effectivePrefsUpdatedAtMs > sinceMs)) {
             items += SyncEntityEnvelopeDto(
                 entityType = "user_preferences",
                 entityId = "global",
-                updatedAtMs = nowMs(),
+                updatedAtMs = effectivePrefsUpdatedAtMs,
                 payload = JSONObject().apply {
                     put("userName", prefs.userName)
                     put("assistantPersonalContextEnabled", prefs.assistantPersonalContextEnabled)
@@ -421,19 +631,23 @@ class EiSyncCoordinator(
             )
         }
 
-        return items.take(500)
+        return CollectedOutboundSync(items = items, updatedMeta = updatedMeta)
     }
 
-    private suspend fun applyPulledSyncItems(items: List<SyncEntityEnvelopeDto>) {
-        if (items.isEmpty()) return
+    private suspend fun applyPulledRoomItemsInTransaction(
+        items: List<SyncEntityEnvelopeDto>,
+        currentUserPrefsUpdatedAtMs: Long
+    ): PulledUserPrefsUpdate? {
+        if (items.isEmpty()) return null
         val linkDao = database.savedLinkDao()
         val colDao = database.collectionDao()
         val mDao = database.moviesDao()
         val iDao = database.intelligenceDao()
 
-        database.withTransaction {
-            for (item in items) {
-                val p = item.payload
+        var pendingUserPrefs: PulledUserPrefsUpdate? = null
+        var latestUserPrefsTs = currentUserPrefsUpdatedAtMs
+        for (item in items) {
+            val p = item.payload
                 when (item.entityType) {
                     "collection" -> {
                         val name = p.optString("name", "").trim()
@@ -659,26 +873,98 @@ class EiSyncCoordinator(
                         )
                     }
                     "user_preferences" -> {
-                        optNullableString(p, "userName")?.takeIf { it.isNotBlank() }?.let {
-                            userPreferencesRepository.setUserName(it)
-                        }
-                        if (p.has("assistantPersonalContextEnabled")) {
-                            userPreferencesRepository.setAssistantPersonalContextEnabled(
+                        val incomingTs = item.updatedAtMs
+                        if (incomingTs > latestUserPrefsTs) {
+                            latestUserPrefsTs = incomingTs
+                            val incomingName = optNullableString(p, "userName")
+                            val incomingCtx = if (p.has("assistantPersonalContextEnabled")) {
                                 p.optBoolean("assistantPersonalContextEnabled", false)
+                            } else {
+                                null
+                            }
+                            pendingUserPrefs = PulledUserPrefsUpdate(
+                                userName = incomingName,
+                                assistantPersonalContextEnabled = incomingCtx,
+                                updatedAtMs = incomingTs
                             )
                         }
                     }
                 }
             }
-        }
+        return pendingUserPrefs
     }
+
+    private val SyncEntityEnvelopeDto.entityKey: String
+        get() = "$entityType:$entityId"
+
+    private fun parseCursorMetadata(checkpoint: SyncCheckpointEntity?): SyncCursorMetadata {
+        if (checkpoint == null) return SyncCursorMetadata()
+        val raw = checkpoint.pendingTombstonesJson.trim()
+        if (raw.startsWith("{")) {
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+            if (obj != null) {
+                return SyncCursorMetadata(
+                    outboundWatermarkMs = obj.optLong("outboundWatermarkMs", checkpoint.lastCursorMs).coerceAtLeast(0L),
+                    drainMs = obj.optLong("drainMs", 0L).coerceAtLeast(0L),
+                    drainKey = obj.optString("drainKey", ""),
+                    pendingBatchOpId = obj.optString("pendingBatchOpId", ""),
+                    pendingBatchKey = obj.optString("pendingBatchKey", ""),
+                    userPrefsHash = obj.optString("userPrefsHash", ""),
+                    userPrefsUpdatedAtMs = obj.optLong("userPrefsUpdatedAtMs", 0L).coerceAtLeast(0L)
+                )
+            }
+        }
+        return SyncCursorMetadata(outboundWatermarkMs = checkpoint.lastCursorMs.coerceAtLeast(0L))
+    }
+
+    private fun serializeCursorMetadata(meta: SyncCursorMetadata): String =
+        JSONObject().apply {
+            put("v", 2)
+            put("outboundWatermarkMs", meta.outboundWatermarkMs)
+            put("drainMs", meta.drainMs)
+            put("drainKey", meta.drainKey)
+            put("pendingBatchOpId", meta.pendingBatchOpId)
+            put("pendingBatchKey", meta.pendingBatchKey)
+            put("userPrefsHash", meta.userPrefsHash)
+            put("userPrefsUpdatedAtMs", meta.userPrefsUpdatedAtMs)
+        }.toString()
+
+    private fun computeUserPrefsHash(
+        userName: String,
+        assistantPersonalContextEnabled: Boolean,
+        themeModeName: String
+    ): String = "${userName.trim()}|$assistantPersonalContextEnabled|$themeModeName"
 
     private fun optNullableString(obj: JSONObject, key: String): String? {
         if (!obj.has(key) || obj.isNull(key)) return null
         return obj.optString(key, "").takeIf { it.isNotBlank() }
     }
 
+    private data class SyncCursorMetadata(
+        val outboundWatermarkMs: Long = 0L,
+        val drainMs: Long = 0L,
+        val drainKey: String = "",
+        val pendingBatchOpId: String = "",
+        val pendingBatchKey: String = "",
+        val userPrefsHash: String = "",
+        val userPrefsUpdatedAtMs: Long = 0L
+    )
+
+    private data class CollectedOutboundSync(
+        val items: List<SyncEntityEnvelopeDto>,
+        val updatedMeta: SyncCursorMetadata
+    )
+
+    private data class PulledUserPrefsUpdate(
+        val userName: String?,
+        val assistantPersonalContextEnabled: Boolean?,
+        val updatedAtMs: Long
+    )
+
     companion object {
         private const val SYNCED_RETENTION_MS = 14L * 24L * 60L * 60L * 1000L
+        private const val MAX_SYNC_PUSH_BATCH_SIZE = 500
+        private const val SYNC_PULL_PAGE_SIZE = 400
+        private const val MAX_PULL_PAGES = 250
     }
 }

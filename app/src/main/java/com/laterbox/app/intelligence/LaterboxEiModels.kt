@@ -630,6 +630,7 @@ data class SignalBatchPushResultDto(
 data class AccountSyncPullResultDto(
     val scopeKey: String,
     val serverCursorMs: Long,
+    val nextCursorToken: String? = null,
     val profileVersion: Int,
     val profile: CloudUserProfileDto?,
     val items: List<SyncEntityEnvelopeDto>,

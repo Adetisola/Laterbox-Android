@@ -43,12 +43,22 @@ class HybridRecommendationsAndMediaProfileTest {
             .allowMainThreadQueries()
             .build()
         prefsRepo = UserPreferencesRepository(context)
+        runBlocking {
+            prefsRepo.clearSignedInAccount()
+            prefsRepo.setUserName("")
+            prefsRepo.setAssistantPersonalContextEnabled(false)
+        }
         server = MockWebServer()
         server.start()
     }
 
     @After
     fun tearDown() {
+        runBlocking {
+            prefsRepo.clearSignedInAccount()
+            prefsRepo.setUserName("")
+            prefsRepo.setAssistantPersonalContextEnabled(false)
+        }
         server.shutdown()
         db.close()
     }
