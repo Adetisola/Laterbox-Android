@@ -20,6 +20,8 @@ import com.laterbox.app.movies.domain.engine.MoviesDiscoveryEngine
 import com.laterbox.app.movies.domain.model.BecauseYouWatchedGroup
 import com.laterbox.app.movies.domain.model.CatalogueSort
 import com.laterbox.app.movies.domain.model.MediaKind
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityState
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut
 import com.laterbox.app.movies.domain.model.MoviesHomeFeed
@@ -102,6 +104,7 @@ data class MoviesHomeUiState(
     val watchlist: List<MovieTitleSummary> = emptyList(),
     val continueWatching: List<WatchHistoryItem> = emptyList(),
     val errorMessage: String? = null,
+    val movieBoxAvailability: MovieBoxAvailabilityState = MovieBoxAvailabilityState(),
     val movieBoxApiBaseUrl: String = "",
     val effectiveMovieBoxBaseUrl: String = BuildConfig.MOVIEBOX_API_BASE_URL,
     val useSampleFixturesOnly: Boolean = false,
@@ -462,6 +465,27 @@ class MoviesHomeViewModel(
     }
 
     init {
+        viewModelScope.launch {
+            moviesRepository.movieBoxAvailability.collect { availability ->
+                _uiState.update { current ->
+                    val shouldClearFeed = availability.status == MovieBoxAvailabilityStatus.UNAVAILABLE
+                    current.copy(
+                        movieBoxAvailability = availability,
+                        feed = if (shouldClearFeed) null else current.feed,
+                        errorMessage = if (shouldClearFeed) {
+                            availability.message ?: current.errorMessage
+                        } else {
+                            current.errorMessage
+                        }
+                    )
+                }
+                if (availability.status == MovieBoxAvailabilityStatus.UNAVAILABLE) {
+                    topRatedJob?.cancel()
+                    newestJob?.cancel()
+                }
+                syncSectionFlowsFromUiState()
+            }
+        }
         viewModelScope.launch {
             runCatching { moviesRepository.reconcileOfflineWatchHistory() }
         }
@@ -872,11 +896,13 @@ class MoviesHomeViewModel(
                             isRefreshing = false,
                             isHeroCarouselLoading = false,
                             isCatalogueRowsLoading = false,
+                            feed = null,
                             errorMessage = error.message?.takeIf { msg -> msg.isNotBlank() }
                                 ?: "Could not load Movies & TV discovery feed."
                         )
                     }
                     syncSectionFlowsFromUiState()
+                    return@launch
                 }
             )
 

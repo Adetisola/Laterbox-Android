@@ -13,6 +13,8 @@ import com.laterbox.app.movies.domain.model.CastMember
 import com.laterbox.app.movies.domain.model.EpisodeItem
 import com.laterbox.app.movies.domain.model.MediaDetails
 import com.laterbox.app.movies.domain.model.MediaKind
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityState
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.OfflineMediaMatch
 import com.laterbox.app.movies.domain.model.PersonFilmography
@@ -81,7 +83,8 @@ data class MovieDetailUiState(
     val episodeResolutionPicker: EpisodeResolutionPickerState? = null,
     val actionFeedbackMessage: String? = null,
     val actionErrorMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val movieBoxAvailability: MovieBoxAvailabilityState = MovieBoxAvailabilityState()
 )
 
 enum class EpisodeDownloadStatus {
@@ -147,6 +150,11 @@ class MovieDetailViewModel(
     private val episodeResolveJobs = mutableMapOf<Pair<Int, Int>, Job>()
 
     init {
+        viewModelScope.launch {
+            moviesRepository.movieBoxAvailability.collect { availability ->
+                _uiState.update { it.copy(movieBoxAvailability = availability) }
+            }
+        }
         userPreferencesRepository?.let { repo ->
             viewModelScope.launch {
                 repo.userPreferencesFlow.collect { prefs ->
@@ -617,7 +625,13 @@ class MovieDetailViewModel(
                     val errText = error.message?.takeIf { m -> m.isNotBlank() }
                         ?: "Unable to load title details."
                     _uiState.update { current ->
-                        if (current.details != null) {
+                        val hasOfflineForTitle = current.offlineMatches.any { match ->
+                            match.sourceRef.startsWith("${providerId.trim()}|${titleId.trim()}|")
+                        }
+                        val isGlobalOutage = moviesRepository.movieBoxAvailability.value.status == MovieBoxAvailabilityStatus.UNAVAILABLE
+                        val keepExistingDetails = current.details != null &&
+                            (!isGlobalOutage || cachedFast != null || hasOfflineForTitle)
+                        if (keepExistingDetails) {
                             current.copy(
                                 isLoading = false,
                                 isRefreshingDetails = false,
@@ -627,6 +641,7 @@ class MovieDetailViewModel(
                             current.copy(
                                 isLoading = false,
                                 isRefreshingDetails = false,
+                                details = null,
                                 errorMessage = errText
                             )
                         }

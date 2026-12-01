@@ -97,6 +97,10 @@ class MoviesFeedPerformanceTest {
             tvMazeProvider = TvMazeSeriesProvider(client, "http://127.0.0.1"),
             tmdbProvider = TmdbOptionalMoviesProvider(client, apiKeyProvider = { "" }, baseUrl = "http://127.0.0.1"),
             fixtureProvider = DevelopmentMoviesFixtureProvider(),
+            movieBoxProvider = com.laterbox.app.movies.data.provider.MovieBoxProvider(
+                okHttpClient = client,
+                baseUrlProvider = { "http://127.0.0.1" }
+            ),
             nowMs = { 5_000L }
         )
     }
@@ -399,10 +403,10 @@ class MoviesFeedPerformanceTest {
                 featuredBanners = listOf(
                     MovieTitleSummary(
                         id = "mem_1",
-                        providerId = "ia",
+                        providerId = "moviebox",
                         kind = MediaKind.MOVIE,
                         title = "Cached Classic",
-                        sourceBadge = DataSourceBadge.LIVE_INTERNET_ARCHIVE
+                        sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
                     )
                 ),
                 sections = listOf(
@@ -413,8 +417,8 @@ class MoviesFeedPerformanceTest {
             val json = MoviesCacheJsonCodec.encodeHomeFeed(feed)
             db.moviesDao().upsertCacheEntry(
                 MovieCacheEntryEntity(
-                    cacheKey = "home_feed:composite",
-                    providerId = "composite",
+                    cacheKey = repo.buildMovieBoxHomeCacheKey("http://127.0.0.1"),
+                    providerId = "moviebox",
                     payloadJson = json,
                     updatedAt = 4_000L,
                     expiresAt = 20_000L

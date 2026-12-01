@@ -227,8 +227,91 @@ class MoviePlayerViewModel(
                 it.copy(playbackPreferences = currentPrefs)
             }
 
-            val initialDetails = moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
             val seriesPrefs = moviesRepository.getSeriesPreferences(providerId, titleId)
+            val fastOfflineAsset = moviesRepository.findOfflineEpisodeAsset(
+                providerId = providerId,
+                titleId = titleId,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber
+            )
+            if (fastOfflineAsset != null) {
+                val fastDetails = moviesRepository.getCachedDetailsFast(providerId, titleId)?.details
+                val offlineResult = moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
+                val offlineAvailable = offlineResult.getOrNull() as? PlaybackResolution.Available
+                if (offlineAvailable != null) {
+                    val details = fastDetails
+                    val defaultSource = pickPreferredSource(
+                        sources = offlineAvailable.sources,
+                        preferredQualityHeight = currentPrefs.defaultQualityHeight
+                    )
+                    val defaultSub = when {
+                        seriesPrefs?.subtitlesDisabled == true -> null
+                        !seriesPrefs?.preferredSubtitleLanguage.isNullOrBlank() -> {
+                            val prefSub = seriesPrefs!!.preferredSubtitleLanguage!!
+                            offlineAvailable.subtitles.firstOrNull {
+                                it.languageCode.equals(prefSub, ignoreCase = true) ||
+                                    it.language.equals(prefSub, ignoreCase = true)
+                            } ?: offlineAvailable.subtitles.firstOrNull {
+                                it.languageCode.equals("en", ignoreCase = true)
+                            } ?: offlineAvailable.subtitles.firstOrNull()
+                        }
+                        else -> offlineAvailable.subtitles.firstOrNull {
+                            it.languageCode.equals("en", ignoreCase = true)
+                        } ?: offlineAvailable.subtitles.firstOrNull()
+                    }
+                    val cachedSummary = moviesRepository.getCachedSummary(providerId, titleId)
+                    val summary = details?.summary ?: cachedSummary ?: MovieTitleSummary(
+                        id = titleId,
+                        providerId = providerId,
+                        kind = if (seasonNumber != null) MediaKind.TV_SERIES else MediaKind.MOVIE,
+                        title = offlineAvailable.title,
+                        sourceBadge = offlineAvailable.sourceBadge,
+                        isPlayableHint = true
+                    )
+                    val epLabel = if (seasonNumber != null && episodeNumber != null) {
+                        "S${seasonNumber} · E${episodeNumber}"
+                    } else null
+                    val nextTarget = computeNextEpisodeTarget(
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        seasons = details?.seasons.orEmpty()
+                    )
+                    val nextPreview = nextTarget?.let { target ->
+                        NextEpisodePreview(
+                            seasonNumber = target.first,
+                            episodeNumber = target.second,
+                            title = "Episode ${target.second}",
+                            episodeLabel = "S${target.first} · E${target.second}",
+                            thumbnailUrl = summary.backdropUrl ?: summary.posterUrl
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            resolution = offlineAvailable,
+                            selectedSource = defaultSource,
+                            selectedSubtitleTrack = defaultSub,
+                            startPositionMs = offlineAvailable.startPositionMs,
+                            summary = summary,
+                            activeTitleId = titleId,
+                            availableDubs = details?.audioDubs.orEmpty(),
+                            seasons = details?.seasons.orEmpty(),
+                            episodeLabel = epLabel,
+                            episodeArtworkUrl = null,
+                            nextEpisodePreview = nextPreview,
+                            relatedTitles = details?.relatedTitles.orEmpty().take(8),
+                            preferredAudioLanguage = seriesPrefs?.preferredAudioLanguage,
+                            isPlayingOffline = defaultSource?.isOfflineLocal == true,
+                            introWindow = offlineAvailable.introWindow,
+                            recapWindow = offlineAvailable.recapWindow,
+                            errorMessage = null
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            val initialDetails = moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
             val preferredDubRef = seriesPrefs?.preferredAudioLanguage?.takeIf { it.isNotBlank() }?.let { prefLang ->
                 initialDetails?.audioDubs?.firstOrNull { dub ->
                     !dub.referenceId.isNullOrBlank() &&

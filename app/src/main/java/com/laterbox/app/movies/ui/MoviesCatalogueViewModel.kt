@@ -9,6 +9,8 @@ import com.laterbox.app.movies.domain.engine.MoviesDiscoveryEngine
 import com.laterbox.app.movies.domain.model.CatalogueSort
 import com.laterbox.app.movies.domain.model.LibrarySearchSuggestion
 import com.laterbox.app.movies.domain.model.MediaKind
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityState
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut
 import com.laterbox.app.movies.domain.model.OfflineMediaMatch
@@ -57,7 +59,8 @@ data class MoviesCatalogueUiState(
     val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
     val actionFeedbackMessage: String? = null,
     val actionErrorMessage: String? = null,
-    val activeProviderNotice: String? = null
+    val activeProviderNotice: String? = null,
+    val movieBoxAvailability: MovieBoxAvailabilityState = MovieBoxAvailabilityState()
 ) {
     fun reactionFor(item: MovieTitleSummary): com.laterbox.app.data.local.entity.TitleReaction? =
         titleReactions[item.stableMediaKey]
@@ -109,6 +112,23 @@ class MoviesCatalogueViewModel(
         (rawWatchlistIds - pendingWatchlistRemoved) + pendingWatchlistAdded
 
     init {
+        viewModelScope.launch {
+            moviesRepository.movieBoxAvailability.collect { availability ->
+                _uiState.update { current ->
+                    current.copy(
+                        movieBoxAvailability = availability,
+                        errorMessage = if (availability.status == MovieBoxAvailabilityStatus.UNAVAILABLE &&
+                            current.items.isEmpty() &&
+                            !current.isLoading
+                        ) {
+                            availability.message ?: current.errorMessage
+                        } else {
+                            current.errorMessage
+                        }
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             moviesRepository.observeRecentSearches(10).collect { recent ->
                 _uiState.update { current ->
@@ -163,23 +183,29 @@ class MoviesCatalogueViewModel(
                 }
             }
         }
-        viewModelScope.launch {
-            moviesRepository.getGenres().onSuccess { genres ->
-                val normalized = genres.mapNotNull { raw ->
-                    if (raw.equals("All", ignoreCase = true)) {
-                        "All"
-                    } else {
-                        MovieBoxProvider.normalizeVerifiedGenre(raw) ?: raw.trim().takeIf { it.isNotBlank() }
-                    }
+        if (moviesRepository.movieBoxAvailability.value.status != MovieBoxAvailabilityStatus.UNAVAILABLE) {
+            viewModelScope.launch {
+                refreshGenresInternal()
+            }
+        }
+    }
+
+    private suspend fun refreshGenresInternal() {
+        moviesRepository.getGenres().onSuccess { genres ->
+            val normalized = genres.mapNotNull { raw ->
+                if (raw.equals("All", ignoreCase = true)) {
+                    "All"
+                } else {
+                    MovieBoxProvider.normalizeVerifiedGenre(raw) ?: raw.trim().takeIf { it.isNotBlank() }
                 }
-                val merged = (
-                    listOf("All") +
-                        normalized.filterNot { it.equals("All", ignoreCase = true) } +
-                        MovieBoxProvider.VERIFIED_GENRES
-                    ).distinct()
-                if (merged.isNotEmpty()) {
-                    _uiState.update { it.copy(availableGenres = merged) }
-                }
+            }
+            val merged = (
+                listOf("All") +
+                    normalized.filterNot { it.equals("All", ignoreCase = true) } +
+                    MovieBoxProvider.VERIFIED_GENRES
+                ).distinct()
+            if (merged.isNotEmpty()) {
+                _uiState.update { it.copy(availableGenres = merged) }
             }
         }
     }
@@ -304,6 +330,20 @@ class MoviesCatalogueViewModel(
                     isSearchFocused = true,
                     showSuggestionsDropdown = true,
                     isLoadingSuggestions = true
+                )
+            }
+            return
+        }
+
+        if (moviesRepository.movieBoxAvailability.value.status == MovieBoxAvailabilityStatus.UNAVAILABLE) {
+            _uiState.update {
+                it.copy(
+                    query = newQuery,
+                    isSearchFocused = true,
+                    showSuggestionsDropdown = it.recentSearches.isNotEmpty() || it.librarySuggestions.isNotEmpty(),
+                    suggestions = emptyList(),
+                    isLoadingSuggestions = false,
+                    suggestionsError = null
                 )
             }
             return
@@ -740,7 +780,15 @@ class MoviesCatalogueViewModel(
     }
 
     fun retry() {
-        loadPage(page = 1, append = false)
+        viewModelScope.launch {
+            val availability = moviesRepository.checkMovieBoxAvailability()
+            if (availability.status == MovieBoxAvailabilityStatus.AVAILABLE &&
+                _uiState.value.availableGenres == MoviesCatalogueUiState.DEFAULT_GENRES
+            ) {
+                refreshGenresInternal()
+            }
+            loadPage(page = 1, append = false)
+        }
     }
 
     fun clearSearchHistory() {

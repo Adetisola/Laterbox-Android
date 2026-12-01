@@ -23,6 +23,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -72,42 +73,65 @@ class MoviesRepositoryTest {
     }
 
     @Test
-    fun homeFeed_mergesLiveProvidersCachesWithinTtlAndFallsBackOfflineWhenExpired() = runTest {
+    fun homeFeed_cachesMovieBoxWithinTtlAndReportsUnavailableWithoutSecondaryFallbackWhenExpired() = runTest {
         var failNetwork = false
+        val secondaryHits = mutableListOf<String>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                if (failNetwork) return MockResponse().setResponseCode(503)
                 val path = request.path.orEmpty()
+                if (path.startsWith("/advancedsearch.php") || path.startsWith("/shows") || path.startsWith("/schedule")) {
+                    secondaryHits.add(path)
+                    return MockResponse().setResponseCode(200).setBody("[]")
+                }
+                if (failNetwork) return MockResponse().setResponseCode(503)
                 return when {
-                    path.startsWith("/advancedsearch.php") -> MockResponse().setResponseCode(200).setBody(
-                        """{"response":{"numFound":1,"docs":[{"identifier":"ia_1","title":"Archive Film","year":1941}]}}"""
+                    path == "/home" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "code": 0,
+                          "data": {
+                            "operatingList": [
+                              {
+                                "type": "SUBJECTS_MOVIE",
+                                "title": "Featured",
+                                "subjects": [
+                                  {"subjectId": "mb_home_1", "subjectType": 1, "title": "Live Movie", "cover": {"url": "https://cdn.example/1.jpg"}}
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                        """.trimIndent()
                     )
-                    path.startsWith("/shows?page=") -> MockResponse().setResponseCode(200).setBody(
-                        """[{"id":50,"name":"Live Series","weight":90,"genres":["Drama"],"premiered":"2020-01-01","rating":{"average":8.5}}]"""
-                    )
-                    path.startsWith("/schedule") -> MockResponse().setResponseCode(200).setBody("[]")
                     else -> MockResponse().setResponseCode(404)
                 }
             }
         }
 
-        val repo = createRepository()
+        val repo = createRepositoryWithMovieBox(withMovieBox = true)
         val liveFeed = repo.getHomeFeed(forceRefresh = false).getOrThrow()
         assertFalse(liveFeed.isOfflineCached)
         assertFalse(liveFeed.containsSampleFixtures)
-        assertTrue(liveFeed.featuredBanners.any { it.providerId == "ia" })
-        assertTrue(liveFeed.featuredBanners.any { it.providerId == "tvmaze" })
+        assertTrue(liveFeed.featuredBanners.any { it.providerId == "moviebox" })
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.AVAILABLE, repo.movieBoxAvailability.value.status)
 
         // Break network: within TTL returns fresh cache cleanly
         failNetwork = true
         val cachedFeed = repo.getHomeFeed(forceRefresh = false).getOrThrow()
         assertFalse(cachedFeed.isOfflineCached)
 
-        // Advance clock past 6h TTL with network still down: falls back to stale cache tagged offline
+        // Advance clock past 6h TTL with network still down: fails cleanly with UNAVAILABLE, zero secondary calls, no stale remote cache
         fakeClockMs += MoviesRepositoryImpl.CACHE_TTL_MS + 60_000L
-        val offlineFallback = repo.getHomeFeed(forceRefresh = false).getOrThrow()
-        assertTrue(offlineFallback.isOfflineCached)
-        assertTrue(offlineFallback.activeProviderNotice.orEmpty().contains("Offline cache"))
+        val outageResult = repo.getHomeFeed(forceRefresh = false)
+        assertTrue(outageResult.isFailure)
+        assertTrue(secondaryHits.isEmpty())
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE, repo.movieBoxAvailability.value.status)
+
+        // Recover MovieBox -> becomes AVAILABLE again
+        failNetwork = false
+        val recoveredFeed = repo.getHomeFeed(forceRefresh = true).getOrThrow()
+        assertEquals("mb_home_1", recoveredFeed.featuredBanners.first().id)
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.AVAILABLE, repo.movieBoxAvailability.value.status)
     }
 
     @Test
@@ -154,9 +178,8 @@ class MoviesRepositoryTest {
     }
 
     @Test
-    fun unifiedResolver_prefersMovieBoxAndFallsBackToLiveOpenArchiveOrMovieBoxStaleCache() = runTest {
+    fun unifiedResolver_enforcesMovieBoxSoleAuthorityAndTracksGlobalAvailability() = runTest {
         var failMovieBox = false
-        var failOpenArchive = false
         val iaOrTvMazeHits = mutableListOf<String>()
 
         server.dispatcher = object : Dispatcher() {
@@ -164,14 +187,7 @@ class MoviesRepositoryTest {
                 val path = request.path.orEmpty()
                 if (path.startsWith("/advancedsearch.php") || path.startsWith("/shows") || path.startsWith("/schedule")) {
                     iaOrTvMazeHits.add(path)
-                    if (failOpenArchive) return MockResponse().setResponseCode(503)
-                    return when {
-                        path.startsWith("/advancedsearch.php") -> MockResponse().setResponseCode(200).setBody(
-                            """{"response":{"numFound":1,"docs":[{"identifier":"ia_fallback","title":"Fallback Classic","year":1950}]}}"""
-                        )
-                        path.startsWith("/shows") -> MockResponse().setResponseCode(200).setBody("[]")
-                        else -> MockResponse().setResponseCode(200).setBody("[]")
-                    }
+                    return MockResponse().setResponseCode(200).setBody("[]")
                 }
                 if (failMovieBox) {
                     return MockResponse().setResponseCode(502).setBody("""{"detail":"MovieBox upstream offline"}""")
@@ -224,50 +240,50 @@ class MoviesRepositoryTest {
             nowMs = { fakeClockMs }
         )
 
-        // When MovieBox fails initially while IA is up, unified resolver falls back cleanly with notice
+        // When MovieBox fails, do NOT fall back to IA/TVMaze; mark availability UNAVAILABLE
         failMovieBox = true
-        failOpenArchive = false
-        val fallbackFeed = repo.getHomeFeed(forceRefresh = false).getOrThrow()
-        assertFalse(fallbackFeed.isOfflineCached)
-        assertEquals(MoviesRepositoryImpl.MOVIEBOX_FALLBACK_NOTICE, fallbackFeed.activeProviderNotice)
-        assertTrue(fallbackFeed.featuredBanners.any { it.providerId == "ia" })
-        assertTrue(iaOrTvMazeHits.isNotEmpty())
+        val outageRes = repo.getHomeFeed(forceRefresh = false)
+        assertTrue(outageRes.isFailure)
+        assertTrue(iaOrTvMazeHits.isEmpty())
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE, repo.movieBoxAvailability.value.status)
 
-        // Recover MovieBox: caches MovieBox response in Room and clears fallback notice
-        iaOrTvMazeHits.clear()
+        // Recover MovieBox: caches MovieBox response in Room and clears availability error
         failMovieBox = false
         val liveFeed = repo.getHomeFeed(forceRefresh = true).getOrThrow()
         assertFalse(liveFeed.isOfflineCached)
         assertEquals("777", liveFeed.featuredBanners.first().id)
         assertEquals("moviebox", liveFeed.featuredBanners.first().providerId)
         assertEquals(DataSourceBadge.LIVE_MOVIEBOX, liveFeed.featuredBanners.first().sourceBadge)
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.AVAILABLE, repo.movieBoxAvailability.value.status)
         assertTrue(iaOrTvMazeHits.isEmpty())
 
-        // Search routes to MovieBox primary first and appends unique supplementary matches
+        // Search queries MovieBox solely
         val searchPage = repo.search("Feature").getOrThrow()
         assertTrue(searchPage.items.isNotEmpty())
         assertEquals(1, searchPage.primaryCount)
         assertEquals("moviebox", searchPage.items.first().providerId)
         assertEquals(DataSourceBadge.LIVE_MOVIEBOX, searchPage.items.first().sourceBadge)
+        assertTrue(iaOrTvMazeHits.isEmpty())
 
-        // Break BOTH MovieBox and Open Archive after stale TTL -> returns MovieBox's own stale offline cache
+        // Break MovieBox after TTL -> stale ceiling does not serve remote cache while UNAVAILABLE
         failMovieBox = true
-        failOpenArchive = true
         fakeClockMs += MoviesRepositoryImpl.CACHE_TTL_MS + 60_000L
-        val staleFeed = repo.getHomeFeed(forceRefresh = false).getOrThrow()
-        assertTrue(staleFeed.isOfflineCached)
-        assertEquals("moviebox", staleFeed.featuredBanners.first().providerId)
-        assertTrue(staleFeed.activeProviderNotice.orEmpty().contains("Offline cache", ignoreCase = true))
-        assertFalse(staleFeed.activeProviderNotice.orEmpty().contains("MovieBox", ignoreCase = true))
+        assertTrue(repo.getHomeFeed(forceRefresh = false).isFailure)
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE, repo.movieBoxAvailability.value.status)
+        assertNull(repo.getCachedHomeFeedWithinStaleCeiling())
+        assertTrue(iaOrTvMazeHits.isEmpty())
     }
 
     @Test
-    fun canonicalIdentity_linksAcrossProvidersPromotesPlayableWatchlistAndUnlinksCleanly() = runTest {
+    fun canonicalIdentity_linksApprovedMetadataWatchlistAndUnlinksCleanly() = runTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 return when {
-                    path.startsWith("/shows/169") && !path.contains("/seasons") && !path.contains("/episodes") -> MockResponse().setResponseCode(200).setBody(
+                    path.startsWith("/lookup/shows") -> MockResponse().setResponseCode(200).setBody(
+                        """{"id":169,"name":"Breaking Bad","premiered":"2008-01-20","runtime":47,"externals":{"imdb":"tt0903747"},"rating":{"average":9.5},"genres":["Drama"]}"""
+                    )
+                    path.startsWith("/shows/169") -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
                           "id": 169,
@@ -277,7 +293,10 @@ class MoviesRepositoryTest {
                           "externals": {"imdb": "tt0903747"},
                           "rating": {"average": 9.5},
                           "genres": ["Drama"],
-                          "_embedded": {"seasons": [{"id": 1, "number": 1, "name": "Season 1", "episodeOrder": 7}]}
+                          "_embedded": {
+                            "cast": [{"person": {"name": "Bryan Cranston"}, "character": {"name": "Walter White"}}],
+                            "seasons": [{"id": 1, "number": 1, "name": "Season 1", "episodeOrder": 7}]
+                          }
                         }
                         """.trimIndent()
                     )
@@ -290,7 +309,7 @@ class MoviesRepositoryTest {
                           "release_date": "2008-01-20",
                           "duration": 2820,
                           "imdb_id": "tt0903747",
-                          "description": "Linked MovieBox entry.",
+                          "description": "Primary MovieBox entry.",
                           "dubs": []
                         }
                         """.trimIndent()
@@ -327,30 +346,33 @@ class MoviesRepositoryTest {
             nowMs = { fakeClockMs }
         )
 
-        val tvDetails = repo.getDetails("tvmaze", "169").getOrThrow()
-        val mbDetails = repo.getDetails("moviebox", "mb_bb").getOrThrow()
-        assertEquals(tvDetails.summary.canonicalId, mbDetails.summary.canonicalId)
+        // Secondary provider cannot initiate independent catalogue details
+        assertTrue(repo.getDetails("tvmaze", "169").isFailure)
 
-        val links = repo.getProviderLinks("tvmaze", "169")
+        // Primary MovieBox details succeeds and enriches missing cast from TVMaze via IMDb conservatively
+        val mbDetails = repo.getDetails("moviebox", "mb_bb").getOrThrow()
+        assertEquals("moviebox", mbDetails.summary.providerId)
+        assertTrue(mbDetails.cast.any { it.name == "Bryan Cranston" })
+
+        val links = repo.getProviderLinks("moviebox", "mb_bb")
         assertEquals(2, links.size)
 
-        // Watchlist saved on MovieBox matches TVMaze & canonical composite IDs
+        // Watchlist saved on MovieBox matches linked metadata & canonical composite IDs
         assertTrue(repo.toggleWatchlist(mbDetails.summary))
         assertTrue(repo.observeIsInWatchlist("tvmaze:169").first())
         assertTrue(repo.observeIsInWatchlist("canonical:${mbDetails.summary.canonicalId}").first())
 
-        // Playback on TVMaze promoted automatically to linked MovieBox source
+        // Playback resolves to MovieBox
         val promotedPlayback = repo.resolvePlayback("tvmaze", "169", seasonNumber = 1, episodeNumber = 1).getOrThrow()
         assertTrue(promotedPlayback is PlaybackResolution.Available)
 
-        // Unlink TVMaze separates canonical identity and stops playback promotion
+        // Unlink separates canonical identity and prevents non-MovieBox playback promotion
         val newCanonical = repo.unlinkProviderTitle("tvmaze", "169")
         assertTrue(!newCanonical.isNullOrBlank() && newCanonical != mbDetails.summary.canonicalId)
         assertEquals(1, repo.getProviderLinks("tvmaze", "169").size)
         assertEquals(1, repo.getProviderLinks("moviebox", "mb_bb").size)
         assertFalse(repo.observeIsInWatchlist("tvmaze:169").first())
-        val unlinkedPlayback = repo.resolvePlayback("tvmaze", "169", seasonNumber = 1, episodeNumber = 1).getOrThrow()
-        assertTrue(unlinkedPlayback is PlaybackResolution.Unavailable)
+        assertTrue(repo.resolvePlayback("tvmaze", "169", seasonNumber = 1, episodeNumber = 1).isFailure)
     }
 
     @Test
@@ -834,10 +856,14 @@ class MoviesRepositoryTest {
     }
 
     @Test
-    fun supplementarySearch_preservesMovieBoxOrderAppendsUniqueAndDeduplicatesCanonicalMatches() = runTest {
+    fun search_preservesMovieBoxOrderAndDoesNotQueryOrMergeSecondaryCatalogueProviders() = runTest {
+        val secondaryHits = mutableListOf<String>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
+                if (path.startsWith("/advancedsearch.php") || path.startsWith("/search/shows")) {
+                    secondaryHits.add(path)
+                }
                 return when {
                     path.startsWith("/search?") -> MockResponse().setResponseCode(200).setBody(
                         """
@@ -851,42 +877,6 @@ class MoviesRepositoryTest {
                         }
                         """.trimIndent()
                     )
-                    path.startsWith("/advancedsearch.php") -> MockResponse().setResponseCode(200).setBody(
-                        """
-                        {
-                          "response": {
-                            "numFound": 2,
-                            "docs": [
-                              {"identifier": "ia_dup_dune", "title": "Dune", "year": "2021"},
-                              {"identifier": "ia_unique_1984", "title": "Dune Classic Archive", "year": "1984"}
-                            ]
-                          }
-                        }
-                        """.trimIndent()
-                    )
-                    path.startsWith("/search/shows") -> MockResponse().setResponseCode(200).setBody(
-                        """
-                        [
-                          {
-                            "score": 1.0,
-                            "show": {
-                              "id": 901,
-                              "name": "Dune Chronicles",
-                              "premiered": "2000-12-03",
-                              "externals": {"imdb": "tt0142032"}
-                            }
-                          },
-                          {
-                            "score": 0.9,
-                            "show": {
-                              "id": 902,
-                              "name": "Dune Prophecy Guide",
-                              "premiered": "2024-11-17"
-                            }
-                          }
-                        ]
-                        """.trimIndent()
-                    )
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -895,19 +885,14 @@ class MoviesRepositoryTest {
         val repo = createRepositoryWithMovieBox(withMovieBox = true)
         val page = repo.search("dune", kind = null, page = 1, pageSize = 20).getOrThrow()
 
-        // MovieBox exact order is preserved verbatim in primary slots
         assertEquals(2, page.primaryCount)
-        assertEquals(listOf("mb_z", "mb_a"), page.items.take(page.primaryCount).map { it.id })
-
-        // Canonical T1 match (TVMaze 901 matching mb_a via tt0142032) is deduplicated;
-        // IA item without corroborating T1/T2 metadata is NOT falsely deduplicated by title alone.
-        val supplementary = page.items.drop(page.primaryCount)
-        assertEquals(listOf("ia_dup_dune", "ia_unique_1984", "902"), supplementary.map { it.id })
-        assertTrue(supplementary.none { it.title == "Dune Chronicles" })
+        assertEquals(listOf("mb_z", "mb_a"), page.items.map { it.id })
+        assertTrue(page.items.all { it.providerId == "moviebox" })
+        assertTrue(secondaryHits.isEmpty())
     }
 
     @Test
-    fun supplementarySearch_independentProviderFailureStillReturnsMovieBoxResults() = runTest {
+    fun search_returnsMovieBoxResultsEvenWhenSecondaryProvidersWouldFail() = runTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
@@ -1636,20 +1621,17 @@ class MoviesRepositoryTest {
     }
 
     @Test
-    fun movieBoxFailures_emitDistinctLaterboxNoticesWithoutInternalProviderNames() = runTest {
+    fun movieBoxFailures_emitDistinctLaterboxAvailabilityMessagesWithoutInternalProviderNames() = runTest {
         var primaryStatus = 401
+        val secondaryHits = mutableListOf<String>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
+                if (path.startsWith("/advancedsearch.php") || path.startsWith("/shows") || path.startsWith("/schedule")) {
+                    secondaryHits.add(path)
+                }
                 return when {
                     path == "/home" || path.startsWith("/trending") -> MockResponse().setResponseCode(primaryStatus).setBody("""{"detail":"denied"}""")
-                    path.startsWith("/advancedsearch.php") -> MockResponse().setResponseCode(200).setBody(
-                        """{"response":{"numFound":1,"docs":[{"identifier":"ia_fallback","title":"Archive Fallback","year":1960}]}}"""
-                    )
-                    path.startsWith("/shows?page=") -> MockResponse().setResponseCode(200).setBody(
-                        """[{"id":90,"name":"TV Guide Fallback","weight":80,"genres":["Drama"],"premiered":"2021-01-01","rating":{"average":7.8}}]"""
-                    )
-                    path.startsWith("/schedule") -> MockResponse().setResponseCode(200).setBody("[]")
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -1673,7 +1655,7 @@ class MoviesRepositoryTest {
         )
 
         fun assertSanitized(notice: String?) {
-            assertFalse("Notice must not be blank", notice.isNullOrBlank())
+            assertFalse("Availability message must not be blank", notice.isNullOrBlank())
             val lower = notice!!.lowercase()
             assertFalse(lower.contains("moviebox"))
             assertFalse(lower.contains("firebase"))
@@ -1682,23 +1664,27 @@ class MoviesRepositoryTest {
         }
 
         primaryStatus = 401
-        val authNotice = repo.getHomeFeed(forceRefresh = true).getOrThrow().activeProviderNotice
+        assertTrue(repo.getHomeFeed(forceRefresh = true).isFailure)
+        val authNotice = repo.movieBoxAvailability.value.message
         assertSanitized(authNotice)
         assertTrue(authNotice!!.contains("verification", ignoreCase = true))
 
         primaryStatus = 429
-        val rateNotice = repo.getHomeFeed(forceRefresh = true).getOrThrow().activeProviderNotice
+        assertTrue(repo.getHomeFeed(forceRefresh = true).isFailure)
+        val rateNotice = repo.movieBoxAvailability.value.message
         assertSanitized(rateNotice)
         assertTrue(rateNotice!!.contains("busy", ignoreCase = true))
 
         primaryStatus = 503
-        val serverNotice = repo.getHomeFeed(forceRefresh = true).getOrThrow().activeProviderNotice
+        assertTrue(repo.getHomeFeed(forceRefresh = true).isFailure)
+        val serverNotice = repo.movieBoxAvailability.value.message
         assertSanitized(serverNotice)
         assertTrue(serverNotice!!.contains("unavailable", ignoreCase = true))
+        assertTrue(secondaryHits.isEmpty())
     }
 
     @Test
-    fun primaryFailureClassification_distinguishesRemoteDisabled_localAuth_backendAuth_bootstrap502_andCleanSuccess() = runTest {
+    fun primaryFailureClassification_distinguishesRemoteDisabled_localAuth_backendAuth_bootstrap502_notFound404_andCleanSuccess() = runTest {
         var primaryStatus = 200
         var primaryBody = """
             {
@@ -1729,13 +1715,8 @@ class MoviesRepositoryTest {
                 return when {
                     path == "/home" || path.startsWith("/trending") ->
                         MockResponse().setResponseCode(primaryStatus).setBody(primaryBody)
-                    path.startsWith("/advancedsearch.php") -> MockResponse().setResponseCode(200).setBody(
-                        """{"response":{"numFound":1,"docs":[{"identifier":"ia_fb","title":"Archive Fallback","year":1960}]}}"""
-                    )
-                    path.startsWith("/shows?page=") -> MockResponse().setResponseCode(200).setBody(
-                        """[{"id":91,"name":"TV Guide Fallback","weight":80,"genres":["Drama"],"premiered":"2021-01-01","rating":{"average":7.8}}]"""
-                    )
-                    path.startsWith("/schedule") -> MockResponse().setResponseCode(200).setBody("[]")
+                    path.startsWith("/detail/missing_item") ->
+                        MockResponse().setResponseCode(404).setBody("""{"detail":"Title not found"}""")
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -1766,44 +1747,45 @@ class MoviesRepositoryTest {
             onAnalyticsError = { category, screenId -> analyticsErrors += (category to screenId) }
         )
 
-        // 1. Remote disabled -> REMOTE_DISABLED, no error analytics
-        val disabledFeed = repo.getHomeFeed(forceRefresh = true).getOrThrow()
+        // 1. Remote disabled -> REMOTE_DISABLED & UNAVAILABLE
+        assertTrue(repo.getHomeFeed(forceRefresh = true).isFailure)
         assertEquals(com.laterbox.app.movies.data.provider.MovieBoxFailureCategory.REMOTE_DISABLED, repo.lastPrimaryFailureCategory)
-        org.junit.Assert.assertNull(disabledFeed.activeProviderNotice)
-        assertTrue(analyticsErrors.isEmpty())
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE, repo.movieBoxAvailability.value.status)
 
         // 2. Local auth missing -> LOCAL_AUTH_UNAVAILABLE
         mbEnabled = true
         authHeader = null
         primaryStatus = 401
         primaryBody = """{"detail":"Unauthorized"}"""
-        repo.getHomeFeed(forceRefresh = true).getOrThrow()
+        assertTrue(repo.getHomeFeed(forceRefresh = true).isFailure)
         assertEquals(com.laterbox.app.movies.data.provider.MovieBoxFailureCategory.LOCAL_AUTH_UNAVAILABLE, repo.lastPrimaryFailureCategory)
-        assertEquals(1, analyticsErrors.size)
         assertEquals("api_http_error" to "movies", analyticsErrors.last())
 
         // 3. Backend rejected valid guest auth -> BACKEND_AUTH_REJECTED
         authHeader = "X-Firebase-Auth" to "guest-token"
         primaryStatus = 403
         primaryBody = """{"detail":"Forbidden"}"""
-        repo.getHomeFeed(forceRefresh = true).getOrThrow()
+        assertTrue(repo.getHomeFeed(forceRefresh = true).isFailure)
         assertEquals(com.laterbox.app.movies.data.provider.MovieBoxFailureCategory.BACKEND_AUTH_REJECTED, repo.lastPrimaryFailureCategory)
-        assertEquals(2, analyticsErrors.size)
 
         // 4. Upstream bootstrap 502 -> UPSTREAM_BOOTSTRAP_FAILED
         primaryStatus = 502
         primaryBody = """{"detail":"Upstream MovieBox bootstrap failed"}"""
-        repo.getHomeFeed(forceRefresh = true).getOrThrow()
+        assertTrue(repo.getHomeFeed(forceRefresh = true).isFailure)
         assertEquals(com.laterbox.app.movies.data.provider.MovieBoxFailureCategory.UPSTREAM_BOOTSTRAP_FAILED, repo.lastPrimaryFailureCategory)
-        assertEquals(3, analyticsErrors.size)
 
-        // 5. MovieBox recovers -> clears failure category, no notice, no extra analytics error
+        // 5. MovieBox recovers -> clears failure category & marks AVAILABLE
         primaryStatus = 200
         primaryBody = """{"code":0,"message":"ok","data":{"operatingList":[]}}"""
         val recovered = repo.getHomeFeed(forceRefresh = true).getOrThrow()
         org.junit.Assert.assertNull(repo.lastPrimaryFailureCategory)
         org.junit.Assert.assertNull(recovered.activeProviderNotice)
-        assertEquals(3, analyticsErrors.size)
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.AVAILABLE, repo.movieBoxAvailability.value.status)
+
+        // 6. Isolated HTTP 404 title lookup does NOT mark global MovieBox availability UNAVAILABLE
+        assertTrue(repo.getDetails("moviebox", "missing_item", forceRefresh = true).isFailure)
+        assertEquals(com.laterbox.app.movies.data.provider.MovieBoxFailureCategory.NOT_FOUND, repo.lastPrimaryFailureCategory)
+        assertEquals(com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.AVAILABLE, repo.movieBoxAvailability.value.status)
     }
 
     @Test

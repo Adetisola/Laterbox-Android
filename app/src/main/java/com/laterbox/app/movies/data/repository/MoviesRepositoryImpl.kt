@@ -35,6 +35,8 @@ import com.laterbox.app.movies.domain.model.EpisodeProgressState
 import com.laterbox.app.movies.domain.model.LibrarySearchSuggestion
 import com.laterbox.app.movies.domain.model.MediaDetails
 import com.laterbox.app.movies.domain.model.MediaKind
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityState
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.MoviesHomeFeed
 import com.laterbox.app.movies.domain.model.OfflineMediaMatch
@@ -59,6 +61,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.firstOrNull
@@ -66,6 +71,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import com.laterbox.app.movies.data.cache.StaleAge
 import com.laterbox.app.movies.domain.repository.CachedDetailsSnapshot
@@ -108,10 +114,12 @@ class MoviesRepositoryImpl(
     var lastPrimaryFailureDetail: String? = null
         private set
 
+    private val _movieBoxAvailability = MutableStateFlow(MovieBoxAvailabilityState())
+    override val movieBoxAvailability: StateFlow<MovieBoxAvailabilityState> = _movieBoxAvailability.asStateFlow()
+
     private fun activeMovieBox(): MovieBoxProvider? {
         val provider = movieBoxProvider ?: return null
         return if (isMovieBoxEnabled()) {
-            clearPrimaryFailure()
             provider
         } else {
             lastPrimaryFailureCategory = MovieBoxFailureCategory.REMOTE_DISABLED
@@ -123,6 +131,17 @@ class MoviesRepositoryImpl(
     private fun clearPrimaryFailure() {
         lastPrimaryFailureCategory = null
         lastPrimaryFailureDetail = null
+    }
+
+    private fun markMovieBoxAvailable() {
+        clearPrimaryFailure()
+        _movieBoxAvailability.value = MovieBoxAvailabilityState(
+            status = MovieBoxAvailabilityStatus.AVAILABLE,
+            message = null,
+            failureCategoryTag = null,
+            isRetryable = true,
+            updatedAtMs = nowMs()
+        )
     }
 
     private fun classifyPrimaryFailure(error: Throwable?): MovieBoxFailureCategory {
@@ -149,10 +168,11 @@ class MoviesRepositoryImpl(
         runCatching {
             Log.w(
                 "MoviesRepositoryImpl",
-                "Primary catalogue fallback [$operation] category=$category detail=$detail"
+                "Primary catalogue failure [$operation] category=$category detail=$detail"
             )
         }
         val analyticsCategory = when (category) {
+            MovieBoxFailureCategory.NOT_FOUND -> "metadata_fetch_error"
             MovieBoxFailureCategory.TIMEOUT,
             MovieBoxFailureCategory.NETWORK_ERROR -> "network_timeout"
             MovieBoxFailureCategory.UPGRADE_REQUIRED -> "unsupported_version_blocked"
@@ -166,6 +186,70 @@ class MoviesRepositoryImpl(
             MovieBoxFailureCategory.UNKNOWN -> "api_http_error"
         }
         onAnalyticsError?.invoke(analyticsCategory, screenId)
+        if (category != MovieBoxFailureCategory.NOT_FOUND) {
+            _movieBoxAvailability.value = MovieBoxAvailabilityState(
+                status = MovieBoxAvailabilityStatus.UNAVAILABLE,
+                message = buildPrimaryUnavailableMessage(error),
+                failureCategoryTag = category.analyticsTag,
+                isRetryable = category != MovieBoxFailureCategory.UPGRADE_REQUIRED,
+                updatedAtMs = nowMs()
+            )
+        }
+    }
+
+    override suspend fun checkMovieBoxAvailability(): MovieBoxAvailabilityState = withContext(ioDispatcher) {
+        if (isDebugSampleFixturesEnabled()) {
+            markMovieBoxAvailable()
+            return@withContext _movieBoxAvailability.value
+        }
+        _movieBoxAvailability.update { current ->
+            current.copy(
+                status = MovieBoxAvailabilityStatus.CHECKING,
+                updatedAtMs = nowMs()
+            )
+        }
+        val mb = activeMovieBox()
+        if (mb == null) {
+            val disabledErr = MovieBoxApiException(
+                httpCode = null,
+                message = "Catalogue service is currently unavailable. Downloaded titles remain playable offline.",
+                failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                diagnosticReason = "provider_moviebox_enabled=false"
+            )
+            recordPrimaryFallback("availability_check", disabledErr, screenId = "movies")
+            return@withContext _movieBoxAvailability.value
+        }
+        val currentMs = nowMs()
+        val mbCacheKey = buildMovieBoxHomeCacheKey(mb.activeBaseUrl())
+        val mbResult = mb.getHomeFeed()
+        mbResult.fold(
+            onSuccess = { feed ->
+                markMovieBoxAvailable()
+                val enrichedFeed = registerFeedCanonical(feed)
+                val encodedJson = withContext(defaultDispatcher) {
+                    MoviesCacheJsonCodec.encodeHomeFeed(enrichedFeed)
+                }
+                moviesDao.upsertCacheEntry(
+                    MovieCacheEntryEntity(
+                        cacheKey = mbCacheKey,
+                        providerId = MovieBoxProvider.PROVIDER_ID,
+                        payloadJson = encodedJson,
+                        updatedAt = currentMs,
+                        expiresAt = currentMs + CACHE_TTL_MS
+                    )
+                )
+                memoryHomeFeedCache = MemoryHomeFeedEntry(
+                    cacheKey = mbCacheKey,
+                    updatedAtMs = currentMs,
+                    isOfflineCached = false,
+                    feed = enrichedFeed
+                )
+            },
+            onFailure = { error ->
+                recordPrimaryFallback("availability_check", error, screenId = "movies")
+            }
+        )
+        _movieBoxAvailability.value
     }
 
     @Volatile
@@ -322,31 +406,18 @@ class MoviesRepositoryImpl(
                     }
                 }
 
-                // 2. Fallback to strict TMDB / IA details for remaining unresolved movies
-                var iaDetailCount = 0
+                // 2. Fallback to strict TMDB runtime lookup for remaining unresolved movies
                 for (cand in toLookup) {
                     if (cand.compositeId in newlyResolved) continue
-                    val fallbackMins: Int? = (
-                        if (isTmdbEnabled()) {
+                    val fallbackMins: Int? = if (isTmdbEnabled()) {
+                        runCatching {
                             tmdbProvider.findMovieRuntimeMinutes(
                                 imdbId = cand.imdbId,
                                 title = cand.title,
                                 releaseYear = cand.releaseYear
                             )
-                        } else null
-                    ) ?: if (cand.providerId == InternetArchiveMoviesProvider.PROVIDER_ID &&
-                        isInternetArchiveEnabled() &&
-                        iaDetailCount < 4
-                    ) {
-                        iaDetailCount++
-                        internetArchiveProvider.getDetails(cand.id)
-                            .getOrNull()
-                            ?.summary
-                            ?.durationMinutes
-                            ?.takeIf { it in 1..600 }
-                    } else {
-                        null
-                    }
+                        }.getOrNull()
+                    } else null
                     if (fallbackMins != null) {
                         newlyResolved[cand.compositeId] = fallbackMins
                     }
@@ -411,41 +482,38 @@ class MoviesRepositoryImpl(
 
     override suspend fun getCachedHomeFeedWithinStaleCeiling(): CachedHomeFeedSnapshot? = withContext(ioDispatcher) {
         if (isDebugSampleFixturesEnabled()) return@withContext null
+        if (_movieBoxAvailability.value.status == MovieBoxAvailabilityStatus.UNAVAILABLE) return@withContext null
         val currentMs = nowMs()
-        val mb = activeMovieBox()
-        val keys = listOfNotNull(
-            mb?.let { buildMovieBoxHomeCacheKey(it.activeBaseUrl()) },
-            buildHomeCacheKey()
-        )
-        for (key in keys) {
-            val entry = moviesDao.getCacheEntry(key) ?: continue
-            if ((currentMs - entry.updatedAt) > StaleAge.HOME_MS) continue
-            val memHit = memoryHomeFeedCache?.takeIf {
-                it.cacheKey == key && it.updatedAtMs == entry.updatedAt && !it.isOfflineCached
-            }?.feed
-            val decoded = memHit ?: withContext(defaultDispatcher) {
-                MoviesCacheJsonCodec.decodeHomeFeed(entry.payloadJson, isOfflineCached = false)
-            }?.also { freshDecoded ->
-                memoryHomeFeedCache = MemoryHomeFeedEntry(
-                    cacheKey = key,
-                    updatedAtMs = entry.updatedAt,
-                    isOfflineCached = false,
-                    feed = freshDecoded
-                )
-            } ?: continue
-            cacheSummaries(decoded.featuredBanners)
-            decoded.sections.forEach { cacheSummaries(it.items) }
-            return@withContext CachedHomeFeedSnapshot(
-                feed = decoded,
-                isStale = entry.expiresAt <= currentMs
+        val mb = activeMovieBox() ?: return@withContext null
+        val key = buildMovieBoxHomeCacheKey(mb.activeBaseUrl())
+        val entry = moviesDao.getCacheEntry(key) ?: return@withContext null
+        if ((currentMs - entry.updatedAt) > StaleAge.HOME_MS) return@withContext null
+        val memHit = memoryHomeFeedCache?.takeIf {
+            it.cacheKey == key && it.updatedAtMs == entry.updatedAt && !it.isOfflineCached
+        }?.feed
+        val decoded = memHit ?: withContext(defaultDispatcher) {
+            MoviesCacheJsonCodec.decodeHomeFeed(entry.payloadJson, isOfflineCached = false)
+        }?.also { freshDecoded ->
+            memoryHomeFeedCache = MemoryHomeFeedEntry(
+                cacheKey = key,
+                updatedAtMs = entry.updatedAt,
+                isOfflineCached = false,
+                feed = freshDecoded
             )
-        }
-        null
+        } ?: return@withContext null
+        cacheSummaries(decoded.featuredBanners)
+        decoded.sections.forEach { cacheSummaries(it.items) }
+        CachedHomeFeedSnapshot(
+            feed = decoded,
+            isStale = entry.expiresAt <= currentMs
+        )
     }
 
     override suspend fun getHomeFeed(forceRefresh: Boolean): Result<MoviesHomeFeed> = withContext(ioDispatcher) {
         if (isDebugSampleFixturesEnabled()) {
-            return@withContext fixtureProvider.getHomeFeed()
+            return@withContext fixtureProvider.getHomeFeed().onSuccess {
+                markMovieBoxAvailable()
+            }
         }
 
         if (!hasBackfilledCanonicalState) {
@@ -455,234 +523,83 @@ class MoviesRepositoryImpl(
 
         val currentMs = nowMs()
         val mb = activeMovieBox()
-        val mbCacheKey = mb?.let { buildMovieBoxHomeCacheKey(it.activeBaseUrl()) }
-        val mbCachedEntry = mbCacheKey?.let { moviesDao.getCacheEntry(it) }
-
-        if (mb != null && mbCacheKey != null) {
-            if (!forceRefresh && mbCachedEntry != null && mbCachedEntry.expiresAt > currentMs) {
-                val memHit = memoryHomeFeedCache?.takeIf {
-                    it.cacheKey == mbCacheKey && it.updatedAtMs == mbCachedEntry.updatedAt && !it.isOfflineCached
-                }?.feed
-                val decoded = memHit ?: withContext(defaultDispatcher) {
-                    MoviesCacheJsonCodec.decodeHomeFeed(mbCachedEntry.payloadJson, isOfflineCached = false)
-                }
-                if (decoded != null) {
-                    val registered = registerFeedCanonical(decoded)
-                    memoryHomeFeedCache = MemoryHomeFeedEntry(
-                        cacheKey = mbCacheKey,
-                        updatedAtMs = mbCachedEntry.updatedAt,
-                        isOfflineCached = false,
-                        feed = registered
-                    )
-                    return@withContext Result.success(registered)
-                }
-            }
-
-            val fetchStartedMs = nowMs()
-            val mbResult = mb.getHomeFeed()
-            if (mbResult.isSuccess) {
-                onAnalyticsPerformance?.invoke(
-                    "catalogue_load_ms",
-                    (nowMs() - fetchStartedMs).coerceIn(0L, 600_000L).toInt(),
-                    "movies",
-                )
-                val enrichedFeed = registerFeedCanonical(mbResult.getOrThrow())
-                val encodedJson = withContext(defaultDispatcher) {
-                    MoviesCacheJsonCodec.encodeHomeFeed(enrichedFeed)
-                }
-                moviesDao.upsertCacheEntry(
-                    MovieCacheEntryEntity(
-                        cacheKey = mbCacheKey,
-                        providerId = MovieBoxProvider.PROVIDER_ID,
-                        payloadJson = encodedJson,
-                        updatedAt = currentMs,
-                        expiresAt = currentMs + CACHE_TTL_MS
-                    )
-                )
-                memoryHomeFeedCache = MemoryHomeFeedEntry(
-                    cacheKey = mbCacheKey,
-                    updatedAtMs = currentMs,
-                    isOfflineCached = false,
-                    feed = enrichedFeed
-                )
-                moviesDao.pruneExpiredCache(currentMs - STALE_RETENTION_MS)
-                return@withContext Result.success(enrichedFeed)
-            }
-
-            // MovieBox failed live: attempt live Internet Archive + TVMaze fallback before stale cache.
-            recordPrimaryFallback("home", mbResult.exceptionOrNull(), screenId = "movies")
-            val fallbackFeedResult = getOpenArchiveHomeFeed(
-                forceRefresh = true,
-                fallbackNotice = buildPrimaryFallbackNotice(mbResult.exceptionOrNull())
+        if (mb == null) {
+            val disabledErr = MovieBoxApiException(
+                httpCode = null,
+                message = "Catalogue service is currently unavailable. Downloaded titles remain playable offline.",
+                failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                diagnosticReason = "home:provider_moviebox_enabled=false"
             )
-            if (fallbackFeedResult.isSuccess) {
-                onAnalyticsPerformance?.invoke(
-                    "catalogue_load_ms",
-                    (nowMs() - fetchStartedMs).coerceIn(0L, 600_000L).toInt(),
-                    "movies",
-                )
-                return@withContext fallbackFeedResult
-            }
-
-            // All live providers failed: fall back to bounded stale cache (<= StaleAge.HOME_MS = 24h).
-            if (mbCachedEntry != null && (currentMs - mbCachedEntry.updatedAt) <= StaleAge.HOME_MS) {
-                val decoded = withContext(defaultDispatcher) {
-                    MoviesCacheJsonCodec.decodeHomeFeed(mbCachedEntry.payloadJson, isOfflineCached = true)
-                }
-                if (decoded != null) {
-                    cacheSummaries(decoded.featuredBanners)
-                    decoded.sections.forEach { cacheSummaries(it.items) }
-                    return@withContext Result.success(
-                        decoded.copy(
-                            activeProviderNotice = "Offline cache: showing previously loaded catalogue"
-                        )
-                    )
-                }
-            }
-            val openCacheKey = buildHomeCacheKey()
-            moviesDao.getCacheEntry(openCacheKey)
-                ?.takeIf { (currentMs - it.updatedAt) <= StaleAge.HOME_MS }
-                ?.let { openCached ->
-                val decoded = withContext(defaultDispatcher) {
-                    MoviesCacheJsonCodec.decodeHomeFeed(openCached.payloadJson, isOfflineCached = true)
-                }
-                if (decoded != null) {
-                    cacheSummaries(decoded.featuredBanners)
-                    decoded.sections.forEach { cacheSummaries(it.items) }
-                    return@withContext Result.success(
-                        decoded.copy(
-                            activeProviderNotice = "Offline cache: showing previously loaded discovery feed"
-                        )
-                    )
-                }
-            }
-            onAnalyticsError?.invoke("metadata_fetch_error", "movies")
-            return@withContext Result.failure(
-                mbResult.exceptionOrNull()
-                    ?: fallbackFeedResult.exceptionOrNull()
-                    ?: IllegalStateException("Unable to load Movies & TV catalogue")
-            )
-        }
-
-        if (!isMovieBoxEnabled() && movieBoxProvider != null) {
-            lastPrimaryFailureCategory = MovieBoxFailureCategory.REMOTE_DISABLED
-            lastPrimaryFailureDetail = "home:provider_moviebox_enabled=false"
+            recordPrimaryFallback("home", disabledErr, screenId = "movies")
             runCatching {
-                Log.i("MoviesRepositoryImpl", "Primary catalogue disabled by remote configuration")
+                Log.i("MoviesRepositoryImpl", "Primary catalogue unavailable or disabled by remote configuration")
             }
+            return@withContext Result.failure(disabledErr)
         }
-        getOpenArchiveHomeFeed(forceRefresh = forceRefresh, fallbackNotice = null)
-    }
 
-    private suspend fun getOpenArchiveHomeFeed(
-        forceRefresh: Boolean,
-        fallbackNotice: String?
-    ): Result<MoviesHomeFeed> = withContext(ioDispatcher) {
-        val currentMs = nowMs()
-        val cacheKey = buildHomeCacheKey()
-        val cachedEntry = moviesDao.getCacheEntry(cacheKey)
-        if (!forceRefresh && cachedEntry != null && cachedEntry.expiresAt > currentMs) {
-            val decoded = withContext(defaultDispatcher) {
-                MoviesCacheJsonCodec.decodeHomeFeed(cachedEntry.payloadJson, isOfflineCached = false)
+        val mbCacheKey = buildMovieBoxHomeCacheKey(mb.activeBaseUrl())
+        val mbCachedEntry = moviesDao.getCacheEntry(mbCacheKey)
+
+        if (!forceRefresh &&
+            _movieBoxAvailability.value.status != MovieBoxAvailabilityStatus.UNAVAILABLE &&
+            mbCachedEntry != null &&
+            mbCachedEntry.expiresAt > currentMs
+        ) {
+            val memHit = memoryHomeFeedCache?.takeIf {
+                it.cacheKey == mbCacheKey && it.updatedAtMs == mbCachedEntry.updatedAt && !it.isOfflineCached
+            }?.feed
+            val decoded = memHit ?: withContext(defaultDispatcher) {
+                MoviesCacheJsonCodec.decodeHomeFeed(mbCachedEntry.payloadJson, isOfflineCached = false)
             }
             if (decoded != null) {
-                return@withContext Result.success(
-                    registerFeedCanonical(
-                        if (fallbackNotice != null && decoded.activeProviderNotice == null) {
-                            decoded.copy(activeProviderNotice = fallbackNotice)
-                        } else {
-                            decoded
-                        }
-                    )
+                val registered = registerFeedCanonical(decoded)
+                memoryHomeFeedCache = MemoryHomeFeedEntry(
+                    cacheKey = mbCacheKey,
+                    updatedAtMs = mbCachedEntry.updatedAt,
+                    isOfflineCached = false,
+                    feed = registered
                 )
+                markMovieBoxAvailable()
+                return@withContext Result.success(registered)
             }
         }
 
-        val iaDeferred = if (isInternetArchiveEnabled()) {
-            async { internetArchiveProvider.getHomeFeed() }
-        } else null
-        val tvMazeDeferred = if (isTvMazeEnabled()) {
-            async { tvMazeProvider.getHomeFeed() }
-        } else null
-
-        val iaResult = iaDeferred?.await()
-        val tvMazeResult = tvMazeDeferred?.await()
-
-        val iaFeed = iaResult?.getOrNull()
-        val tvFeed = tvMazeResult?.getOrNull()
-
-        if (iaFeed == null && tvFeed == null) {
-            if (!forceRefresh || fallbackNotice == null) {
-                if (cachedEntry != null && (currentMs - cachedEntry.updatedAt) <= StaleAge.HOME_MS) {
-                    val decoded = withContext(defaultDispatcher) {
-                        MoviesCacheJsonCodec.decodeHomeFeed(cachedEntry.payloadJson, isOfflineCached = true)
-                    }
-                    if (decoded != null) {
-                        cacheSummaries(decoded.featuredBanners)
-                        decoded.sections.forEach { cacheSummaries(it.items) }
-                        return@withContext Result.success(
-                            decoded.copy(
-                                activeProviderNotice = "Offline cache: showing previously loaded discovery feed"
-                            )
-                        )
-                    }
-                }
+        val fetchStartedMs = nowMs()
+        val mbResult = mb.getHomeFeed()
+        if (mbResult.isSuccess) {
+            onAnalyticsPerformance?.invoke(
+                "catalogue_load_ms",
+                (nowMs() - fetchStartedMs).coerceIn(0L, 600_000L).toInt(),
+                "movies",
+            )
+            val enrichedFeed = registerFeedCanonical(mbResult.getOrThrow())
+            val encodedJson = withContext(defaultDispatcher) {
+                MoviesCacheJsonCodec.encodeHomeFeed(enrichedFeed)
             }
-            val firstError = iaResult?.exceptionOrNull()
-                ?: tvMazeResult?.exceptionOrNull()
-                ?: IllegalStateException("Movies & TV discovery providers are currently paused.")
-            return@withContext Result.failure(firstError)
-        }
-
-        val mergedBanners = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
-            interleaveLists(
-                listOfNotNull(
-                    iaFeed?.featuredBanners,
-                    tvFeed?.featuredBanners
+            moviesDao.upsertCacheEntry(
+                MovieCacheEntryEntity(
+                    cacheKey = mbCacheKey,
+                    providerId = MovieBoxProvider.PROVIDER_ID,
+                    payloadJson = encodedJson,
+                    updatedAt = currentMs,
+                    expiresAt = currentMs + CACHE_TTL_MS
                 )
             )
-        ).take(6)
-
-        val mergedSections = buildList {
-            iaFeed?.sections?.let { addAll(it) }
-            tvFeed?.sections?.let { addAll(it) }
-        }
-
-        val mergedGenres = buildList {
-            add("All")
-            val rawGenres = buildList {
-                iaFeed?.genres?.let { addAll(it) }
-                tvFeed?.genres?.let { addAll(it) }
-            }.filterNot { it.equals("All", ignoreCase = true) }
-            addAll(rawGenres.distinct())
-        }
-
-        val mergedFeed = registerFeedCanonical(
-            MoviesHomeFeed(
-                featuredBanners = mergedBanners,
-                sections = mergedSections,
-                genres = mergedGenres,
-                activeProviderNotice = fallbackNotice,
+            memoryHomeFeedCache = MemoryHomeFeedEntry(
+                cacheKey = mbCacheKey,
+                updatedAtMs = currentMs,
                 isOfflineCached = false,
-                containsSampleFixtures = false
+                feed = enrichedFeed
             )
-        )
-
-        val encodedJson = withContext(defaultDispatcher) {
-            MoviesCacheJsonCodec.encodeHomeFeed(mergedFeed)
+            moviesDao.pruneExpiredCache(currentMs - STALE_RETENTION_MS)
+            markMovieBoxAvailable()
+            return@withContext Result.success(enrichedFeed)
         }
-        moviesDao.upsertCacheEntry(
-            MovieCacheEntryEntity(
-                cacheKey = cacheKey,
-                providerId = "composite",
-                payloadJson = encodedJson,
-                updatedAt = currentMs,
-                expiresAt = currentMs + CACHE_TTL_MS
-            )
-        )
-        moviesDao.pruneExpiredCache(currentMs - STALE_RETENTION_MS)
 
-        Result.success(mergedFeed)
+        val failure = mbResult.exceptionOrNull()
+            ?: IllegalStateException("Unable to load Movies & TV catalogue")
+        recordPrimaryFallback("home", failure, screenId = "movies")
+        Result.failure(failure)
     }
 
     override suspend fun getCatalogue(
@@ -721,126 +638,93 @@ class MoviesRepositoryImpl(
         val effectiveCountry = country?.takeUnless { it.equals("All", ignoreCase = true) }
         val effectiveYear = year?.takeUnless { it.equals("All", ignoreCase = true) }
 
-        var mbFailure: Throwable? = null
         val mb = activeMovieBox()
-        if (mb != null) {
-            if (kind == MediaKind.SHORT_DRAMA) {
-                // Prefer fresh/cached home feed Short Drama rails before forcing a fresh /home network call.
-                val mbCacheKey = buildMovieBoxHomeCacheKey(mb.activeBaseUrl())
-                val cachedEntry = moviesDao.getCacheEntry(mbCacheKey)
-                val cachedFeed = cachedEntry?.let { entry ->
-                    withContext(defaultDispatcher) {
-                        MoviesCacheJsonCodec.decodeHomeFeed(entry.payloadJson, isOfflineCached = false)
-                    }
-                }
-                val fromCachedHome = cachedFeed?.let { feed ->
-                    extractShortDramaCataloguePage(
-                        feed = feed,
-                        page = page,
-                        pageSize = pageSize,
-                        genre = effectiveGenre,
-                        sort = sort,
-                        country = effectiveCountry,
-                        year = effectiveYear
-                    )
-                }
-                if (fromCachedHome != null && fromCachedHome.items.isNotEmpty()) {
-                    return@withContext Result.success(
-                        fromCachedHome.copy(items = registerSummariesCanonical(fromCachedHome.items))
-                    )
+        if (mb == null) {
+            val disabledErr = MovieBoxApiException(
+                httpCode = null,
+                message = "Catalogue service is currently unavailable. Downloaded titles remain playable offline.",
+                failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                diagnosticReason = "catalogue:provider_moviebox_enabled=false"
+            )
+            recordPrimaryFallback("catalogue:${kind?.name?.lowercase(Locale.US) ?: "all"}", disabledErr, screenId = "catalogue")
+            return@withContext Result.failure(disabledErr)
+        }
+
+        if (kind == MediaKind.SHORT_DRAMA &&
+            _movieBoxAvailability.value.status != MovieBoxAvailabilityStatus.UNAVAILABLE
+        ) {
+            // Prefer fresh/cached home feed Short Drama rails before forcing a fresh /home network call.
+            val mbCacheKey = buildMovieBoxHomeCacheKey(mb.activeBaseUrl())
+            val cachedEntry = moviesDao.getCacheEntry(mbCacheKey)
+            val cachedFeed = cachedEntry?.let { entry ->
+                withContext(defaultDispatcher) {
+                    MoviesCacheJsonCodec.decodeHomeFeed(entry.payloadJson, isOfflineCached = false)
                 }
             }
-            val mbResult = when (kind) {
-                MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.SHORT_DRAMA ->
-                    mb.getCatalogue(kind, page, pageSize, effectiveGenre, sort, effectiveCountry, effectiveYear)
-                null -> {
-                    val halfSize = (pageSize / 2).coerceAtLeast(10)
-                    val moviesDef = async {
-                        mb.getCatalogue(MediaKind.MOVIE, page, halfSize, effectiveGenre, sort, effectiveCountry, effectiveYear)
-                    }
-                    val seriesDef = async {
-                        mb.getCatalogue(MediaKind.TV_SERIES, page, halfSize, effectiveGenre, sort, effectiveCountry, effectiveYear)
-                    }
-                    val moviesRes = moviesDef.await()
-                    val seriesRes = seriesDef.await()
-                    val pages = listOfNotNull(moviesRes.getOrNull(), seriesRes.getOrNull())
-                    if (pages.isEmpty()) {
-                        val err = moviesRes.exceptionOrNull()
-                            ?: seriesRes.exceptionOrNull()
-                            ?: IllegalStateException("Catalogue request failed.")
-                        Result.failure(err)
-                    } else {
-                        val combined = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
-                            interleaveLists(pages.map { it.items })
-                        )
-                        Result.success(
-                            CataloguePage(
-                                items = combined,
-                                page = page,
-                                pageSize = pageSize,
-                                totalCount = pages.sumOf { it.totalCount ?: it.items.size },
-                                hasMore = pages.any { it.hasMore }
-                            )
-                        )
-                    }
-                }
-            }
-            if (mbResult.isSuccess) {
-                val pageData = mbResult.getOrThrow()
-                val dedupedItems = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
-                    registerSummariesCanonical(pageData.items)
+            val fromCachedHome = cachedFeed?.let { feed ->
+                extractShortDramaCataloguePage(
+                    feed = feed,
+                    page = page,
+                    pageSize = pageSize,
+                    genre = effectiveGenre,
+                    sort = sort,
+                    country = effectiveCountry,
+                    year = effectiveYear
                 )
-                return@withContext Result.success(pageData.copy(items = dedupedItems))
             }
-            mbFailure = mbResult.exceptionOrNull()
-            recordPrimaryFallback("catalogue:${kind?.name?.lowercase(Locale.US) ?: "all"}", mbFailure, screenId = "catalogue")
-        }
-
-        if (kind == MediaKind.SHORT_DRAMA) {
-            if (mbFailure != null) {
-                return@withContext Result.failure(mbFailure)
+            if (fromCachedHome != null && fromCachedHome.items.isNotEmpty()) {
+                return@withContext Result.success(
+                    fromCachedHome.copy(items = registerSummariesCanonical(fromCachedHome.items))
+                )
             }
-            return@withContext Result.success(
-                CataloguePage(items = emptyList(), page = page, pageSize = pageSize, totalCount = 0, hasMore = false)
-            )
         }
-
-        // Secondary fallback to Internet Archive + TVMaze
-        val queryMovies = kind == null || kind == MediaKind.MOVIE
-        val querySeries = kind == null || kind == MediaKind.TV_SERIES
-        val perProviderSize = if (kind == null) (pageSize / 2).coerceAtLeast(8) else pageSize
-
-        val iaDeferred = if (queryMovies && isInternetArchiveEnabled()) {
-            async { internetArchiveProvider.getCatalogue(MediaKind.MOVIE, page, perProviderSize, effectiveGenre, sort, effectiveCountry, effectiveYear) }
-        } else null
-        val tvDeferred = if (querySeries && isTvMazeEnabled()) {
-            async { tvMazeProvider.getCatalogue(MediaKind.TV_SERIES, page, perProviderSize, effectiveGenre, sort, effectiveCountry, effectiveYear) }
-        } else null
-
-        val results = listOfNotNull(iaDeferred?.await(), tvDeferred?.await())
-        val pages = results.mapNotNull { it.getOrNull() }
-        if (pages.isEmpty()) {
-            val err = mbFailure
-                ?: results.firstNotNullOfOrNull { it.exceptionOrNull() }
-                ?: IllegalStateException("Catalogue request failed")
-            return@withContext Result.failure(err)
+        val mbResult = when (kind) {
+            MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.SHORT_DRAMA ->
+                mb.getCatalogue(kind, page, pageSize, effectiveGenre, sort, effectiveCountry, effectiveYear)
+            null -> {
+                val halfSize = (pageSize / 2).coerceAtLeast(10)
+                val moviesDef = async {
+                    mb.getCatalogue(MediaKind.MOVIE, page, halfSize, effectiveGenre, sort, effectiveCountry, effectiveYear)
+                }
+                val seriesDef = async {
+                    mb.getCatalogue(MediaKind.TV_SERIES, page, halfSize, effectiveGenre, sort, effectiveCountry, effectiveYear)
+                }
+                val moviesRes = moviesDef.await()
+                val seriesRes = seriesDef.await()
+                val pages = listOfNotNull(moviesRes.getOrNull(), seriesRes.getOrNull())
+                if (pages.isEmpty()) {
+                    val err = moviesRes.exceptionOrNull()
+                        ?: seriesRes.exceptionOrNull()
+                        ?: IllegalStateException("Catalogue request failed.")
+                    Result.failure(err)
+                } else {
+                    val combined = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
+                        interleaveLists(pages.map { it.items })
+                    )
+                    Result.success(
+                        CataloguePage(
+                            items = combined,
+                            page = page,
+                            pageSize = pageSize,
+                            totalCount = pages.sumOf { it.totalCount ?: it.items.size },
+                            hasMore = pages.any { it.hasMore }
+                        )
+                    )
+                }
+            }
         }
-
-        val items = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
-            registerSummariesCanonical(
-                interleaveLists(pages.map { it.items })
+        if (mbResult.isSuccess) {
+            markMovieBoxAvailable()
+            val pageData = mbResult.getOrThrow()
+            val dedupedItems = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
+                registerSummariesCanonical(pageData.items)
             )
-        )
-        Result.success(
-            CataloguePage(
-                items = items,
-                page = page,
-                pageSize = pageSize,
-                totalCount = pages.sumOf { it.totalCount ?: it.items.size },
-                hasMore = pages.any { it.hasMore },
-                activeProviderNotice = mbFailure?.let(::buildPrimaryFallbackNotice)
-            )
-        )
+            return@withContext Result.success(pageData.copy(items = dedupedItems, primaryCount = dedupedItems.size))
+        }
+        val mbFailure = mbResult.exceptionOrNull()
+            ?: IllegalStateException("Catalogue request failed")
+        recordPrimaryFallback("catalogue:${kind?.name?.lowercase(Locale.US) ?: "all"}", mbFailure, screenId = "catalogue")
+        Result.failure(mbFailure)
     }
 
     private fun extractShortDramaCataloguePage(
@@ -886,23 +770,27 @@ class MoviesRepositoryImpl(
 
     override suspend fun getGenres(): Result<List<String>> = withContext(ioDispatcher) {
         if (isDebugSampleFixturesEnabled()) {
-            return@withContext fixtureProvider.getGenres()
+            return@withContext fixtureProvider.getGenres().onSuccess { markMovieBoxAvailable() }
         }
-        val mbResult = activeMovieBox()?.getGenres()
-        if (mbResult != null && mbResult.isSuccess) {
+        val mb = activeMovieBox()
+        if (mb == null) {
+            val disabledErr = MovieBoxApiException(
+                httpCode = null,
+                message = "Catalogue service is currently unavailable.",
+                failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                diagnosticReason = "genres:provider_moviebox_enabled=false"
+            )
+            recordPrimaryFallback("genres", disabledErr, screenId = "catalogue")
+            return@withContext Result.failure(disabledErr)
+        }
+        val mbResult = mb.getGenres()
+        if (mbResult.isSuccess) {
+            markMovieBoxAvailable()
             return@withContext mbResult
         }
-        val iaGenres = if (isInternetArchiveEnabled()) {
-            internetArchiveProvider.getGenres().getOrDefault(emptyList())
-        } else emptyList()
-        val tvGenres = if (isTvMazeEnabled()) {
-            tvMazeProvider.getGenres().getOrDefault(emptyList())
-        } else emptyList()
-        val combined = buildList {
-            add("All")
-            addAll((iaGenres + tvGenres).filterNot { it.equals("All", ignoreCase = true) }.distinct())
-        }
-        Result.success(combined)
+        val err = mbResult.exceptionOrNull() ?: IllegalStateException("Genres unavailable")
+        recordPrimaryFallback("genres", err, screenId = "catalogue")
+        Result.failure(err)
     }
 
     override suspend fun search(
@@ -916,98 +804,45 @@ class MoviesRepositoryImpl(
             return@withContext Result.success(CataloguePage(emptyList(), page, pageSize, 0, false, 0))
         }
         if (isDebugSampleFixturesEnabled()) {
-            return@withContext fixtureProvider.search(clean, kind, page, pageSize)
+            return@withContext fixtureProvider.search(clean, kind, page, pageSize).onSuccess {
+                markMovieBoxAvailable()
+            }
         }
         val searchKey = "$clean:${kind?.wireValue ?: "all"}:$page:$pageSize"
-        searchMemoryCache.get(searchKey)?.let { (recordedAt, cachedPage) ->
-            if ((nowMs() - recordedAt) < StaleAge.SEARCH_MS) {
-                return@withContext Result.success(cachedPage)
-            }
-        }
-
-        val queryMovies = kind == null || kind == MediaKind.MOVIE
-        val querySeries = kind == null || kind == MediaKind.TV_SERIES
-        val mbActive = activeMovieBox()
-        val suppPerProviderSize = if (mbActive != null) {
-            (pageSize / 2).coerceIn(6, 12)
-        } else {
-            if (kind == null) (pageSize / 2).coerceAtLeast(8) else pageSize
-        }
-
-        val mbDeferred = mbActive?.let { provider ->
-            async<Result<CataloguePage>> {
-                try {
-                    provider.search(clean, kind, page, pageSize)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    Result.failure(t)
+        if (_movieBoxAvailability.value.status != MovieBoxAvailabilityStatus.UNAVAILABLE) {
+            searchMemoryCache.get(searchKey)?.let { (recordedAt, cachedPage) ->
+                if ((nowMs() - recordedAt) < StaleAge.SEARCH_MS) {
+                    return@withContext Result.success(cachedPage)
                 }
             }
         }
-        val iaDeferred = if (queryMovies && isInternetArchiveEnabled()) {
-            async<Result<CataloguePage>> {
-                try {
-                    internetArchiveProvider.search(clean, MediaKind.MOVIE, page, suppPerProviderSize)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    Result.failure(t)
-                }
-            }
-        } else null
-        val tvDeferred = if (querySeries && isTvMazeEnabled()) {
-            async<Result<CataloguePage>> {
-                try {
-                    tvMazeProvider.search(clean, MediaKind.TV_SERIES, page, suppPerProviderSize)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    Result.failure(t)
-                }
-            }
-        } else null
 
-        val mbResult = mbDeferred?.await()
-        val suppResults = listOfNotNull(iaDeferred?.await(), tvDeferred?.await())
-        val suppPages = suppResults.mapNotNull { it.getOrNull() }
+        val mb = activeMovieBox()
+        if (mb == null) {
+            val disabledErr = MovieBoxApiException(
+                httpCode = null,
+                message = "Catalogue service is currently unavailable. Downloaded titles remain playable offline.",
+                failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                diagnosticReason = "search:provider_moviebox_enabled=false"
+            )
+            recordPrimaryFallback("search", disabledErr, screenId = "search")
+            return@withContext Result.failure(disabledErr)
+        }
 
-        if (mbResult != null && mbResult.isSuccess) {
+        val mbResult = mb.search(clean, kind, page, pageSize)
+        if (mbResult.isSuccess) {
+            markMovieBoxAvailable()
             val mbPage = mbResult.getOrThrow()
-            val mbItems = mbPage.items
-            val rawSuppItems = interleaveLists(suppPages.map { it.items })
-                .distinctBy { it.compositeId }
-
-            val combinedRegistered = registerSummariesCanonical(mbItems + rawSuppItems)
-            val registeredPrimary = combinedRegistered.take(mbItems.size)
-            val primaryKeys = buildSet {
-                registeredPrimary.forEach { item ->
-                    add(item.compositeId)
-                    add(item.stableMediaKey)
-                    item.canonicalId?.let(::add)
-                }
-            }
-            val primaryCandidates = registeredPrimary.map { MatchCandidate.fromSummary(it) }
-            val filteredSupplementary = combinedRegistered
-                .drop(mbItems.size)
-                .filter { item ->
-                    val hasKeyOverlap = item.compositeId in primaryKeys ||
-                        item.stableMediaKey in primaryKeys ||
-                        (item.canonicalId != null && item.canonicalId in primaryKeys)
-                    if (hasKeyOverlap) return@filter false
-                    val itemCand = MatchCandidate.fromSummary(item)
-                    primaryCandidates.none { primaryCand -> MediaMatcher.evaluate(primaryCand, itemCand).isMatch }
-                }
-            val dedupedSupplementary = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(filteredSupplementary)
-
-            val merged = registeredPrimary + dedupedSupplementary
+            val registered = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
+                registerSummariesCanonical(mbPage.items)
+            )
             val finalSearchPage = CataloguePage(
-                items = merged,
+                items = registered,
                 page = mbPage.page,
                 pageSize = mbPage.pageSize,
-                totalCount = (mbPage.totalCount ?: mbItems.size) + dedupedSupplementary.size,
-                hasMore = mbPage.hasMore || suppPages.any { it.hasMore },
-                primaryCount = registeredPrimary.size
+                totalCount = mbPage.totalCount ?: registered.size,
+                hasMore = mbPage.hasMore,
+                primaryCount = registered.size
             )
             if (finalSearchPage.items.isNotEmpty()) {
                 searchMemoryCache.put(searchKey, nowMs() to finalSearchPage)
@@ -1015,50 +850,43 @@ class MoviesRepositoryImpl(
             return@withContext Result.success(finalSearchPage)
         }
 
-        if (suppPages.isEmpty()) {
-            val err = mbResult?.exceptionOrNull()
-                ?: suppResults.firstNotNullOfOrNull { it.exceptionOrNull() }
-                ?: IllegalStateException("Search failed")
-            return@withContext Result.failure(err)
-        }
-
-        val items = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
-            registerSummariesCanonical(
-                interleaveLists(suppPages.map { it.items }).distinctBy { it.compositeId }
-            )
-        )
-        mbResult?.exceptionOrNull()?.let { err ->
-            recordPrimaryFallback("search", err, screenId = "search")
-        }
-        Result.success(
-            CataloguePage(
-                items = items,
-                page = page,
-                pageSize = pageSize,
-                totalCount = suppPages.sumOf { it.totalCount ?: it.items.size },
-                hasMore = suppPages.any { it.hasMore },
-                primaryCount = items.size,
-                activeProviderNotice = mbResult?.exceptionOrNull()?.let(::buildPrimaryFallbackNotice)
-            )
-        )
+        val err = mbResult.exceptionOrNull() ?: IllegalStateException("Search failed")
+        recordPrimaryFallback("search", err, screenId = "search")
+        Result.failure(err)
     }
 
     override suspend fun getSuggestions(query: String, limit: Int): Result<List<SearchSuggestion>> = withContext(ioDispatcher) {
         val clean = query.trim()
         if (clean.length < 2) return@withContext Result.success(emptyList())
         if (isDebugSampleFixturesEnabled()) {
-            return@withContext fixtureProvider.getSuggestions(clean, limit)
+            return@withContext fixtureProvider.getSuggestions(clean, limit).onSuccess {
+                markMovieBoxAvailable()
+            }
         }
         val suggestKey = "$clean:$limit"
-        suggestMemoryCache.get(suggestKey)?.let { (recordedAt, cachedList) ->
-            if ((nowMs() - recordedAt) < StaleAge.SUGGEST_MS) {
-                return@withContext Result.success(cachedList)
+        if (_movieBoxAvailability.value.status != MovieBoxAvailabilityStatus.UNAVAILABLE) {
+            suggestMemoryCache.get(suggestKey)?.let { (recordedAt, cachedList) ->
+                if ((nowMs() - recordedAt) < StaleAge.SUGGEST_MS) {
+                    return@withContext Result.success(cachedList)
+                }
             }
         }
 
-        val mbResult = activeMovieBox()?.getSuggestions(clean, limit)
-        if (mbResult != null && mbResult.isSuccess) {
-            clearPrimaryFailure()
+        val mb = activeMovieBox()
+        if (mb == null) {
+            val disabledErr = MovieBoxApiException(
+                httpCode = null,
+                message = "Catalogue service is currently unavailable.",
+                failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                diagnosticReason = "suggest:provider_moviebox_enabled=false"
+            )
+            recordPrimaryFallback("suggest", disabledErr, screenId = "search")
+            return@withContext Result.failure(disabledErr)
+        }
+
+        val mbResult = mb.getSuggestions(clean, limit)
+        if (mbResult.isSuccess) {
+            markMovieBoxAvailable()
             return@withContext mbResult.map { rawList ->
                 MovieBoxPriorityDeduplicator.deduplicateSuggestionsPreferringMovieBox(rawList)
                     .take(limit)
@@ -1069,28 +897,10 @@ class MoviesRepositoryImpl(
                     }
             }
         }
-        if (mbResult != null && mbResult.isFailure) {
-            recordPrimaryFallback("suggest", mbResult.exceptionOrNull(), screenId = "search")
-        }
 
-        val iaDeferred = if (isInternetArchiveEnabled()) {
-            async { internetArchiveProvider.getSuggestions(clean, limit) }
-        } else null
-        val tvDeferred = if (isTvMazeEnabled()) {
-            async { tvMazeProvider.getSuggestions(clean, limit) }
-        } else null
-
-        val results = listOfNotNull(iaDeferred?.await(), tvDeferred?.await())
-        val lists = results.mapNotNull { it.getOrNull() }
-        if (lists.isEmpty()) {
-            return@withContext Result.failure(
-                results.firstNotNullOfOrNull { it.exceptionOrNull() } ?: IllegalStateException("Suggestions unavailable")
-            )
-        }
-        val merged = MovieBoxPriorityDeduplicator
-            .deduplicateSuggestionsPreferringMovieBox(interleaveLists(lists))
-            .take(limit)
-        Result.success(merged)
+        val err = mbResult.exceptionOrNull() ?: IllegalStateException("Suggestions unavailable")
+        recordPrimaryFallback("suggest", err, screenId = "search")
+        Result.failure(err)
     }
 
     override suspend fun searchLibrarySuggestions(
@@ -1257,13 +1067,41 @@ class MoviesRepositoryImpl(
             }
     }
 
+    private suspend fun hasOfflineAssetsForTitle(providerId: String, titleId: String): Boolean {
+        val dao = downloadedAssetDao ?: return false
+        val linked = mediaResolver.getLinksForTitle(providerId, titleId)
+        val candidatePairs = buildList {
+            add(providerId to titleId)
+            linked.forEach { link -> add(link.providerId to link.providerTitleId) }
+        }.distinct()
+        for ((pId, tId) in candidatePairs) {
+            val prefix = "${pId.trim()}|${tId.trim()}|"
+            val matches = dao.findAvailableBySourceRefPrefix(prefix)
+            if (matches.any { asset ->
+                    localMediaUriResolver == null || localMediaUriResolver.invoke(asset.localPath) != null
+                }
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     override suspend fun getCachedDetailsFast(providerId: String, titleId: String): CachedDetailsSnapshot? = withContext(ioDispatcher) {
         val (resolvedProviderId, resolvedTitleId) = mediaResolver.resolveConcreteTarget(
             providerId = providerId,
             titleId = titleId,
-            preferPlayable = false
+            preferPlayable = true
         )
         if (resolvedProviderId == DevelopmentMoviesFixtureProvider.PROVIDER_ID) {
+            return@withContext null
+        }
+        if (resolvedProviderId != MovieBoxProvider.PROVIDER_ID) {
+            return@withContext null
+        }
+        if (_movieBoxAvailability.value.status == MovieBoxAvailabilityStatus.UNAVAILABLE &&
+            !hasOfflineAssetsForTitle(resolvedProviderId, resolvedTitleId)
+        ) {
             return@withContext null
         }
         val currentMs = nowMs()
@@ -1315,18 +1153,32 @@ class MoviesRepositoryImpl(
         val (resolvedProviderId, resolvedTitleId) = mediaResolver.resolveConcreteTarget(
             providerId = providerId,
             titleId = titleId,
-            preferPlayable = false
+            preferPlayable = true
         )
         if (resolvedProviderId == DevelopmentMoviesFixtureProvider.PROVIDER_ID) {
             return@withContext fixtureProvider.getDetails(resolvedTitleId).also { res ->
-                res.getOrNull()?.let { d -> cacheSummaries(listOf(d.summary) + d.relatedTitles) }
+                res.getOrNull()?.let { d ->
+                    markMovieBoxAvailable()
+                    cacheSummaries(listOf(d.summary) + d.relatedTitles)
+                }
             }
+        }
+        if (resolvedProviderId != MovieBoxProvider.PROVIDER_ID) {
+            return@withContext Result.failure(
+                MovieBoxApiException(
+                    httpCode = 404,
+                    message = "This title is not available in the primary streaming catalogue.",
+                    failureCategory = MovieBoxFailureCategory.NOT_FOUND,
+                    diagnosticReason = "unsupported_provider:$resolvedProviderId"
+                )
+            )
         }
 
         val currentMs = nowMs()
         val cachedSummarySnapshot = getCachedSummary(resolvedProviderId, resolvedTitleId)
         val cacheKey = "details:$resolvedProviderId:$resolvedTitleId"
-        if (!forceRefresh) {
+        val isUnavailable = _movieBoxAvailability.value.status == MovieBoxAvailabilityStatus.UNAVAILABLE
+        if (!forceRefresh && !isUnavailable) {
             detailsMemoryCache.get(cacheKey)?.let { memEntry ->
                 if (memEntry.expiresAtMs > currentMs) {
                     cacheSummaries(listOf(memEntry.details.summary) + memEntry.details.relatedTitles)
@@ -1335,7 +1187,7 @@ class MoviesRepositoryImpl(
             }
         }
         val cachedEntry = moviesDao.getCacheEntry(cacheKey)
-        if (!forceRefresh && cachedEntry != null && cachedEntry.expiresAt > currentMs) {
+        if (!forceRefresh && !isUnavailable && cachedEntry != null && cachedEntry.expiresAt > currentMs) {
             val decoded = withContext(defaultDispatcher) {
                 MoviesCacheJsonCodec.decodeDetails(cachedEntry.payloadJson)
             }
@@ -1371,6 +1223,7 @@ class MoviesRepositoryImpl(
 
         val primaryResult = fetchProviderDetails(resolvedProviderId, resolvedTitleId)
         if (primaryResult.isSuccess) {
+            markMovieBoxAvailable()
             val rawDetails = primaryResult.getOrThrow()
             val previousDecodedSummary = cachedEntry?.let { entry ->
                 withContext(defaultDispatcher) { MoviesCacheJsonCodec.decodeDetails(entry.payloadJson) }
@@ -1405,9 +1258,13 @@ class MoviesRepositoryImpl(
             val resolvedRelated = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
                 registerSummariesCanonical(rawDetails.relatedTitles)
             )
-            val enriched = rawDetails.copy(
-                summary = resolvedSummary,
-                relatedTitles = resolvedRelated
+            cacheSummaries(listOf(resolvedSummary) + resolvedRelated)
+            val enriched = enrichDetailsWithApprovedMetadata(
+                details = rawDetails.copy(
+                    summary = resolvedSummary,
+                    relatedTitles = resolvedRelated
+                ),
+                currentMs = currentMs
             )
             cacheSummaries(listOf(enriched.summary) + enriched.relatedTitles)
             val encoded = withContext(defaultDispatcher) {
@@ -1429,56 +1286,130 @@ class MoviesRepositoryImpl(
             return@withContext Result.success(enriched)
         }
 
-        // If primary failed, try linked alternate providers for the same canonical identity
-        val linkedAlternates = mediaResolver.getLinksForTitle(resolvedProviderId, resolvedTitleId)
-            .filterNot { it.providerId == resolvedProviderId && it.providerTitleId == resolvedTitleId }
-        for (alt in linkedAlternates) {
-            val altRes = fetchProviderDetails(alt.providerId, alt.providerTitleId)
-            if (altRes.isSuccess) {
-                val altDetails = altRes.getOrThrow()
-                val resolvedSummary = mediaResolver.resolveOrRegister(
-                    altDetails.summary,
-                    seasonCount = altDetails.seasons.size.takeIf { it > 0 }
-                )
-                val resolvedRelated = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
-                    registerSummariesCanonical(altDetails.relatedTitles)
-                )
-                val enrichedAlt = altDetails.copy(
-                    summary = resolvedSummary,
-                    relatedTitles = resolvedRelated
-                )
-                cacheSummaries(listOf(enrichedAlt.summary) + enrichedAlt.relatedTitles)
-                return@withContext Result.success(enrichedAlt)
+        val primaryError = primaryResult.exceptionOrNull()
+            ?: IllegalStateException("Unable to load title details.")
+        recordPrimaryFallback("details", primaryError, screenId = "details")
+
+        if (hasOfflineAssetsForTitle(resolvedProviderId, resolvedTitleId)) {
+            val offlineDecoded = cachedEntry
+                ?.takeIf { (currentMs - it.updatedAt) <= STALE_RETENTION_MS }
+                ?.let { entry ->
+                    withContext(defaultDispatcher) { MoviesCacheJsonCodec.decodeDetails(entry.payloadJson) }
+                }
+            if (offlineDecoded != null) {
+                cacheSummaries(listOf(offlineDecoded.summary) + offlineDecoded.relatedTitles)
+                return@withContext Result.success(offlineDecoded)
+            }
+        }
+        Result.failure(primaryError)
+    }
+
+    private suspend fun enrichDetailsWithApprovedMetadata(
+        details: MediaDetails,
+        currentMs: Long
+    ): MediaDetails {
+        val s = details.summary
+        val missingDescription = details.fullDescription.isBlank()
+        val missingCast = details.cast.isEmpty()
+        val missingPoster = s.posterUrl.isNullOrBlank()
+        val missingBackdrop = s.backdropUrl.isNullOrBlank()
+        val missingRuntime = s.kind == MediaKind.MOVIE && (s.durationMinutes == null || s.durationMinutes <= 0)
+        if (!missingDescription && !missingCast && !missingPoster && !missingBackdrop && !missingRuntime) {
+            return details
+        }
+
+        var nextDetails = details
+        if (s.kind.isEpisodic && isTvMazeEnabled() && (missingDescription || missingCast || missingPoster || missingBackdrop)) {
+            try {
+                val tvMazeId = resolveTvMazeShowIdForMovieBox(s.id, currentMs, summaryHint = s)
+                val tvDetails = tvMazeId?.let { id ->
+                    tvMazeProvider.getDetails(id).getOrNull()
+                }
+                if (tvDetails != null) {
+                    val mbCand = MatchCandidate.fromSummary(s, seasonCount = details.seasons.size.takeIf { it > 0 })
+                    val tvCand = MatchCandidate.fromSummary(tvDetails.summary, seasonCount = tvDetails.seasons.size.takeIf { it > 0 })
+                    if (MediaMatcher.evaluate(mbCand, tvCand).isMatch || (!s.imdbId.isNullOrBlank() && s.imdbId == tvDetails.summary.imdbId)) {
+                        val patchedSummary = nextDetails.summary.copy(
+                            posterUrl = nextDetails.summary.posterUrl?.takeIf { it.isNotBlank() } ?: tvDetails.summary.posterUrl,
+                            backdropUrl = nextDetails.summary.backdropUrl?.takeIf { it.isNotBlank() } ?: tvDetails.summary.backdropUrl,
+                            summary = nextDetails.summary.summary?.takeIf { it.isNotBlank() } ?: tvDetails.summary.summary
+                        )
+                        nextDetails = nextDetails.copy(
+                            summary = patchedSummary,
+                            fullDescription = nextDetails.fullDescription.ifBlank { tvDetails.fullDescription },
+                            cast = nextDetails.cast.ifEmpty { tvDetails.cast },
+                            networkOrStudio = nextDetails.networkOrStudio ?: tvDetails.networkOrStudio
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Enrichment failure never breaks primary MovieBox details or affects availability
             }
         }
 
-        val primaryError = primaryResult.exceptionOrNull()
-            ?: IllegalStateException("Unable to load title details.")
-        val staleDecoded = cachedEntry
-            ?.takeIf { (currentMs - it.updatedAt) <= StaleAge.DETAIL_MS }
-            ?.let { entry ->
-                withContext(defaultDispatcher) { MoviesCacheJsonCodec.decodeDetails(entry.payloadJson) }
+        val postTv = nextDetails.summary
+        val stillMissing = nextDetails.fullDescription.isBlank() ||
+            nextDetails.cast.isEmpty() ||
+            postTv.posterUrl.isNullOrBlank() ||
+            postTv.backdropUrl.isNullOrBlank() ||
+            (postTv.kind == MediaKind.MOVIE && (postTv.durationMinutes == null || postTv.durationMinutes <= 0))
+
+        if (stillMissing && isTmdbEnabled()) {
+            try {
+                val tmdbDetails = tmdbProvider.findDetailsMetadata(
+                    kind = postTv.kind,
+                    imdbId = postTv.imdbId,
+                    title = postTv.title,
+                    releaseYear = postTv.releaseYear
+                )
+                if (tmdbDetails != null) {
+                    val patchedSummary = nextDetails.summary.copy(
+                        posterUrl = nextDetails.summary.posterUrl?.takeIf { it.isNotBlank() } ?: tmdbDetails.summary.posterUrl,
+                        backdropUrl = nextDetails.summary.backdropUrl?.takeIf { it.isNotBlank() } ?: tmdbDetails.summary.backdropUrl,
+                        summary = nextDetails.summary.summary?.takeIf { it.isNotBlank() } ?: tmdbDetails.summary.summary,
+                        durationMinutes = if (postTv.kind == MediaKind.MOVIE) {
+                            postTv.durationMinutes?.takeIf { it in 1..600 } ?: tmdbDetails.summary.durationMinutes?.takeIf { it in 1..600 }
+                        } else {
+                            postTv.durationMinutes
+                        }
+                    )
+                    nextDetails = nextDetails.copy(
+                        summary = patchedSummary,
+                        fullDescription = nextDetails.fullDescription.ifBlank { tmdbDetails.fullDescription },
+                        cast = nextDetails.cast.ifEmpty { tmdbDetails.cast }
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Enrichment failure never breaks primary MovieBox details or affects availability
             }
-        staleDecoded?.let {
-            cacheSummaries(listOf(it.summary) + it.relatedTitles)
-            Result.success(it)
-        } ?: Result.failure(primaryError)
+        }
+        return nextDetails
     }
 
     private suspend fun fetchProviderDetails(providerId: String, titleId: String): Result<MediaDetails> =
         when (providerId) {
             MovieBoxProvider.PROVIDER_ID -> activeMovieBox()?.getDetails(titleId)
-                ?: Result.failure(IllegalStateException("Streaming service is currently paused."))
-            InternetArchiveMoviesProvider.PROVIDER_ID ->
-                if (isInternetArchiveEnabled()) internetArchiveProvider.getDetails(titleId)
-                else Result.failure(IllegalStateException("Internet Archive provider is currently paused."))
-            TvMazeSeriesProvider.PROVIDER_ID ->
-                if (isTvMazeEnabled()) tvMazeProvider.getDetails(titleId)
-                else Result.failure(IllegalStateException("TVMaze provider is currently paused."))
-            TmdbOptionalMoviesProvider.PROVIDER_ID ->
-                if (isTmdbEnabled()) tmdbProvider.getDetails(titleId)
-                else Result.failure(IllegalStateException("TMDB metadata is currently paused."))
-            else -> Result.failure(IllegalArgumentException("Unknown provider '$providerId'"))
+                ?: Result.failure(
+                    MovieBoxApiException(
+                        httpCode = null,
+                        message = "Catalogue service is currently unavailable. Downloaded titles remain playable offline.",
+                        failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                        diagnosticReason = "details:provider_moviebox_enabled=false"
+                    )
+                )
+            DevelopmentMoviesFixtureProvider.PROVIDER_ID -> fixtureProvider.getDetails(titleId)
+            else -> Result.failure(
+                MovieBoxApiException(
+                    httpCode = 404,
+                    message = "This title is not available in the primary streaming catalogue.",
+                    failureCategory = MovieBoxFailureCategory.NOT_FOUND,
+                    diagnosticReason = "unsupported_provider:$providerId"
+                )
+            )
         }
 
     override suspend fun getPersonFilmography(
@@ -1489,47 +1420,62 @@ class MoviesRepositoryImpl(
     ): Result<PersonFilmography> = withContext(ioDispatcher) {
         val result = when (providerId) {
             MovieBoxProvider.PROVIDER_ID -> activeMovieBox()?.getPersonFilmography(personId, personName, personImageUrl)
-                ?: Result.failure(IllegalStateException("Streaming service is currently paused."))
-            TvMazeSeriesProvider.PROVIDER_ID ->
-                if (isTvMazeEnabled()) tvMazeProvider.getPersonFilmography(personId, personName, personImageUrl)
-                else Result.failure(IllegalStateException("TVMaze provider is currently paused."))
+                ?: Result.failure(
+                    MovieBoxApiException(
+                        httpCode = null,
+                        message = "Catalogue service is currently unavailable.",
+                        failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                        diagnosticReason = "person:provider_moviebox_enabled=false"
+                    )
+                )
             else -> Result.failure(UnsupportedOperationException("Person filmography is not supported for $providerId"))
         }
-        result.map { filmography ->
-            filmography.copy(credits = registerSummariesCanonical(filmography.credits))
-        }
+        result.fold(
+            onSuccess = { filmography ->
+                markMovieBoxAvailable()
+                Result.success(filmography.copy(credits = registerSummariesCanonical(filmography.credits)))
+            },
+            onFailure = { error ->
+                if (providerId == MovieBoxProvider.PROVIDER_ID && error !is UnsupportedOperationException) {
+                    recordPrimaryFallback("person", error, screenId = "details")
+                }
+                Result.failure(error)
+            }
+        )
     }
 
     override suspend fun getSeasons(providerId: String, seriesId: String): Result<List<SeasonSummary>> = withContext(ioDispatcher) {
         val (resolvedProviderId, resolvedSeriesId) = mediaResolver.resolveConcreteTarget(
             providerId = providerId,
             titleId = seriesId,
-            preferPlayable = false
+            preferPlayable = true
         )
         val primary = when (resolvedProviderId) {
             MovieBoxProvider.PROVIDER_ID -> activeMovieBox()?.getSeasons(resolvedSeriesId)
-                ?: Result.failure(IllegalStateException("Streaming service is currently paused."))
-            TvMazeSeriesProvider.PROVIDER_ID ->
-                if (isTvMazeEnabled()) tvMazeProvider.getSeasons(resolvedSeriesId)
-                else Result.failure(IllegalStateException("TVMaze provider is currently paused."))
-            TmdbOptionalMoviesProvider.PROVIDER_ID ->
-                if (isTmdbEnabled()) tmdbProvider.getSeasons(resolvedSeriesId)
-                else Result.failure(IllegalStateException("TMDB metadata is currently paused."))
+                ?: Result.failure(
+                    MovieBoxApiException(
+                        httpCode = null,
+                        message = "Catalogue service is currently unavailable.",
+                        failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                        diagnosticReason = "seasons:provider_moviebox_enabled=false"
+                    )
+                )
             DevelopmentMoviesFixtureProvider.PROVIDER_ID -> fixtureProvider.getSeasons(resolvedSeriesId)
-            else -> Result.success(emptyList())
+            else -> Result.failure(
+                MovieBoxApiException(
+                    httpCode = 404,
+                    message = "This series is not available in the primary streaming catalogue.",
+                    failureCategory = MovieBoxFailureCategory.NOT_FOUND,
+                    diagnosticReason = "unsupported_provider:$resolvedProviderId"
+                )
+            )
         }
-        if (primary.isSuccess) return@withContext primary
-        if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID && isMovieBoxEnabled()) {
+        if (primary.isSuccess) {
+            markMovieBoxAvailable()
+            return@withContext primary
+        }
+        if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID) {
             recordPrimaryFallback("seasons", primary.exceptionOrNull(), screenId = "details")
-        }
-
-        val linkedAlternates = mediaResolver.getLinksForTitle(resolvedProviderId, resolvedSeriesId)
-            .filterNot { it.providerId == resolvedProviderId }
-        for (alt in linkedAlternates) {
-            if (alt.providerId == TvMazeSeriesProvider.PROVIDER_ID && isTvMazeEnabled()) {
-                val altRes = tvMazeProvider.getSeasons(alt.providerTitleId)
-                if (altRes.isSuccess) return@withContext altRes
-            }
         }
         primary
     }
@@ -1538,26 +1484,44 @@ class MoviesRepositoryImpl(
         val (resolvedProviderId, resolvedSeriesId) = mediaResolver.resolveConcreteTarget(
             providerId = providerId,
             titleId = seriesId,
-            preferPlayable = false
+            preferPlayable = true
         )
         if (resolvedProviderId == DevelopmentMoviesFixtureProvider.PROVIDER_ID) {
-            return@withContext fixtureProvider.getEpisodes(resolvedSeriesId, seasonNumber)
+            return@withContext fixtureProvider.getEpisodes(resolvedSeriesId, seasonNumber).onSuccess {
+                markMovieBoxAvailable()
+            }
+        }
+        if (resolvedProviderId != MovieBoxProvider.PROVIDER_ID) {
+            return@withContext Result.failure(
+                MovieBoxApiException(
+                    httpCode = 404,
+                    message = "Episodes are not available in the primary streaming catalogue.",
+                    failureCategory = MovieBoxFailureCategory.NOT_FOUND,
+                    diagnosticReason = "unsupported_provider:$resolvedProviderId"
+                )
+            )
         }
         val currentMs = nowMs()
         val cacheKey = "episodes:$resolvedProviderId:$resolvedSeriesId:$seasonNumber"
         val cachedEntry = moviesDao.getCacheEntry(cacheKey)
-        if (cachedEntry != null && cachedEntry.expiresAt > currentMs) {
+        val isUnavailable = _movieBoxAvailability.value.status == MovieBoxAvailabilityStatus.UNAVAILABLE
+        if (!isUnavailable && cachedEntry != null && cachedEntry.expiresAt > currentMs) {
             val decoded = withContext(defaultDispatcher) {
                 MoviesCacheJsonCodec.decodeEpisodes(cachedEntry.payloadJson)
             }
             if (decoded != null) {
-                if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID &&
-                    decoded.isNotEmpty() &&
+                if (decoded.isNotEmpty() &&
                     decoded.needsTvMazeMetadataEnrichment() &&
                     isTvMazeEnabled() &&
                     !isTvMazeStillInCooldown(resolvedSeriesId, seasonNumber, currentMs)
                 ) {
-                    val enriched = enrichEpisodesWithTvMazeMetadata(resolvedSeriesId, seasonNumber, decoded, currentMs)
+                    val enriched = try {
+                        enrichEpisodesWithTvMazeMetadata(resolvedSeriesId, seasonNumber, decoded, currentMs)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        decoded
+                    }
                     if (enriched != decoded) {
                         val encoded = withContext(defaultDispatcher) {
                             MoviesCacheJsonCodec.encodeEpisodes(enriched)
@@ -1572,23 +1536,19 @@ class MoviesRepositoryImpl(
             }
         }
 
-        val result = when (resolvedProviderId) {
-            MovieBoxProvider.PROVIDER_ID -> activeMovieBox()?.getEpisodes(resolvedSeriesId, seasonNumber)
-                ?: Result.failure(IllegalStateException("Streaming service is currently paused."))
-            TvMazeSeriesProvider.PROVIDER_ID ->
-                if (isTvMazeEnabled()) tvMazeProvider.getEpisodes(resolvedSeriesId, seasonNumber)
-                else Result.failure(IllegalStateException("TVMaze provider is currently paused."))
-            TmdbOptionalMoviesProvider.PROVIDER_ID ->
-                if (isTmdbEnabled()) tmdbProvider.getEpisodes(resolvedSeriesId, seasonNumber)
-                else Result.failure(IllegalStateException("TMDB metadata is currently paused."))
-            else -> Result.success(emptyList())
-        }
+        val result = activeMovieBox()?.getEpisodes(resolvedSeriesId, seasonNumber)
+            ?: Result.failure(
+                MovieBoxApiException(
+                    httpCode = null,
+                    message = "Catalogue service is currently unavailable.",
+                    failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                    diagnosticReason = "episodes:provider_moviebox_enabled=false"
+                )
+            )
         if (result.isSuccess) {
+            markMovieBoxAvailable()
             var episodes = result.getOrThrow()
-            if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID &&
-                episodes.isNotEmpty() &&
-                episodes.needsTvMazeMetadataEnrichment()
-            ) {
+            if (episodes.isNotEmpty() && episodes.needsTvMazeMetadataEnrichment()) {
                 val cachedEntryDetail = moviesDao.getCacheEntry("details:$resolvedProviderId:$resolvedSeriesId")
                     ?: moviesDao.getCacheEntry("detail:$resolvedProviderId:$resolvedSeriesId")
                 val cachedImdb = cachedEntryDetail?.let {
@@ -1617,12 +1577,18 @@ class MoviesRepositoryImpl(
                     }
                 }
                 if (episodes.needsTvMazeMetadataEnrichment() && isTvMazeEnabled()) {
-                    episodes = enrichEpisodesWithTvMazeMetadata(
-                        seriesId = resolvedSeriesId,
-                        seasonNumber = seasonNumber,
-                        episodes = episodes,
-                        currentMs = currentMs,
-                    )
+                    episodes = try {
+                        enrichEpisodesWithTvMazeMetadata(
+                            seriesId = resolvedSeriesId,
+                            seasonNumber = seasonNumber,
+                            episodes = episodes,
+                            currentMs = currentMs,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        episodes
+                    }
                 }
             }
             val encoded = withContext(defaultDispatcher) {
@@ -1640,24 +1606,18 @@ class MoviesRepositoryImpl(
             return@withContext Result.success(episodes)
         }
 
-        if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID && isMovieBoxEnabled()) {
-            recordPrimaryFallback("episodes", result.exceptionOrNull(), screenId = "details")
-        }
+        val error = result.exceptionOrNull() ?: IllegalStateException("Unable to load season episodes.")
+        recordPrimaryFallback("episodes", error, screenId = "details")
 
-        val linkedAlternates = mediaResolver.getLinksForTitle(resolvedProviderId, resolvedSeriesId)
-            .filterNot { it.providerId == resolvedProviderId }
-        for (alt in linkedAlternates) {
-            if (alt.providerId == TvMazeSeriesProvider.PROVIDER_ID && isTvMazeEnabled()) {
-                val altRes = tvMazeProvider.getEpisodes(alt.providerTitleId, seasonNumber)
-                if (altRes.isSuccess) return@withContext altRes
+        if (hasOfflineAssetsForTitle(resolvedProviderId, resolvedSeriesId)) {
+            val offlineDecoded = cachedEntry?.let { entry ->
+                withContext(defaultDispatcher) { MoviesCacheJsonCodec.decodeEpisodes(entry.payloadJson) }
+            }
+            if (offlineDecoded != null) {
+                return@withContext Result.success(offlineDecoded)
             }
         }
-
-        val error = result.exceptionOrNull() ?: IllegalStateException("Unable to load season episodes.")
-        val staleDecoded = cachedEntry?.let { entry ->
-            withContext(defaultDispatcher) { MoviesCacheJsonCodec.decodeEpisodes(entry.payloadJson) }
-        }
-        staleDecoded?.let { Result.success(it) } ?: Result.failure(error)
+        Result.failure(error)
     }
 
     private fun List<EpisodeItem>.needsTvMazeMetadataEnrichment(): Boolean =
@@ -1764,6 +1724,7 @@ class MoviesRepositoryImpl(
     private suspend fun resolveTvMazeShowIdForMovieBox(
         seriesId: String,
         currentMs: Long,
+        summaryHint: MovieTitleSummary? = null,
     ): String? {
         tvMazeShowIdByMovieBoxSeries[seriesId]?.let { return it }
 
@@ -1786,7 +1747,8 @@ class MoviesRepositoryImpl(
         val cachedDetails = detailEntry?.let { entry ->
             withContext(defaultDispatcher) { MoviesCacheJsonCodec.decodeDetails(entry.payloadJson) }
         }
-        val mbSummary = cachedDetails?.summary
+        val mbSummary = summaryHint
+            ?: cachedDetails?.summary
             ?: getCachedSummary(MovieBoxProvider.PROVIDER_ID, seriesId)
 
         val directTvMazeId = mbSummary?.tvmazeId?.takeIf { it.isNotBlank() }
@@ -1960,33 +1922,34 @@ class MoviesRepositoryImpl(
         val networkResult = when (resolvedProviderId) {
             MovieBoxProvider.PROVIDER_ID ->
                 activeMovieBox()?.resolvePlaybackSources(resolvedTitleId, seasonNumber, episodeNumber)
-                    ?: Result.failure(IllegalStateException("Streaming service is currently paused. Downloaded local files remain playable offline."))
-            InternetArchiveMoviesProvider.PROVIDER_ID ->
-                if (isInternetArchiveEnabled()) {
-                    internetArchiveProvider.resolvePlaybackSources(resolvedTitleId, seasonNumber, episodeNumber)
-                } else {
-                    Result.failure(IllegalStateException("Internet Archive provider is currently paused."))
-                }
-            TvMazeSeriesProvider.PROVIDER_ID ->
-                if (isTvMazeEnabled()) {
-                    tvMazeProvider.resolvePlaybackSources(resolvedTitleId, seasonNumber, episodeNumber)
-                } else {
-                    Result.failure(IllegalStateException("TVMaze provider is currently paused."))
-                }
-            TmdbOptionalMoviesProvider.PROVIDER_ID ->
-                if (isTmdbEnabled()) {
-                    tmdbProvider.resolvePlaybackSources(resolvedTitleId, seasonNumber, episodeNumber)
-                } else {
-                    Result.failure(IllegalStateException("TMDB metadata is currently paused."))
-                }
+                    ?: Result.failure(
+                        MovieBoxApiException(
+                            httpCode = null,
+                            message = "Streaming service is currently unavailable. Downloaded local files remain playable offline.",
+                            failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
+                            diagnosticReason = "playback:provider_moviebox_enabled=false"
+                        )
+                    )
             DevelopmentMoviesFixtureProvider.PROVIDER_ID ->
                 fixtureProvider.resolvePlaybackSources(resolvedTitleId, seasonNumber, episodeNumber)
-            else -> Result.failure(IllegalArgumentException("Unknown provider '$resolvedProviderId'"))
+            else -> Result.failure(
+                MovieBoxApiException(
+                    httpCode = 404,
+                    message = "Playback is not available for this title.",
+                    failureCategory = MovieBoxFailureCategory.NOT_FOUND,
+                    diagnosticReason = "unsupported_playback_provider:$resolvedProviderId"
+                )
+            )
         }
 
         val resolveDurationMs = (nowMs() - resolveStartedMs).coerceIn(0L, 600_000L).toInt()
         networkResult.fold(
             onSuccess = { resolution ->
+                if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID ||
+                    resolvedProviderId == DevelopmentMoviesFixtureProvider.PROVIDER_ID
+                ) {
+                    markMovieBoxAvailable()
+                }
                 when (resolution) {
                     is PlaybackResolution.Available -> {
                         onAnalyticsPerformance?.invoke("stream_resolve_ms", resolveDurationMs, "player")
@@ -1999,6 +1962,9 @@ class MoviesRepositoryImpl(
                 }
             },
             onFailure = { error ->
+                if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID) {
+                    recordPrimaryFallback("playback", error, screenId = "player")
+                }
                 onAnalyticsError?.invoke("stream_resolution_failed", "player")
                 Result.failure(error)
             },
@@ -2036,12 +2002,6 @@ class MoviesRepositoryImpl(
             MovieBoxProvider.PROVIDER_ID ->
                 activeMovieBox()?.getSubtitles(resolvedTitleId, seasonNumber, episodeNumber)
                     ?: Result.success(emptyList())
-            InternetArchiveMoviesProvider.PROVIDER_ID ->
-                if (isInternetArchiveEnabled()) {
-                    internetArchiveProvider.getSubtitles(resolvedTitleId, seasonNumber, episodeNumber)
-                } else {
-                    Result.success(emptyList())
-                }
             DevelopmentMoviesFixtureProvider.PROVIDER_ID ->
                 fixtureProvider.getSubtitles(resolvedTitleId, seasonNumber, episodeNumber)
             else -> Result.success(emptyList())
@@ -3613,7 +3573,7 @@ class MoviesRepositoryImpl(
 
     private fun buildHomeCacheKey(): String = "home_feed:composite"
 
-    private fun buildMovieBoxHomeCacheKey(baseUrl: String): String {
+    internal fun buildMovieBoxHomeCacheKey(baseUrl: String): String {
         val normalized = baseUrl.trim().trimEnd('/').lowercase()
         val digest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(normalized.toByteArray())
@@ -3782,19 +3742,19 @@ class MoviesRepositoryImpl(
         isHiddenTitle = true
     )
 
-    private fun buildPrimaryFallbackNotice(error: Throwable?): String {
+    private fun buildPrimaryUnavailableMessage(error: Throwable?): String {
         val apiErr = error as? MovieBoxApiException
         return when {
             apiErr?.failureCategory == MovieBoxFailureCategory.UPGRADE_REQUIRED ->
-                "Please update Laterbox to continue using the main catalogue — showing archive & TV guide"
+                "Please update Laterbox to continue using the catalogue."
             apiErr?.failureCategory == MovieBoxFailureCategory.LOCAL_AUTH_UNAVAILABLE ||
                 apiErr?.failureCategory == MovieBoxFailureCategory.BACKEND_AUTH_REJECTED ||
                 apiErr?.isAuthFailure == true ->
-                "Access verification is temporarily unavailable — showing archive & TV guide"
+                "Access verification is temporarily unavailable. Please retry shortly."
             apiErr?.failureCategory == MovieBoxFailureCategory.RATE_LIMITED ||
                 apiErr?.isRateLimited == true ->
-                "Main catalogue is temporarily busy — showing archive & TV guide"
-            else -> MOVIEBOX_FALLBACK_NOTICE
+                "Catalogue service is temporarily busy. Please try again shortly."
+            else -> MOVIEBOX_UNAVAILABLE_NOTICE
         }
     }
 
@@ -3803,7 +3763,7 @@ class MoviesRepositoryImpl(
         const val STALE_RETENTION_MS = 7L * 24 * 60 * 60 * 1000L
         const val DURATION_MISS_COOLDOWN_MS = 15L * 60 * 1000L
         const val TVMAZE_STILL_ENRICH_COOLDOWN_MS = 10L * 60 * 1000L
-        const val MOVIEBOX_FALLBACK_NOTICE =
-            "Main catalogue temporarily unavailable — showing archive & TV guide"
+        const val MOVIEBOX_UNAVAILABLE_NOTICE =
+            "Catalogue service is temporarily unavailable. Downloaded titles remain playable offline."
     }
 }

@@ -628,6 +628,9 @@ fun MoviesCatalogueScreen(
         }
 
         val hasNoResults = uiState.items.isEmpty() && uiState.supplementaryItems.isEmpty()
+        val effectiveErrorMessage = uiState.errorMessage ?: uiState.movieBoxAvailability.message?.takeIf {
+            uiState.movieBoxAvailability.status == com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE
+        }
         when {
             uiState.isLoading && hasNoResults -> {
                 com.laterbox.app.ui.components.MediaCatalogueSkeletonGrid(
@@ -636,7 +639,7 @@ fun MoviesCatalogueScreen(
                         .testTag("catalogue_loading_skeleton")
                 )
             }
-            uiState.errorMessage != null && hasNoResults -> {
+            effectiveErrorMessage != null && hasNoResults -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -648,13 +651,14 @@ fun MoviesCatalogueScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = uiState.errorMessage,
+                            text = effectiveErrorMessage,
                             style = typography.bodySecondary,
                             color = colors.textSecondary
                         )
                         Button(
                             onClick = onRetry,
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary)
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
+                            modifier = Modifier.testTag("catalogue_retry_button")
                         ) {
                             Text("Retry")
                         }

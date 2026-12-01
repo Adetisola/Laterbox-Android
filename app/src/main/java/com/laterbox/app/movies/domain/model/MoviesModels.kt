@@ -403,3 +403,17 @@ data class PersonalizedTitleRecommendation(
     val rationale: String
 )
 
+enum class MovieBoxAvailabilityStatus {
+    UNKNOWN,
+    CHECKING,
+    AVAILABLE,
+    UNAVAILABLE
+}
+
+data class MovieBoxAvailabilityState(
+    val status: MovieBoxAvailabilityStatus = MovieBoxAvailabilityStatus.UNKNOWN,
+    val message: String? = null,
+    val failureCategoryTag: String? = null,
+    val isRetryable: Boolean = true,
+    val updatedAtMs: Long = 0L
+)

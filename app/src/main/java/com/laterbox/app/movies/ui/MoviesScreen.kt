@@ -782,7 +782,12 @@ fun MoviesScreen(
                                             )
                                         }
                                     }
-                                    uiState.filteredError != null && uiState.filteredItems.isEmpty() -> {
+                                    (uiState.filteredError != null ||
+                                        uiState.movieBoxAvailability.status == com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE) &&
+                                        uiState.filteredItems.isEmpty() -> {
+                                        val effectiveFilteredError = uiState.filteredError
+                                            ?: uiState.movieBoxAvailability.message
+                                            ?: "Catalogue service is temporarily unavailable."
                                         item(key = "filtered_error") {
                                             Surface(
                                                 shape = RoundedCornerShape(16.dp),
@@ -797,14 +802,15 @@ fun MoviesScreen(
                                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
                                                     Text(
-                                                        text = uiState.filteredError,
+                                                        text = effectiveFilteredError,
                                                         style = typography.bodySecondary,
                                                         color = colors.textSecondary
                                                     )
                                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                         Button(
                                                             onClick = onRefresh,
-                                                            colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary)
+                                                            colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
+                                                            modifier = Modifier.testTag("movies_filtered_retry_button")
                                                         ) {
                                                             Text("Retry")
                                                         }

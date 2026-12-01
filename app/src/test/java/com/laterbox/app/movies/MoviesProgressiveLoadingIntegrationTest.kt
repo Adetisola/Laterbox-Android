@@ -342,18 +342,18 @@ class MoviesProgressiveLoadingIntegrationTest {
                 ),
                 genres = listOf("All")
             )
-            // Insert expired (but within stale ceiling) cached feed in Room
+            val baseUrl = server.url("").toString().trimEnd('/')
+            val repo = createRealRepo(db, baseUrl) { now }
+            // Insert expired (but within stale ceiling) MovieBox cached feed in Room
             db.moviesDao().upsertCacheEntry(
                 MovieCacheEntryEntity(
-                    cacheKey = "home_feed:composite",
-                    providerId = "composite",
+                    cacheKey = repo.buildMovieBoxHomeCacheKey(baseUrl),
+                    providerId = "moviebox",
                     payloadJson = MoviesCacheJsonCodec.encodeHomeFeed(staleCachedFeed),
                     updatedAt = now - 600_000L,
                     expiresAt = now - 60_000L
                 )
             )
-            val baseUrl = server.url("").toString().trimEnd('/')
-            val repo = createRealRepo(db, baseUrl) { now }
             val vm = MoviesHomeViewModel(
                 moviesRepository = repo,
                 userPreferencesRepository = prefs,

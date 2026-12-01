@@ -542,7 +542,11 @@ fun MovieDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = uiState.errorMessage ?: "Unable to load details.",
+                            text = uiState.errorMessage
+                                ?: uiState.movieBoxAvailability.message?.takeIf {
+                                    uiState.movieBoxAvailability.status == com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE
+                                }
+                                ?: "Unable to load details.",
                             style = typography.bodySecondary,
                             color = colors.textSecondary
                         )
@@ -552,7 +556,8 @@ fun MovieDetailScreen(
                             }
                             Button(
                                 onClick = onRetry,
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary)
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
+                                modifier = Modifier.testTag("detail_retry_button")
                             ) {
                                 Text("Retry")
                             }

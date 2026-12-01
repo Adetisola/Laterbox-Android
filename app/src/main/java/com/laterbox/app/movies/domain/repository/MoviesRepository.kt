@@ -7,6 +7,7 @@ import com.laterbox.app.movies.domain.model.EpisodeItem
 import com.laterbox.app.movies.domain.model.LibrarySearchSuggestion
 import com.laterbox.app.movies.domain.model.MediaDetails
 import com.laterbox.app.movies.domain.model.MediaKind
+import com.laterbox.app.movies.domain.model.MovieBoxAvailabilityState
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.MoviesHomeFeed
 import com.laterbox.app.movies.domain.model.OfflineMediaMatch
@@ -21,6 +22,8 @@ import com.laterbox.app.movies.domain.model.SubtitleTrack
 import com.laterbox.app.movies.domain.model.ViewingReminderItem
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 data class MovieDurationCoverageStats(
     val totalMoviesObserved: Int = 0,
@@ -39,7 +42,14 @@ data class CachedHomeFeedSnapshot(
     val isStale: Boolean
 )
 
+private val DEFAULT_UNSET_AVAILABILITY = MutableStateFlow(MovieBoxAvailabilityState())
+
 interface MoviesRepository {
+    val movieBoxAvailability: StateFlow<MovieBoxAvailabilityState>
+        get() = DEFAULT_UNSET_AVAILABILITY
+
+    suspend fun checkMovieBoxAvailability(): MovieBoxAvailabilityState = movieBoxAvailability.value
+
     suspend fun getCachedHomeFeedWithinStaleCeiling(): CachedHomeFeedSnapshot? = null
 
     suspend fun getHomeFeed(forceRefresh: Boolean = false): Result<MoviesHomeFeed>

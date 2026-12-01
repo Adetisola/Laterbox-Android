@@ -3,6 +3,7 @@ package com.laterbox.app.movies.data.resolver
 import com.laterbox.app.movies.data.local.dao.MoviesDao
 import com.laterbox.app.movies.data.local.entity.CanonicalMediaEntity
 import com.laterbox.app.movies.data.local.entity.MediaProviderLinkEntity
+import com.laterbox.app.movies.data.fixtures.DevelopmentMoviesFixtureProvider
 import com.laterbox.app.movies.data.provider.InternetArchiveMoviesProvider
 import com.laterbox.app.movies.data.provider.MovieBoxProvider
 import com.laterbox.app.movies.data.provider.TvMazeSeriesProvider
@@ -356,9 +357,9 @@ class MediaResolver(
         preferPlayable: Boolean = false
     ): Pair<String, String> {
         if (providerId != CANONICAL_PROVIDER_ID) {
-            if (preferPlayable) {
+            if (preferPlayable && providerId != MovieBoxProvider.PROVIDER_ID) {
                 val canonicalId = moviesDao.getProviderLink(providerId, titleId)?.canonicalId
-                if (canonicalId != null && providerId == TvMazeSeriesProvider.PROVIDER_ID) {
+                if (canonicalId != null) {
                     val links = moviesDao.getProviderLinksForCanonical(canonicalId)
                     val preferred = pickPreferredLink(links, preferPlayable = true)
                     if (preferred != null) {
@@ -483,19 +484,16 @@ class MediaResolver(
         preferPlayable: Boolean
     ): MediaProviderLinkEntity? {
         if (links.isEmpty()) return null
-        val priority = if (preferPlayable) {
-            listOf(
-                MovieBoxProvider.PROVIDER_ID,
-                InternetArchiveMoviesProvider.PROVIDER_ID,
-                TvMazeSeriesProvider.PROVIDER_ID
-            )
-        } else {
-            listOf(
-                MovieBoxProvider.PROVIDER_ID,
-                TvMazeSeriesProvider.PROVIDER_ID,
-                InternetArchiveMoviesProvider.PROVIDER_ID
-            )
+        if (preferPlayable) {
+            return links.firstOrNull { it.providerId == MovieBoxProvider.PROVIDER_ID }
+                ?: links.firstOrNull { it.providerId == DevelopmentMoviesFixtureProvider.PROVIDER_ID }
         }
+        val priority = listOf(
+            MovieBoxProvider.PROVIDER_ID,
+            DevelopmentMoviesFixtureProvider.PROVIDER_ID,
+            TvMazeSeriesProvider.PROVIDER_ID,
+            InternetArchiveMoviesProvider.PROVIDER_ID
+        )
         return links.minByOrNull { link ->
             val idx = priority.indexOf(link.providerId)
             if (idx >= 0) idx else priority.size

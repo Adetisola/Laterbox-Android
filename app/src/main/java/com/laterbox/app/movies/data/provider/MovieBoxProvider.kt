@@ -61,6 +61,7 @@ enum class MovieBoxFailureCategory(val analyticsTag: String) {
     BACKEND_AUTH_REJECTED("moviebox_auth_rejected"),
     UPGRADE_REQUIRED("moviebox_upgrade_required"),
     RATE_LIMITED("moviebox_rate_limited"),
+    NOT_FOUND("moviebox_not_found"),
     UPSTREAM_BOOTSTRAP_FAILED("moviebox_bootstrap_error"),
     UPSTREAM_REQUEST_FAILED("moviebox_upstream_error"),
     TIMEOUT("moviebox_timeout_error"),
@@ -87,6 +88,7 @@ class MovieBoxApiException(
             cause: Throwable?
         ): MovieBoxFailureCategory = when {
             httpCode == 401 || httpCode == 403 -> MovieBoxFailureCategory.BACKEND_AUTH_REJECTED
+            httpCode == 404 -> MovieBoxFailureCategory.NOT_FOUND
             httpCode == 426 -> MovieBoxFailureCategory.UPGRADE_REQUIRED
             httpCode == 429 -> MovieBoxFailureCategory.RATE_LIMITED
             httpCode != null && httpCode in 500..599 -> {
@@ -180,9 +182,12 @@ class MovieBoxProvider(
             val root = JSONObject(body)
             val data = root.optJSONObject("data") ?: root
             val operatingList = data.optJSONArray("operatingList")
-                ?: throw IOException(
-                    root.optCleanString("message")
-                        ?: "Discovery sections are not available right now."
+                ?: throw MovieBoxApiException(
+                    httpCode = null,
+                    message = root.optCleanString("message")
+                        ?: "Discovery sections are not available right now.",
+                    failureCategory = MovieBoxFailureCategory.PARSE_ERROR,
+                    diagnosticReason = "missing_operating_list"
                 )
 
             val banners = mutableListOf<MovieTitleSummary>()

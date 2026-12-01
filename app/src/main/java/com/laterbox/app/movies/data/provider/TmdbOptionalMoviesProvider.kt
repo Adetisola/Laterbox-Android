@@ -326,6 +326,67 @@ class TmdbOptionalMoviesProvider(
         }.getOrNull()
     }
 
+    suspend fun findDetailsMetadata(
+        kind: MediaKind,
+        imdbId: String?,
+        title: String,
+        releaseYear: Int?
+    ): MediaDetails? = withContext(Dispatchers.IO) {
+        val key = apiKeyProvider().trim()
+        if (key.isBlank()) return@withContext null
+
+        val isSeries = kind.isEpisodic
+        val tmdbKindPrefix = if (isSeries) "tv" else "mv"
+        val cleanImdb = imdbId?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        if (cleanImdb != null) {
+            val foundByImdb = runCatching {
+                val findUrl = "$normalizedBase/find/$cleanImdb".toHttpUrl().newBuilder()
+                    .addQueryParameter("api_key", key)
+                    .addQueryParameter("external_source", "imdb_id")
+                    .build()
+                val obj = JSONObject(executeGet(findUrl.toString()))
+                val results = obj.optJSONArray(if (isSeries) "tv_results" else "movie_results") ?: JSONArray()
+                if (results.length() != 1) return@runCatching null
+                val tmdbId = results.optJSONObject(0)?.optLong("id", 0L)?.takeIf { it > 0L }
+                    ?: return@runCatching null
+                getDetails("${tmdbKindPrefix}_$tmdbId").getOrNull()
+            }.getOrNull()
+            if (foundByImdb != null) return@withContext foundByImdb
+        }
+
+        val normalizedQueryTitle = normalizeTitleForMatch(title)
+        val targetYear = releaseYear ?: return@withContext null
+        if (normalizedQueryTitle.isBlank()) return@withContext null
+
+        return@withContext runCatching {
+            val searchPath = if (isSeries) "/search/tv" else "/search/movie"
+            val yearParam = if (isSeries) "first_air_date_year" else "year"
+            val searchUrl = "$normalizedBase$searchPath".toHttpUrl().newBuilder()
+                .addQueryParameter("api_key", key)
+                .addQueryParameter("query", title.trim())
+                .addQueryParameter(yearParam, targetYear.toString())
+                .addQueryParameter("include_adult", "false")
+                .build()
+            val obj = JSONObject(executeGet(searchUrl.toString()))
+            val arr = obj.optJSONArray("results") ?: JSONArray()
+            val exactMatches = mutableListOf<Long>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val dateField = if (isSeries) item.optString("first_air_date") else item.optString("release_date")
+                val candidateYear = dateField.take(4).toIntOrNull() ?: continue
+                if (candidateYear != targetYear) continue
+                val t1 = normalizeTitleForMatch(item.optString(if (isSeries) "name" else "title"))
+                val t2 = normalizeTitleForMatch(item.optString(if (isSeries) "original_name" else "original_title"))
+                if (t1 == normalizedQueryTitle || t2 == normalizedQueryTitle) {
+                    val id = item.optLong("id", 0L)
+                    if (id > 0L && id !in exactMatches) exactMatches.add(id)
+                }
+            }
+            if (exactMatches.size != 1) return@runCatching null
+            getDetails("${tmdbKindPrefix}_${exactMatches.first()}").getOrNull()
+        }.getOrNull()
+    }
+
     private fun fetchTmdbMovieRuntimeById(apiKey: String, tmdbId: Long): Int? {
         val url = "$normalizedBase/movie/$tmdbId".toHttpUrl().newBuilder()
             .addQueryParameter("api_key", apiKey)
