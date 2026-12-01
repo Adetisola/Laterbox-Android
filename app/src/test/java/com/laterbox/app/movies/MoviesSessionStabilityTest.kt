@@ -657,4 +657,143 @@ class MoviesSessionStabilityTest {
         assertEquals(indexBeforeUpdate, listState.firstVisibleItemIndex)
         assertEquals(offsetBeforeUpdate, listState.firstVisibleItemScrollOffset)
     }
+
+    @Test
+    fun swrLiveRefreshAndSecondaryRails_stageOverActiveSession_untilReentry() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = createInMemoryDb(context)
+        val prefs = createIsolatedPrefs(context)
+        val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "SessionSwrStageWorker") }
+        try {
+            val userRepo = UserUnderstandingRepository(db.intelligenceDao(), prefs)
+            val now = System.currentTimeMillis()
+            db.intelligenceDao().upsertFacets(
+                listOf(
+                    UserTasteFacetEntity(
+                        facetKey = "genre:sci_fi",
+                        facetType = TasteFacetType.ENDURING_INTEREST.name,
+                        surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
+                        displayLabel = "Sci-Fi",
+                        score = 0.95,
+                        confidence = 0.9,
+                        provenance = "Test",
+                        evidenceSummary = "Test",
+                        hasBehavioralEvidence = true,
+                        firstObservedAtMs = now,
+                        lastReinforcedAtMs = now
+                    )
+                )
+            )
+            val movies = sampleMovies()
+            val cachedFeed = MoviesHomeFeed(
+                featuredBanners = listOf(movies[0]),
+                sections = listOf(BrowseSection("sec_cached", "Cached Featured", null, SectionStyle.RAIL, movies)),
+                genres = listOf("All", "Sci-Fi", "Action", "Comedy", "Drama")
+            )
+            val liveFeed = MoviesHomeFeed(
+                featuredBanners = listOf(movies[2]),
+                sections = listOf(BrowseSection("sec_live", "Live Featured", null, SectionStyle.RAIL, movies)),
+                genres = listOf("All", "Sci-Fi", "Action", "Comedy", "Drama")
+            )
+            val liveGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val baseRepo = createBaseRepo(db)
+            val repo = object : MoviesRepository by baseRepo {
+                override suspend fun getCachedHomeFeedWithinStaleCeiling() =
+                    com.laterbox.app.movies.domain.repository.CachedHomeFeedSnapshot(feed = cachedFeed, isStale = true)
+
+                override suspend fun getHomeFeed(forceRefresh: Boolean): Result<MoviesHomeFeed> {
+                    liveGate.await()
+                    return Result.success(liveFeed)
+                }
+
+                override suspend fun getCatalogue(
+                    kind: MediaKind?,
+                    page: Int,
+                    pageSize: Int,
+                    genre: String?,
+                    sort: com.laterbox.app.movies.domain.model.CatalogueSort,
+                    country: String?,
+                    year: String?
+                ) = Result.success(
+                    com.laterbox.app.movies.domain.model.CataloguePage(
+                        items = when (sort) {
+                            com.laterbox.app.movies.domain.model.CatalogueSort.TOP_RATED -> listOf(movies[2], movies[3])
+                            com.laterbox.app.movies.domain.model.CatalogueSort.NEWEST -> listOf(movies[3], movies[1])
+                            else -> movies
+                        },
+                        page = page,
+                        pageSize = pageSize,
+                        hasMore = false
+                    )
+                )
+            }
+
+            val vm = MoviesHomeViewModel(
+                moviesRepository = repo,
+                userPreferencesRepository = prefs,
+                computeDispatcher = executor.asCoroutineDispatcher(),
+                userUnderstandingRepository = userRepo
+            )
+            awaitCondition(executor) {
+                val state = vm.uiState.value
+                state.feed?.sections?.firstOrNull()?.id == "sec_cached" &&
+                    state.personalizedForYouRail.isNotEmpty()
+            }
+            val initialForYou = vm.uiState.value.personalizedForYouRail.map { it.item.id }
+            assertEquals("scifi_1", initialForYou.first())
+
+            // Update taste before live SWR refresh completes; live refresh must stage personalized rails
+            db.intelligenceDao().upsertFacets(
+                listOf(
+                    UserTasteFacetEntity(
+                        facetKey = "genre:comedy",
+                        facetType = TasteFacetType.ENDURING_INTEREST.name,
+                        surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
+                        displayLabel = "Comedy",
+                        score = 0.99,
+                        confidence = 0.98,
+                        provenance = "Updated",
+                        evidenceSummary = "Updated",
+                        hasBehavioralEvidence = true,
+                        firstObservedAtMs = now + 50L,
+                        lastReinforcedAtMs = now + 50L
+                    ),
+                    UserTasteFacetEntity(
+                        facetKey = "genre:sci_fi",
+                        facetType = TasteFacetType.ENDURING_INTEREST.name,
+                        surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
+                        displayLabel = "Sci-Fi",
+                        score = 0.05,
+                        confidence = 0.5,
+                        provenance = "Decayed",
+                        evidenceSummary = "Decayed",
+                        hasBehavioralEvidence = true,
+                        firstObservedAtMs = now,
+                        lastReinforcedAtMs = now + 50L
+                    )
+                )
+            )
+            liveGate.complete(Unit)
+
+            awaitCondition(executor) {
+                val s = vm.uiState.value
+                s.feed?.sections?.firstOrNull()?.id == "sec_live" &&
+                    vm.hasPendingSessionRefresh.value &&
+                    s.topRatedRail.size == 2
+            }
+
+            // Active session personalized rails stay frozen until re-entry
+            assertEquals(initialForYou, vm.uiState.value.personalizedForYouRail.map { it.item.id })
+
+            vm.onMoviesSessionExited()
+            vm.onMoviesSessionEntered()
+            awaitCondition(executor) { !vm.hasPendingSessionRefresh.value }
+
+            assertEquals("comedy_3", vm.uiState.value.personalizedForYouRail.first().item.id)
+            assertEquals(listOf("comedy_3", "drama_4"), vm.uiState.value.topRatedRail.map { it.id })
+        } finally {
+            executor.shutdownNow()
+            db.close()
+        }
+    }
 }

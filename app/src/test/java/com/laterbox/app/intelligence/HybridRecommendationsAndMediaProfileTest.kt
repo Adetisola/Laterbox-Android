@@ -330,4 +330,221 @@ class HybridRecommendationsAndMediaProfileTest {
         )
         org.junit.Assert.assertNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
     }
+
+    @Test
+    fun cacheIdentity_invalidatesOnWatchHistoryWatchlistMutedSeriesExposureNonCueSignal_andIsOrderIndependent() = runBlocking {
+        val baseUrl = server.url("").toString().trimEnd('/')
+        val eiClient = LaterboxEiClient(
+            baseUrlProvider = { baseUrl },
+            authHeaderProvider = { "X-Firebase-AppCheck" to "appcheck-tok" }
+        )
+        val understandingRepo = UserUnderstandingRepository(db.intelligenceDao(), prefsRepo)
+        val coordinator = HybridRecommendationCoordinator(
+            intelligenceDao = db.intelligenceDao(),
+            userUnderstandingRepository = understandingRepo,
+            userPreferencesRepository = prefsRepo,
+            eiClient = eiClient,
+            moviesDao = db.moviesDao(),
+            nowMs = { 100_000L }
+        )
+
+        val m1 = MovieTitleSummary("m1", "moviebox", MediaKind.MOVIE, "Arrival", genres = listOf("Sci-Fi"), releaseDate = "2016-11-11")
+        val m2 = MovieTitleSummary("m2", "moviebox", MediaKind.MOVIE, "Annihilation", genres = listOf("Sci-Fi"), releaseDate = "2018-02-23")
+
+        val recJson = JSONObject().apply {
+            put("rankingVersion", "ei-rec-2.0")
+            put("profileVersion", 4)
+            put("usedCloudModel", true)
+            put("usedDecision1", true)
+            put("pickedForYou", JSONArray().put(JSONObject().apply {
+                put("mediaKey", "moviebox:m2")
+                put("score", 0.92)
+                put("deterministicScore", 0.80)
+            }))
+        }
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        assertNotNull(coordinator.fetchHybridOverlay(listOf(m1, m2), emptyList(), emptyList(), emptySet(), emptyMap()))
+
+        // Candidate list order permutation still hits cache cleanly
+        assertNotNull(coordinator.getCachedOverlayIfValid(listOf(m2, m1), emptySet(), emptyList(), emptyList(), emptyMap()))
+
+        // 1. Watchlist change invalidates cache
+        org.junit.Assert.assertNull(
+            coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), emptyList(), listOf(m2), emptyMap())
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        assertNotNull(coordinator.fetchHybridOverlay(listOf(m1, m2), emptyList(), listOf(m2), emptySet(), emptyMap()))
+        assertNotNull(coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), emptyList(), listOf(m2), emptyMap()))
+
+        // 2. Watch history change invalidates cache
+        val wh1 = com.laterbox.app.movies.domain.model.WatchHistoryItem(
+            compositeId = "moviebox:m1",
+            providerId = "moviebox",
+            titleId = "m1",
+            kind = MediaKind.MOVIE,
+            title = "Arrival",
+            positionMs = 1_000L,
+            durationMs = 5_000L,
+            lastWatchedAt = 99_000L,
+            historyKey = "moviebox:m1:0:0"
+        )
+        org.junit.Assert.assertNull(
+            coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), listOf(wh1), listOf(m2), emptyMap())
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        assertNotNull(coordinator.fetchHybridOverlay(listOf(m1, m2), listOf(wh1), listOf(m2), emptySet(), emptyMap()))
+        assertNotNull(coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), listOf(wh1), listOf(m2), emptyMap()))
+
+        // 3. Muted series preference invalidates cache via MoviesDao
+        db.moviesDao().upsertSeriesPreferences(
+            com.laterbox.app.movies.data.local.entity.MovieSeriesPreferencesEntity(
+                mediaKey = "moviebox:m2",
+                remindersMuted = true,
+                updatedAt = 100_100L
+            )
+        )
+        org.junit.Assert.assertNull(
+            coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), listOf(wh1), listOf(m2), emptyMap())
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        assertNotNull(coordinator.fetchHybridOverlay(listOf(m1, m2), listOf(wh1), listOf(m2), emptySet(), emptyMap()))
+
+        // 4. Session exposure change invalidates cache
+        org.junit.Assert.assertNull(
+            coordinator.getCachedOverlayIfValid(
+                listOf(m1, m2),
+                emptySet(),
+                listOf(wh1),
+                listOf(m2),
+                mapOf("moviebox:m2" to 2)
+            )
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        assertNotNull(
+            coordinator.fetchHybridOverlay(
+                listOf(m1, m2),
+                listOf(wh1),
+                listOf(m2),
+                emptySet(),
+                mapOf("moviebox:m2" to 2)
+            )
+        )
+
+        // 5. Non-cue recent signal invalidates cache
+        db.intelligenceDao().insertSignal(
+            com.laterbox.app.data.local.entity.IntelligenceSignalEntity(
+                eventId = "sig_noncue_1",
+                signalType = "DETAIL_OPEN",
+                surfaceScope = com.laterbox.app.data.local.entity.IntelligenceSurfaceScope.MOVIES.name,
+                targetKey = "moviebox:m2",
+                topicsCsv = "Sci-Fi",
+                isMediaCue = false,
+                strength = 1.0,
+                createdAtMs = 101_000L
+            )
+        )
+        org.junit.Assert.assertNull(
+            coordinator.getCachedOverlayIfValid(
+                listOf(m1, m2),
+                emptySet(),
+                listOf(wh1),
+                listOf(m2),
+                mapOf("moviebox:m2" to 2)
+            )
+        )
+    }
+
+    @Test
+    fun mapOverlay_validatesBywAnchors_excludesWatchedSelfAnchorAndShrunkPickedForYou() = runBlocking {
+        val baseUrl = server.url("").toString().trimEnd('/')
+        val eiClient = LaterboxEiClient(
+            baseUrlProvider = { baseUrl },
+            authHeaderProvider = { "X-Firebase-AppCheck" to "appcheck-tok" }
+        )
+        val understandingRepo = UserUnderstandingRepository(db.intelligenceDao(), prefsRepo)
+        val coordinator = HybridRecommendationCoordinator(
+            intelligenceDao = db.intelligenceDao(),
+            userUnderstandingRepository = understandingRepo,
+            userPreferencesRepository = prefsRepo,
+            eiClient = eiClient,
+            moviesDao = db.moviesDao(),
+            nowMs = { 100_000L }
+        )
+
+        val m1 = MovieTitleSummary("m1", "moviebox", MediaKind.MOVIE, "Arrival", genres = listOf("Sci-Fi"))
+        val m2 = MovieTitleSummary("m2", "moviebox", MediaKind.MOVIE, "Annihilation", genres = listOf("Sci-Fi"))
+        val mHidden = MovieTitleSummary("m3", "moviebox", MediaKind.MOVIE, "Hidden", genres = listOf("Horror"))
+        val mDisliked = MovieTitleSummary("m4", "moviebox", MediaKind.MOVIE, "Disliked", genres = listOf("Drama"))
+
+        db.intelligenceDao().upsertTitleFeedback(
+            com.laterbox.app.data.local.entity.TitleFeedbackEntity(
+                mediaKey = "moviebox:m4",
+                compositeId = "moviebox:m4",
+                providerId = "moviebox",
+                titleId = "m4",
+                kind = MediaKind.MOVIE.name,
+                title = "Disliked",
+                reaction = com.laterbox.app.data.local.entity.TitleReaction.DISLIKE.name,
+                genresCsv = "Drama",
+                updatedAtMs = 99_500L
+            )
+        )
+
+        val wh1 = com.laterbox.app.movies.domain.model.WatchHistoryItem(
+            compositeId = "moviebox:m1",
+            providerId = "moviebox",
+            titleId = "m1",
+            kind = MediaKind.MOVIE,
+            title = "Arrival",
+            positionMs = 1_000L,
+            durationMs = 5_000L,
+            lastWatchedAt = 99_000L,
+            historyKey = "moviebox:m1:0:0"
+        )
+
+        val recJson = JSONObject().apply {
+            put("rankingVersion", "ei-rec-2.0")
+            put("profileVersion", 4)
+            put("usedCloudModel", true)
+            put("usedDecision1", true)
+            // 3 raw items: mHidden (hidden), mDisliked (disliked), m2? Let's put m1 (watched), mHidden, mDisliked => 0 unwatched from 3 -> rejected as shrunk!
+            put("pickedForYou", JSONArray().apply {
+                put(JSONObject().put("mediaKey", "moviebox:m1").put("score", 0.90).put("deterministicScore", 0.70))
+                put(JSONObject().put("mediaKey", "moviebox:m3").put("score", 0.89).put("deterministicScore", 0.69))
+                put(JSONObject().put("mediaKey", "moviebox:m4").put("score", 0.88).put("deterministicScore", 0.68))
+            })
+            put("becauseYouWatchedGroups", JSONArray().apply {
+                // Unwatched anchor must be rejected when validAnchorKeys is non-empty
+                put(JSONObject().apply {
+                    put("anchorMediaKey", "moviebox:unwatched_anchor")
+                    put("anchorTitle", "Phantom Anchor")
+                    put("items", JSONArray().put(JSONObject().put("mediaKey", "moviebox:m2").put("score", 0.95)))
+                })
+                // Valid watched anchor keeps m2 while excluding self-anchor m1
+                put(JSONObject().apply {
+                    put("anchorMediaKey", "moviebox:m1")
+                    put("anchorTitle", "Arrival")
+                    put("items", JSONArray().apply {
+                        put(JSONObject().put("mediaKey", "moviebox:m1").put("score", 0.96))
+                        put(JSONObject().put("mediaKey", "moviebox:m2").put("score", 0.91))
+                    })
+                })
+            })
+        }
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
+        val overlay = coordinator.fetchHybridOverlay(
+            candidatePool = listOf(m1, m2, mHidden, mDisliked),
+            watchHistory = listOf(wh1),
+            watchlist = emptyList(),
+            hiddenMediaKeys = setOf("moviebox:m3"),
+            sessionExposureCounts = emptyMap()
+        )
+        assertNotNull(overlay)
+        assertTrue("Shrunk pickedForYou (<2 kept of >=3) must be discarded", overlay!!.pickedForYou.isEmpty())
+        assertEquals(1, overlay.becauseYouWatchedGroups.size)
+        assertEquals("Arrival", overlay.becauseYouWatchedGroups.single().anchorTitle)
+        assertEquals(listOf("m2"), overlay.becauseYouWatchedGroups.single().items.map { it.id })
+    }
 }

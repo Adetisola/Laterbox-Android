@@ -278,7 +278,8 @@ class MoviesHomeViewModel(
         val availableLanguages: List<String>,
         val surprisePick: SurprisePickResult?,
         val feed: MoviesHomeFeed? = null,
-        val topRatedRail: List<MovieTitleSummary>? = null
+        val topRatedRail: List<MovieTitleSummary>? = null,
+        val hasCloudOverlay: Boolean = false
     )
 
     private val _hasPendingSessionRefresh = MutableStateFlow(false)
@@ -291,6 +292,7 @@ class MoviesHomeViewModel(
     @Volatile private var hasEstablishedSessionFeed: Boolean = false
     @Volatile private var pendingExplicitRefreshApply: Boolean = false
     @Volatile private var pendingSessionSnapshot: StagedSessionSnapshot? = null
+    @Volatile private var activeCloudCandidateIds: List<String>? = null
     private val sessionExposureCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     fun onMoviesSessionEntered() {
@@ -348,7 +350,8 @@ class MoviesHomeViewModel(
         availableLanguages = bundle.availableLanguages,
         surprisePick = overlay?.surprisePick ?: bundle.surprisePick,
         feed = feed,
-        topRatedRail = topRatedRail
+        topRatedRail = topRatedRail,
+        hasCloudOverlay = overlay != null
     )
 
     private fun matchesExcludedKeys(item: MovieTitleSummary, excluded: Set<String>): Boolean =
@@ -593,14 +596,23 @@ class MoviesHomeViewModel(
                     )
                 }
                 _uiState.update { current ->
-                    current.copy(
+                    val disliked = current.titleReactions
+                        .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
+                        .keys
+                    val excluded = if (disliked.isEmpty()) effectiveHidden else effectiveHidden + disliked
+                    val base = current.copy(
                         hiddenMediaKeys = effectiveHidden,
                         watchlist = effectiveWatchlist(),
                         recentlyViewed = effectiveRecentlyViewed(),
                         continueWatching = effectiveContinueWatching(),
                         filteredItems = if (rawFilteredItems.isEmpty()) emptyList() else filtered
                     )
+                    excludeKeysFromDiscoveryState(excluded, base)
                 }
+                val excludedForStage = effectiveHidden + _uiState.value.titleReactions
+                    .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
+                    .keys
+                excludeKeysFromStagedSnapshot(excludedForStage)
                 syncSectionFlowsFromUiState()
                 scheduleDiscoveryRecompute(immediate = false)
             }
@@ -798,6 +810,7 @@ class MoviesHomeViewModel(
             ensureActive()
             if (myLoadGen != loadGeneration.get()) return@launch
 
+            var stageSecondaryRails = false
             result.fold(
                 onSuccess = { feed ->
                     discoveryGeneration.incrementAndGet()
@@ -814,24 +827,55 @@ class MoviesHomeViewModel(
                     val cachedOverlay = resolveCachedOverlaySafely(bundle.candidatePool, currentState.hiddenMediaKeys)
                     discoveryGeneration.incrementAndGet()
                     discoveryJob?.cancel()
-                    _uiState.update { current ->
-                        applyDiscoveryBundle(
-                            current = current,
+                    val shouldStageDiscoveryOverSwr = swrHasCached &&
+                        hasEstablishedSessionFeed &&
+                        isMoviesSessionActive &&
+                        !wasExplicitRefresh &&
+                        currentState.feed != null &&
+                        currentState.personalizedForYouRail.isNotEmpty()
+                    stageSecondaryRails = shouldStageDiscoveryOverSwr
+                    if (shouldStageDiscoveryOverSwr) {
+                        _uiState.update { current ->
+                            current.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isHeroCarouselLoading = false,
+                                isCatalogueRowsLoading = false,
+                                feed = feed,
+                                errorMessage = null
+                            )
+                        }
+                        pendingSessionSnapshot = buildStagedSnapshot(
                             bundle = bundle,
-                            overlay = cachedOverlay
-                        ).copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            isHeroCarouselLoading = false,
-                            isCatalogueRowsLoading = false,
+                            overlay = cachedOverlay,
                             feed = feed,
-                            errorMessage = null
+                            topRatedRail = null
                         )
-                    }
-                    hasEstablishedSessionFeed = true
-                    if (wasExplicitRefresh) {
-                        pendingSessionSnapshot = null
-                        _hasPendingSessionRefresh.value = false
+                        val excludedNow = currentState.hiddenMediaKeys + currentState.titleReactions
+                            .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
+                            .keys
+                        excludeKeysFromStagedSnapshot(excludedNow)
+                        _hasPendingSessionRefresh.value = true
+                    } else {
+                        _uiState.update { current ->
+                            applyDiscoveryBundle(
+                                current = current,
+                                bundle = bundle,
+                                overlay = cachedOverlay
+                            ).copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isHeroCarouselLoading = false,
+                                isCatalogueRowsLoading = false,
+                                feed = feed,
+                                errorMessage = null
+                            )
+                        }
+                        hasEstablishedSessionFeed = true
+                        if (wasExplicitRefresh) {
+                            pendingSessionSnapshot = null
+                            _hasPendingSessionRefresh.value = false
+                        }
                     }
                     pendingExplicitRefreshApply = false
                     syncSectionFlowsFromUiState()
@@ -897,6 +941,7 @@ class MoviesHomeViewModel(
                             isHeroCarouselLoading = false,
                             isCatalogueRowsLoading = false,
                             feed = null,
+                            movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
                             errorMessage = error.message?.takeIf { msg -> msg.isNotBlank() }
                                 ?: "Could not load Movies & TV discovery feed."
                         )
@@ -908,7 +953,7 @@ class MoviesHomeViewModel(
 
             // Priority 2: Load secondary Top Rated & Newest discovery rails independently so slowness
             // or failure in either optional rail never blocks the other or primary content.
-            topRatedJob = launch {
+            topRatedJob = launch(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
                 val topRated = runCatching {
                     moviesRepository.getCatalogue(
                         kind = null,
@@ -920,12 +965,24 @@ class MoviesHomeViewModel(
                 ensureActive()
                 if (myLoadGen != loadGeneration.get()) return@launch
                 if (topRated.isNotEmpty()) {
-                    _uiState.update { it.copy(topRatedRail = topRated) }
-                    syncSectionFlowsFromUiState()
-                    scheduleDiscoveryRecompute(immediate = true)
+                    val shouldStageTopRated = stageSecondaryRails &&
+                        isMoviesSessionActive &&
+                        !wasExplicitRefresh &&
+                        _uiState.value.topRatedRail.isNotEmpty()
+                    if (shouldStageTopRated) {
+                        val existing = pendingSessionSnapshot
+                        if (existing != null) {
+                            pendingSessionSnapshot = existing.copy(topRatedRail = topRated)
+                            _hasPendingSessionRefresh.value = true
+                        }
+                    } else {
+                        _uiState.update { it.copy(topRatedRail = topRated) }
+                        syncSectionFlowsFromUiState()
+                    }
+                    scheduleDiscoveryRecompute(immediate = !stageSecondaryRails)
                 }
             }
-            newestJob = launch {
+            newestJob = launch(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
                 val newest = runCatching {
                     moviesRepository.getCatalogue(
                         kind = null,
@@ -938,7 +995,7 @@ class MoviesHomeViewModel(
                 if (myLoadGen != loadGeneration.get()) return@launch
                 if (newest.isNotEmpty()) {
                     latestNewestPool = newest
-                    scheduleDiscoveryRecompute(immediate = true)
+                    scheduleDiscoveryRecompute(immediate = !stageSecondaryRails)
                 }
             }
         }
@@ -1932,11 +1989,15 @@ class MoviesHomeViewModel(
     ): com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay? {
         val coordinator = hybridRecommendationCoordinator ?: return null
         if (!remoteExperienceIntelligenceEnabled || candidatePool.isEmpty()) return null
+        val watchlistSnapshot = effectiveWatchlist()
+        val exposureSnapshot = sessionExposureCounts.toMap()
         return runCatching {
             coordinator.getCachedOverlayIfValid(
                 candidatePool = candidatePool,
                 hiddenMediaKeys = hiddenMediaKeys,
-                watchHistory = latestNonTrailerHistory
+                watchHistory = latestNonTrailerHistory,
+                watchlist = watchlistSnapshot,
+                sessionExposureCounts = exposureSnapshot
             )
         }.getOrNull()
     }
@@ -1947,19 +2008,41 @@ class MoviesHomeViewModel(
         overlay: com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay?
     ): MoviesHomeUiState {
         lastPublishedDiscoverySignature = bundle.signature
-        return current.copy(
-            becauseYouWatchedGroups = overlay?.becauseYouWatchedGroups?.takeIf { it.isNotEmpty() }
-                ?: bundle.becauseYouWatchedGroups,
-            personalizedForYouRail = overlay?.pickedForYou?.takeIf { it.isNotEmpty() }
-                ?: bundle.personalizedForYouRail,
+        val excluded = current.hiddenMediaKeys + current.titleReactions
+            .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
+            .keys
+        val mergedOverlayByw = overlay?.becauseYouWatchedGroups
+            ?.mapNotNull { g ->
+                val kept = g.items.filterNot { matchesExcludedKeys(it, excluded) }
+                if (kept.isEmpty()) null else g.copy(items = kept)
+            }
+            ?.takeIf { it.isNotEmpty() }
+            ?: bundle.becauseYouWatchedGroups
+        val mergedOverlayPicked = overlay?.personalizedForYouCompat(excluded)
+            ?.takeIf { it.isNotEmpty() }
+            ?: bundle.personalizedForYouRail
+        val mergedOverlayRecent = overlay?.recentlyAdded
+            ?.filterNot { matchesExcludedKeys(it, excluded) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: bundle.recentlyAddedRail
+        val mergedSurprise = overlay?.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excluded) }
+            ?: bundle.surprisePick
+        val updated = current.copy(
+            becauseYouWatchedGroups = mergedOverlayByw,
+            personalizedForYouRail = mergedOverlayPicked,
             isPersonalizationActive = bundle.isPersonalizationActive,
-            recentlyAddedRail = overlay?.recentlyAdded?.takeIf { it.isNotEmpty() }
-                ?: bundle.recentlyAddedRail,
+            recentlyAddedRail = mergedOverlayRecent,
             personalizedSections = bundle.personalizedSections,
             availableLanguages = bundle.availableLanguages,
-            surprisePick = overlay?.surprisePick ?: bundle.surprisePick
+            surprisePick = mergedSurprise
         )
+        return if (excluded.isEmpty()) updated else excludeKeysFromDiscoveryState(excluded, updated)
     }
+
+    private fun com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay.personalizedForYouCompat(
+        excluded: Set<String>
+    ): List<PersonalizedTitleRecommendation> =
+        if (excluded.isEmpty()) pickedForYou else pickedForYou.filterNot { matchesExcludedKeys(it.item, excluded) }
 
     private fun scheduleCloudOverlayRefresh(
         candidatePool: List<MovieTitleSummary>,
@@ -1967,8 +2050,13 @@ class MoviesHomeViewModel(
     ) {
         val coordinator = hybridRecommendationCoordinator ?: return
         if (!remoteExperienceIntelligenceEnabled || candidatePool.isEmpty()) return
+        val candidateIds = candidatePool.map { it.compositeId }
+        if (cloudDiscoveryJob?.isActive == true && !applyLiveToActive && activeCloudCandidateIds == candidateIds) {
+            return
+        }
         val watchlistSnapshot = effectiveWatchlist()
         val capturedFeed = _uiState.value.feed
+        activeCloudCandidateIds = candidateIds
         cloudDiscoveryJob?.cancel()
         cloudDiscoveryJob = viewModelScope.launch {
             val cloudOverlay = runCatching {
@@ -1991,22 +2079,39 @@ class MoviesHomeViewModel(
                 !hasEstablishedSessionFeed ||
                 pendingExplicitRefreshApply
 
+            val excludedNow = currentSnapshot.hiddenMediaKeys + currentSnapshot.titleReactions
+                .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
+                .keys
+
             if (shouldApplyDirectly) {
                 _uiState.update { current ->
-                    current.copy(
-                        becauseYouWatchedGroups = cloudOverlay.becauseYouWatchedGroups.takeIf { it.isNotEmpty() }
+                    val filteredByw = cloudOverlay.becauseYouWatchedGroups.mapNotNull { g ->
+                        val kept = g.items.filterNot { matchesExcludedKeys(it, excludedNow) }
+                        if (kept.isEmpty()) null else g.copy(items = kept)
+                    }
+                    val filteredPicked = cloudOverlay.personalizedForYouCompat(excludedNow)
+                    val filteredRecent = cloudOverlay.recentlyAdded.filterNot { matchesExcludedKeys(it, excludedNow) }
+                    val filteredSurprise = cloudOverlay.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excludedNow) }
+                    val merged = current.copy(
+                        becauseYouWatchedGroups = filteredByw.takeIf { it.isNotEmpty() }
                             ?: current.becauseYouWatchedGroups,
-                        personalizedForYouRail = cloudOverlay.pickedForYou.takeIf { it.isNotEmpty() }
+                        personalizedForYouRail = filteredPicked.takeIf { it.isNotEmpty() }
                             ?: current.personalizedForYouRail,
-                        recentlyAddedRail = cloudOverlay.recentlyAdded.takeIf { it.isNotEmpty() }
+                        recentlyAddedRail = filteredRecent.takeIf { it.isNotEmpty() }
                             ?: current.recentlyAddedRail,
-                        surprisePick = cloudOverlay.surprisePick ?: current.surprisePick
+                        surprisePick = filteredSurprise ?: current.surprisePick
                     )
+                    if (excludedNow.isEmpty()) merged else excludeKeysFromDiscoveryState(excludedNow, merged)
                 }
                 syncSectionFlowsFromUiState()
             } else {
                 val base = pendingSessionSnapshot ?: lastComputedBundle?.let { bundle ->
-                    buildStagedSnapshot(bundle = bundle, overlay = null)
+                    buildStagedSnapshot(
+                        bundle = bundle,
+                        overlay = null,
+                        feed = currentSnapshot.feed,
+                        topRatedRail = null
+                    )
                 } ?: StagedSessionSnapshot(
                     signature = lastPublishedDiscoverySignature ?: 0L,
                     candidatePool = candidatePool,
@@ -2016,20 +2121,27 @@ class MoviesHomeViewModel(
                     recentlyAddedRail = currentSnapshot.recentlyAddedRail,
                     personalizedSections = currentSnapshot.personalizedSections,
                     availableLanguages = currentSnapshot.availableLanguages,
-                    surprisePick = currentSnapshot.surprisePick
+                    surprisePick = currentSnapshot.surprisePick,
+                    feed = currentSnapshot.feed,
+                    topRatedRail = null
                 )
+                val filteredByw = cloudOverlay.becauseYouWatchedGroups.mapNotNull { g ->
+                    val kept = g.items.filterNot { matchesExcludedKeys(it, excludedNow) }
+                    if (kept.isEmpty()) null else g.copy(items = kept)
+                }
+                val filteredPicked = cloudOverlay.personalizedForYouCompat(excludedNow)
+                val filteredRecent = cloudOverlay.recentlyAdded.filterNot { matchesExcludedKeys(it, excludedNow) }
+                val filteredSurprise = cloudOverlay.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excludedNow) }
                 pendingSessionSnapshot = base.copy(
-                    becauseYouWatchedGroups = cloudOverlay.becauseYouWatchedGroups.takeIf { it.isNotEmpty() }
+                    becauseYouWatchedGroups = filteredByw.takeIf { it.isNotEmpty() }
                         ?: base.becauseYouWatchedGroups,
-                    personalizedForYouRail = cloudOverlay.pickedForYou.takeIf { it.isNotEmpty() }
+                    personalizedForYouRail = filteredPicked.takeIf { it.isNotEmpty() }
                         ?: base.personalizedForYouRail,
-                    recentlyAddedRail = cloudOverlay.recentlyAdded.takeIf { it.isNotEmpty() }
+                    recentlyAddedRail = filteredRecent.takeIf { it.isNotEmpty() }
                         ?: base.recentlyAddedRail,
-                    surprisePick = cloudOverlay.surprisePick ?: base.surprisePick
+                    surprisePick = filteredSurprise ?: base.surprisePick,
+                    hasCloudOverlay = true
                 )
-                val excludedNow = currentSnapshot.hiddenMediaKeys + currentSnapshot.titleReactions
-                    .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
-                    .keys
                 excludeKeysFromStagedSnapshot(excludedNow)
                 _hasPendingSessionRefresh.value = true
             }
@@ -2072,10 +2184,24 @@ class MoviesHomeViewModel(
                     scheduleDiscoveryRecompute(immediate = false)
                     return@launch
                 }
-                pendingSessionSnapshot = buildStagedSnapshot(
+                val prevStaged = pendingSessionSnapshot
+                val rebuilt = buildStagedSnapshot(
                     bundle = bundle,
-                    overlay = cachedOverlay
+                    overlay = cachedOverlay,
+                    feed = prevStaged?.feed ?: snapshot.feed,
+                    topRatedRail = prevStaged?.topRatedRail
                 )
+                pendingSessionSnapshot = if (cachedOverlay == null && prevStaged?.hasCloudOverlay == true) {
+                    rebuilt.copy(
+                        becauseYouWatchedGroups = prevStaged.becauseYouWatchedGroups,
+                        personalizedForYouRail = prevStaged.personalizedForYouRail,
+                        recentlyAddedRail = prevStaged.recentlyAddedRail,
+                        surprisePick = prevStaged.surprisePick ?: rebuilt.surprisePick,
+                        hasCloudOverlay = true
+                    )
+                } else {
+                    rebuilt
+                }
                 val excludedNow = _uiState.value.hiddenMediaKeys + _uiState.value.titleReactions
                     .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
                     .keys
@@ -2104,8 +2230,10 @@ class MoviesHomeViewModel(
                 }
                 return@launch
             }
-            pendingSessionSnapshot = null
-            _hasPendingSessionRefresh.value = false
+            if (pendingSessionSnapshot?.hasCloudOverlay != true || pendingExplicitRefreshApply) {
+                pendingSessionSnapshot = null
+                _hasPendingSessionRefresh.value = false
+            }
             syncSectionFlowsFromUiState()
             scheduleCloudOverlayRefresh(
                 candidatePool = bundle.candidatePool,

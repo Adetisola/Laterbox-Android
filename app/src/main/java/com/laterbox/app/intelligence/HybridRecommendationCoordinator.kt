@@ -4,6 +4,7 @@ import com.laterbox.app.data.local.dao.IntelligenceDao
 import com.laterbox.app.data.local.entity.CachedRecommendationEntity
 import com.laterbox.app.data.local.entity.MediaContentProfileEntity
 import com.laterbox.app.data.preferences.UserPreferencesRepository
+import com.laterbox.app.movies.data.local.dao.MoviesDao
 import com.laterbox.app.movies.domain.model.BecauseYouWatchedGroup
 import com.laterbox.app.movies.domain.model.MediaDetails
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
@@ -38,13 +39,16 @@ class HybridRecommendationCoordinator(
     private val eiClient: LaterboxEiClient,
     private val isNetworkAvailable: () -> Boolean = { true },
     private val isEiEnabled: () -> Boolean = { true },
-    private val nowMs: () -> Long = { System.currentTimeMillis() }
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val moviesDao: MoviesDao? = null
 ) {
 
     suspend fun getCachedOverlayIfValid(
         candidatePool: List<MovieTitleSummary>,
         hiddenMediaKeys: Set<String>,
-        watchHistory: List<WatchHistoryItem>
+        watchHistory: List<WatchHistoryItem>,
+        watchlist: List<MovieTitleSummary> = emptyList(),
+        sessionExposureCounts: Map<String, Int> = emptyMap()
     ): HybridHomeDiscoveryOverlay? = withContext(Dispatchers.IO) {
         if (candidatePool.isEmpty()) return@withContext null
         val scope = runCatching { userPreferencesRepository.userPreferencesFlow.first().accountScope }
@@ -73,11 +77,16 @@ class HybridRecommendationCoordinator(
             return@withContext null
         }
 
+        val mutedKeys = loadMutedSeriesKeys()
         val currentIdentity = computeCacheIdentityHash(
             accountScope = scope,
             surfaceKey = SURFACE_MOVIES_HOME,
             candidatePool = candidatePool,
             hiddenMediaKeys = hiddenMediaKeys,
+            watchHistory = watchHistory,
+            watchlist = watchlist,
+            mutedKeys = mutedKeys,
+            sessionExposureCounts = sessionExposureCounts,
             cloudProfileVersion = currentCloudVersion
         )
         if (storedIdentity != currentIdentity) return@withContext null
@@ -110,13 +119,14 @@ class HybridRecommendationCoordinator(
             .distinct()
             .take(120)
         val watchlistKeys = watchlist.map { it.stableMediaKey }.distinct().take(120)
+        val mutedKeys = loadMutedSeriesKeys()
 
         val result = eiClient.getRecommendations(
             candidates = candidatesPayload,
             watchHistoryKeys = watchHistoryKeys,
             watchlistKeys = watchlistKeys,
             hiddenKeys = hiddenMediaKeys.toList(),
-            mutedKeys = emptyList(),
+            mutedKeys = mutedKeys,
             sessionExposureCounts = sessionExposureCounts,
             surfaceKey = "movies_home",
             useCloudModels = true,
@@ -148,6 +158,10 @@ class HybridRecommendationCoordinator(
                 surfaceKey = SURFACE_MOVIES_HOME,
                 candidatePool = candidatePool,
                 hiddenMediaKeys = hiddenMediaKeys,
+                watchHistory = watchHistory,
+                watchlist = watchlist,
+                mutedKeys = mutedKeys,
+                sessionExposureCounts = sessionExposureCounts,
                 cloudProfileVersion = cloudProfileVersion
             )
             val wrappedJson = JSONObject().apply {
@@ -170,6 +184,16 @@ class HybridRecommendationCoordinator(
 
         mapDtoToOverlay(dto, candidatePool, hiddenMediaKeys, watchHistory, fromCache = false)
     }
+
+    private suspend fun loadMutedSeriesKeys(): List<String> = runCatching {
+        moviesDao?.getAllSeriesPreferencesSnapshot()
+            .orEmpty()
+            .filter { it.remindersMuted }
+            .map { it.mediaKey }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+    }.getOrDefault(emptyList())
 
     suspend fun enrichSingleMediaIfNeeded(
         summary: MovieTitleSummary,
@@ -211,25 +235,59 @@ class HybridRecommendationCoordinator(
         }
     }
 
-    private fun mapDtoToOverlay(
+    private suspend fun mapDtoToOverlay(
         dto: RecommendationV2ResponseDto,
         candidatePool: List<MovieTitleSummary>,
         hiddenMediaKeys: Set<String>,
         watchHistory: List<WatchHistoryItem>,
         fromCache: Boolean
     ): HybridHomeDiscoveryOverlay? {
+        val feedback = runCatching { intelligenceDao.getAllTitleFeedbackSnapshot() }.getOrDefault(emptyList())
+        val dislikedKeys = buildSet {
+            feedback.forEach { fb ->
+                if (fb.reaction.equals("DISLIKE", ignoreCase = true)) {
+                    add(fb.mediaKey)
+                    add(fb.compositeId)
+                    fb.canonicalId?.takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+        }
+        val likedAnchorKeys = buildSet {
+            feedback.forEach { fb ->
+                if (fb.reaction.equals("LIKE", ignoreCase = true)) {
+                    add(fb.mediaKey)
+                    fb.canonicalId?.takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+        }
+        val allExcluded = hiddenMediaKeys + dislikedKeys
+        val validWatchedHistory = watchHistory.filter { !it.isTrailer && !it.isHiddenTitle }
+        val watchedKeys = buildSet {
+            validWatchedHistory.forEach { w ->
+                add(w.stableMediaKey)
+                add(w.compositeId)
+                w.canonicalId?.takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
+        val validAnchorKeys = (watchedKeys + likedAnchorKeys) - allExcluded
+
         val lookup = LinkedHashMap<String, MovieTitleSummary>(candidatePool.size * 3)
         for (item in candidatePool) {
-            if (item.stableMediaKey in hiddenMediaKeys || item.compositeId in hiddenMediaKeys) continue
+            if (item.stableMediaKey in allExcluded ||
+                item.compositeId in allExcluded ||
+                (!item.canonicalId.isNullOrBlank() && item.canonicalId in allExcluded)
+            ) {
+                continue
+            }
             lookup.putIfAbsent(item.stableMediaKey, item)
             lookup.putIfAbsent(item.compositeId, item)
             item.canonicalId?.takeIf { it.isNotBlank() }?.let { lookup.putIfAbsent(it, item) }
         }
         if (lookup.isEmpty()) return null
 
-        val historyKindByKey = watchHistory.associate { it.stableMediaKey to it.kind }
+        val historyKindByKey = validWatchedHistory.associate { it.stableMediaKey to it.kind }
 
-        val pickedForYou = dto.pickedForYou.mapNotNull { rec ->
+        val rawPicked = dto.pickedForYou.mapNotNull { rec ->
             val summary = lookup[rec.mediaKey] ?: return@mapNotNull null
             val rationale = rec.internalReason.ifBlank {
                 rec.matchedDimensions.firstOrNull()?.let { "Matches $it" } ?: "Recommended for you"
@@ -240,9 +298,40 @@ class HybridRecommendationCoordinator(
                 rationale = rationale
             )
         }
+        val unwatchedPicked = rawPicked.filterNot { rec ->
+            rec.item.stableMediaKey in watchedKeys ||
+                rec.item.compositeId in watchedKeys ||
+                (!rec.item.canonicalId.isNullOrBlank() && rec.item.canonicalId in watchedKeys)
+        }
+        val filteredPicked = if (unwatchedPicked.size >= 4 || rawPicked.size == unwatchedPicked.size) {
+            unwatchedPicked
+        } else {
+            rawPicked
+        }
+        // Guard against partial/corrupted cloud overlays that lost most items during validation
+        val pickedForYou = if (dto.pickedForYou.size >= 3 && filteredPicked.size < 2) {
+            emptyList()
+        } else {
+            filteredPicked
+        }
 
         val bywGroups = dto.becauseYouWatchedGroups.mapNotNull { g ->
-            val items = g.items.mapNotNull { r -> lookup[r.mediaKey] }.distinctBy { it.compositeId }
+            val anchorKey = g.anchorMediaKey.trim()
+            if (anchorKey.isNotBlank() && validAnchorKeys.isNotEmpty() && anchorKey !in validAnchorKeys) {
+                return@mapNotNull null
+            }
+            val items = g.items
+                .mapNotNull { r -> lookup[r.mediaKey] }
+                .filterNot { item ->
+                    item.stableMediaKey == anchorKey ||
+                        item.compositeId == anchorKey ||
+                        item.stableMediaKey in watchedKeys ||
+                        item.compositeId in watchedKeys ||
+                        item.stableMediaKey in allExcluded ||
+                        item.compositeId in allExcluded
+                }
+                .distinctBy { it.compositeId }
+            if (g.items.size >= 3 && items.size < 2) return@mapNotNull null
             if (items.isEmpty()) return@mapNotNull null
             val rationales = buildMap {
                 for (r in g.items) {
@@ -270,7 +359,9 @@ class HybridRecommendationCoordinator(
             )
         }
 
-        val recent = dto.recentlyAdded.mapNotNull { r -> lookup[r.mediaKey] }
+        val recent = dto.recentlyAdded.mapNotNull { r -> lookup[r.mediaKey] }.let { mapped ->
+            if (dto.recentlyAdded.size >= 3 && mapped.size < 2) emptyList() else mapped
+        }
 
         if (pickedForYou.isEmpty() && bywGroups.isEmpty() && surprise == null && recent.isEmpty()) {
             return null
@@ -292,6 +383,10 @@ class HybridRecommendationCoordinator(
         surfaceKey: String,
         candidatePool: List<MovieTitleSummary>,
         hiddenMediaKeys: Set<String>,
+        watchHistory: List<WatchHistoryItem>,
+        watchlist: List<MovieTitleSummary>,
+        mutedKeys: List<String>,
+        sessionExposureCounts: Map<String, Int>,
         cloudProfileVersion: Int
     ): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -333,9 +428,58 @@ class HybridRecommendationCoordinator(
                 feedStr("cue:${cue.eventId}:${cue.targetKey}:${cue.topicsCsv}:${cue.strength}:${cue.createdAtMs}")
             }
 
-        candidatePool.take(120).forEach { item ->
-            feedStr("cand:${item.compositeId}:${item.stableMediaKey}:${item.releaseDate.orEmpty()}:${item.addedAtMs ?: 0L}:${item.genres.joinToString(",")}")
-        }
+        val allRecentSignals = runCatching {
+            intelligenceDao.getRecentSignalsSnapshot(limit = 60)
+        }.getOrDefault(emptyList())
+        allRecentSignals
+            .filter { !it.isMediaCue && it.surfaceScope != com.laterbox.app.data.local.entity.IntelligenceSurfaceScope.LIBRARY.name }
+            .sortedBy { it.eventId }
+            .forEach { sig ->
+                feedStr("sig:${sig.eventId}:${sig.signalType}:${sig.targetKey}:${sig.strength}:${sig.createdAtMs}")
+            }
+
+        watchHistory
+            .filter { !it.isTrailer && !it.isHiddenTitle }
+            .sortedBy { it.historyKey }
+            .take(120)
+            .forEach { wh ->
+                feedStr("wh:${wh.historyKey}:${wh.stableMediaKey}:${wh.lastWatchedAt}:${wh.isCompleted}")
+            }
+
+        watchlist
+            .map { it.stableMediaKey }
+            .distinct()
+            .sorted()
+            .take(120)
+            .forEach { wk ->
+                feedStr("wl:$wk")
+            }
+
+        mutedKeys
+            .distinct()
+            .sorted()
+            .forEach { mk ->
+                feedStr("mute:$mk")
+            }
+
+        sessionExposureCounts.entries
+            .sortedBy { it.key }
+            .forEach { (k, count) ->
+                feedStr("exp:$k:$count")
+            }
+
+        candidatePool
+            .take(120)
+            .sortedWith(compareBy<MovieTitleSummary> { it.stableMediaKey }.thenBy { it.compositeId })
+            .forEach { item ->
+                val genresNorm = item.genres.map { it.trim() }.sorted().joinToString(",")
+                val descHash = item.summary?.trim()?.hashCode() ?: 0
+                feedStr(
+                    "cand:${item.compositeId}:${item.stableMediaKey}:${item.kind.wireValue}:" +
+                        "${item.title}:${item.releaseDate.orEmpty()}:${item.addedAtMs ?: 0L}:" +
+                        "${item.durationMinutes ?: 0}:${item.country.orEmpty()}:${item.language.orEmpty()}:$genresNorm:$descHash"
+                )
+            }
 
         hiddenMediaKeys.sorted().forEach { hk ->
             feedStr("hide:$hk")
@@ -356,7 +500,7 @@ class HybridRecommendationCoordinator(
         private const val CACHE_TTL_MS = 4L * 60L * 60L * 1000L
         private const val MEDIA_PROFILE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         private const val SURFACE_MOVIES_HOME = "movies_home"
-        private const val CACHE_IDENTITY_SCHEMA_VERSION = 3
+        private const val CACHE_IDENTITY_SCHEMA_VERSION = 4
         private const val KEY_CACHE_SCHEMA_VERSION = "_cacheSchemaVersion"
         private const val KEY_CACHE_IDENTITY_HASH = "_cacheIdentityHash"
         private const val KEY_CACHE_CLOUD_PROFILE_VER = "_cacheCloudProfileVersion"

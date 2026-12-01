@@ -935,6 +935,7 @@ class MoviesCatalogueViewModel(
                         it.copy(
                             isLoading = false,
                             isLoadingMore = false,
+                            movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
                             errorMessage = err.message?.takeIf { m -> m.isNotBlank() }
                                 ?: "Unable to load catalogue results.",
                             activeProviderNotice = null

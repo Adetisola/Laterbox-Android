@@ -611,6 +611,8 @@ class MoviesRepositoryImpl(
         country: String?,
         year: String?
     ): Result<CataloguePage> = withContext(ioDispatcher) {
+        val reportFailureToGlobalAvailability =
+            kotlin.coroutines.coroutineContext[com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting.Key] == null
         if (isDebugSampleFixturesEnabled()) {
             return@withContext when (kind) {
                 MediaKind.MOVIE, MediaKind.TV_SERIES, MediaKind.SHORT_DRAMA ->
@@ -646,7 +648,9 @@ class MoviesRepositoryImpl(
                 failureCategory = MovieBoxFailureCategory.REMOTE_DISABLED,
                 diagnosticReason = "catalogue:provider_moviebox_enabled=false"
             )
-            recordPrimaryFallback("catalogue:${kind?.name?.lowercase(Locale.US) ?: "all"}", disabledErr, screenId = "catalogue")
+            if (reportFailureToGlobalAvailability) {
+                recordPrimaryFallback("catalogue:${kind?.name?.lowercase(Locale.US) ?: "all"}", disabledErr, screenId = "catalogue")
+            }
             return@withContext Result.failure(disabledErr)
         }
 
@@ -723,7 +727,9 @@ class MoviesRepositoryImpl(
         }
         val mbFailure = mbResult.exceptionOrNull()
             ?: IllegalStateException("Catalogue request failed")
-        recordPrimaryFallback("catalogue:${kind?.name?.lowercase(Locale.US) ?: "all"}", mbFailure, screenId = "catalogue")
+        if (reportFailureToGlobalAvailability) {
+            recordPrimaryFallback("catalogue:${kind?.name?.lowercase(Locale.US) ?: "all"}", mbFailure, screenId = "catalogue")
+        }
         Result.failure(mbFailure)
     }
 

@@ -588,7 +588,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 val cfg = remoteConfigManager.currentConfig
                 !cfg.maintenance.isOnlineServicesPaused &&
                     cfg.isFeatureEnabled(com.laterbox.app.ai.RemoteCapabilities.KEY_EXPERIENCE_INTELLIGENCE)
-            }
+            },
+            moviesDao = database.moviesDao()
         )
     }
 

@@ -44,6 +44,11 @@ data class CachedHomeFeedSnapshot(
 
 private val DEFAULT_UNSET_AVAILABILITY = MutableStateFlow(MovieBoxAvailabilityState())
 
+object SuppressGlobalOutageReporting :
+    kotlin.coroutines.AbstractCoroutineContextElement(SuppressGlobalOutageReporting.Key) {
+    object Key : kotlin.coroutines.CoroutineContext.Key<SuppressGlobalOutageReporting>
+}
+
 interface MoviesRepository {
     val movieBoxAvailability: StateFlow<MovieBoxAvailabilityState>
         get() = DEFAULT_UNSET_AVAILABILITY

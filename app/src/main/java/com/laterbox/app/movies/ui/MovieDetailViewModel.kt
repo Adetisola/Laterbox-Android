@@ -628,13 +628,15 @@ class MovieDetailViewModel(
                         val hasOfflineForTitle = current.offlineMatches.any { match ->
                             match.sourceRef.startsWith("${providerId.trim()}|${titleId.trim()}|")
                         }
-                        val isGlobalOutage = moviesRepository.movieBoxAvailability.value.status == MovieBoxAvailabilityStatus.UNAVAILABLE
+                        val latestAvailability = moviesRepository.movieBoxAvailability.value
+                        val isGlobalOutage = latestAvailability.status == MovieBoxAvailabilityStatus.UNAVAILABLE
                         val keepExistingDetails = current.details != null &&
                             (!isGlobalOutage || cachedFast != null || hasOfflineForTitle)
                         if (keepExistingDetails) {
                             current.copy(
                                 isLoading = false,
                                 isRefreshingDetails = false,
+                                movieBoxAvailability = latestAvailability,
                                 actionErrorMessage = errText
                             )
                         } else {
@@ -642,6 +644,7 @@ class MovieDetailViewModel(
                                 isLoading = false,
                                 isRefreshingDetails = false,
                                 details = null,
+                                movieBoxAvailability = latestAvailability,
                                 errorMessage = errText
                             )
                         }
