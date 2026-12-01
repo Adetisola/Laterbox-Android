@@ -1477,6 +1477,8 @@ fun LaterboxApp(
                                 onHideTitle = moviesHomeViewModel::hideTitle,
                                 onAddToCollection = moviesHomeViewModel::addToCollection,
                                 onCreateAndAddToCollection = moviesHomeViewModel::createAndAddToCollection,
+                                observeMemberCollectionIds = moviesHomeViewModel::observeCollectionIdsForTitle,
+                                onToggleCollectionMembership = moviesHomeViewModel::toggleCollectionMembership,
                                 onRestartContinueWatching = moviesHomeViewModel::restartFromBeginning,
                                 onRemoveContinueWatching = moviesHomeViewModel::removeFromContinueWatching,
                                 onMarkContinueWatchingWatched = moviesHomeViewModel::markHistoryEntryWatched,
@@ -1579,6 +1581,8 @@ fun LaterboxApp(
                                 onHideTitle = moviesHomeViewModel::hideTitle,
                                 onAddToCollection = moviesHomeViewModel::addToCollection,
                                 onCreateAndAddToCollection = moviesHomeViewModel::createAndAddToCollection,
+                                observeMemberCollectionIds = moviesHomeViewModel::observeCollectionIdsForTitle,
+                                onToggleCollectionMembership = moviesHomeViewModel::toggleCollectionMembership,
                                 titleReactions = watchlistUiState.titleReactions,
                                 onSetTitleReaction = moviesHomeViewModel::setTitleReaction
                             )
@@ -1697,6 +1701,8 @@ fun LaterboxApp(
                                 onHideTitle = moviesCatalogueViewModel::hideTitle,
                                 onAddToCollection = moviesCatalogueViewModel::addToCollection,
                                 onCreateAndAddToCollection = moviesCatalogueViewModel::createAndAddToCollection,
+                                observeMemberCollectionIds = moviesCatalogueViewModel::observeCollectionIdsForTitle,
+                                onToggleCollectionMembership = moviesCatalogueViewModel::toggleCollectionMembership,
                                 onSetTitleReaction = moviesCatalogueViewModel::setTitleReaction,
                                 onClearActionFeedback = moviesCatalogueViewModel::clearActionFeedback,
                                 autoFocusSearch = focusSearch

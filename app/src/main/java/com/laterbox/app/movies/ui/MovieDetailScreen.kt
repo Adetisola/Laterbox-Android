@@ -289,77 +289,14 @@ fun MovieDetailScreen(
     }
 
     if (showCollectionDialog && uiState.details != null) {
-        AlertDialog(
-            onDismissRequest = { showCollectionDialog = false },
-            containerColor = colors.surfaceElevated,
-            modifier = Modifier.testTag("detail_collection_dialog"),
-            title = {
-                Text("Save to Collection", style = typography.sheetTitle, color = colors.textPrimary)
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (uiState.collections.isEmpty()) {
-                        Text(
-                            text = "No collections yet. Create one below.",
-                            style = typography.bodySecondary,
-                            color = colors.textSecondary
-                        )
-                    } else {
-                        uiState.collections.forEach { col ->
-                            val isMember = col.id in uiState.memberCollectionIds
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onToggleCollectionMembership(col.id) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = isMember,
-                                    onCheckedChange = { onToggleCollectionMembership(col.id) }
-                                )
-                                Text(
-                                    text = col.name,
-                                    style = typography.uiLabel,
-                                    color = colors.textPrimary
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = newCollectionNameDraft,
-                        onValueChange = { newCollectionNameDraft = it },
-                        label = { Text("New collection name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = {
-                            val clean = newCollectionNameDraft.trim()
-                            if (clean.isNotEmpty()) {
-                                onCreateAndAddToCollection(clean)
-                                newCollectionNameDraft = ""
-                            }
-                        },
-                        enabled = newCollectionNameDraft.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Create & Add")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCollectionDialog = false }) {
-                    Text("Done", color = colors.accentPrimary)
-                }
-            }
+        MovieCollectionPickerBottomSheet(
+            title = uiState.details.summary.title,
+            collections = uiState.collections,
+            memberCollectionIds = uiState.memberCollectionIds,
+            onSelectCollection = onToggleCollectionMembership,
+            onCreateAndAddCollection = onCreateAndAddToCollection,
+            onDismiss = { showCollectionDialog = false },
+            sheetTestTag = "detail_collection_dialog"
         )
     }
 

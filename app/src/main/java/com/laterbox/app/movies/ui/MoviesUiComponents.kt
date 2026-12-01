@@ -880,60 +880,101 @@ fun ContinueWatchingCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MovieCollectionPickerDialog(
+fun MovieCollectionPickerBottomSheet(
     title: String,
     collections: List<Collection>,
     memberCollectionIds: Set<Long> = emptySet(),
     onSelectCollection: (Long) -> Unit,
     onCreateAndAddCollection: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    sheetTestTag: String = "movie_collection_picker_dialog"
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
+    val maxSheetHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.72f).dp
+        .coerceIn(320.dp, 580.dp)
     var newName by remember { mutableStateOf("") }
+    var isCreating by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    LaunchedEffect(collections.size) {
+        isCreating = false
+    }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.surfaceElevated,
-        modifier = Modifier.testTag("movie_collection_picker_dialog"),
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Add to Collection", style = typography.sheetTitle, color = colors.textPrimary)
-                Text(
-                    text = title,
-                    style = typography.metaText,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier.testTag(sheetTestTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (collections.isEmpty()) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = "No collections yet. Create one below.",
-                        style = typography.bodySecondary,
-                        color = colors.textSecondary
+                        text = "Save to Collection",
+                        style = typography.sheetTitle,
+                        color = colors.textPrimary
                     )
-                } else {
-                    collections.forEach { col ->
+                    Text(
+                        text = title,
+                        style = typography.metaText,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Done", color = colors.accentPrimary)
+                }
+            }
+
+            if (collections.isEmpty()) {
+                Text(
+                    text = "No collections yet. Create your first one below.",
+                    style = typography.bodySecondary,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .testTag("movie_collection_picker_list"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(collections, key = { it.id }) { col ->
                         val isMember = col.id in memberCollectionIds
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
+                                .testTag("collection_picker_item_${col.id}")
                                 .clickable { onSelectCollection(col.id) }
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Checkbox(
+                                checked = isMember,
+                                onCheckedChange = null
+                            )
                             Icon(
                                 painter = painterResource(
                                     if (isMember) LaterboxIcons.Check else LaterboxIcons.Folder
@@ -946,39 +987,65 @@ fun MovieCollectionPickerDialog(
                                 text = col.name,
                                 style = typography.uiLabel,
                                 color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
+            }
+
+            HorizontalDivider(color = colors.borderSubtle)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
                     label = { Text("New collection name") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.weight(1f)
                 )
                 Button(
                     onClick = {
                         val clean = newName.trim()
-                        if (clean.isNotEmpty()) {
+                        if (clean.isNotEmpty() && !isCreating) {
+                            isCreating = true
                             onCreateAndAddCollection(clean)
                             newName = ""
                         }
                     },
-                    enabled = newName.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
-                    modifier = Modifier.fillMaxWidth()
+                    enabled = newName.isNotBlank() && !isCreating,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary)
                 ) {
-                    Text("Create & Add")
+                    Text("Create")
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Done", color = colors.accentPrimary)
-            }
         }
+    }
+}
+
+@Composable
+fun MovieCollectionPickerDialog(
+    title: String,
+    collections: List<Collection>,
+    memberCollectionIds: Set<Long> = emptySet(),
+    onSelectCollection: (Long) -> Unit,
+    onCreateAndAddCollection: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    MovieCollectionPickerBottomSheet(
+        title = title,
+        collections = collections,
+        memberCollectionIds = memberCollectionIds,
+        onSelectCollection = onSelectCollection,
+        onCreateAndAddCollection = onCreateAndAddCollection,
+        onDismiss = onDismiss,
+        sheetTestTag = "movie_collection_picker_dialog"
     )
 }
 

@@ -178,7 +178,7 @@ class MoviesCatalogueViewModel(
         }
         if (collectionRepository != null) {
             viewModelScope.launch {
-                collectionRepository.collections.collect { cols ->
+                collectionRepository.collectionsSortedByRecency.collect { cols ->
                     _uiState.update { it.copy(collections = cols) }
                 }
             }
@@ -715,9 +715,32 @@ class MoviesCatalogueViewModel(
         }
     }
 
+    fun observeCollectionIdsForTitle(item: MovieTitleSummary): kotlinx.coroutines.flow.Flow<Set<Long>> =
+        moviesRepository.observeCollectionIdsForMedia(item.providerId, item.id)
+            .let { flow -> kotlinx.coroutines.flow.flow { flow.collect { emit(it.toSet()) } } }
+
+    fun toggleCollectionMembership(
+        item: MovieTitleSummary,
+        collectionId: Long,
+        currentlyMember: Boolean
+    ) {
+        viewModelScope.launch {
+            if (currentlyMember) {
+                moviesRepository.removeMediaFromCollection(item, collectionId)
+                _uiState.update { it.copy(actionFeedbackMessage = "Removed ${item.title} from collection") }
+            } else {
+                moviesRepository.addMediaToCollection(item, collectionId)
+                collectionRepository?.recordCollectionSelection(collectionId)
+                val colName = _uiState.value.collections.firstOrNull { it.id == collectionId }?.name ?: "collection"
+                _uiState.update { it.copy(actionFeedbackMessage = "Added ${item.title} to $colName") }
+            }
+        }
+    }
+
     fun addToCollection(item: MovieTitleSummary, collectionId: Long) {
         viewModelScope.launch {
             moviesRepository.addMediaToCollection(item, collectionId)
+            collectionRepository?.recordCollectionSelection(collectionId)
             val colName = _uiState.value.collections.firstOrNull { it.id == collectionId }?.name ?: "collection"
             _uiState.update { it.copy(actionFeedbackMessage = "Added ${item.title} to $colName") }
         }

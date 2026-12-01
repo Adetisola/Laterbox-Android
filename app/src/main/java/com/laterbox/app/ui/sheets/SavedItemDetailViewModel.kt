@@ -116,7 +116,7 @@ class SavedItemDetailViewModel(
                 isSaving = saving
             )
         },
-        collectionRepository.collections,
+        collectionRepository.collectionsSortedByRecency,
         _assets,
         _tasks,
         combine(_inspectionResult, _isInspecting, suggestionContextFlow) { res, inspecting, sCtx ->
@@ -195,6 +195,9 @@ class SavedItemDetailViewModel(
         _selectedCollectionIds.value = currentIds
         viewModelScope.launch {
             linkRepository.toggleLinkCollection(link.id, collectionId)
+            if (willHave) {
+                collectionRepository.recordCollectionSelection(collectionId)
+            }
             val updatedNames = if (willHave) {
                 val col = collectionRepository.getCollectionById(collectionId).first()
                 if (col != null) link.collectionNames + col.name else link.collectionNames

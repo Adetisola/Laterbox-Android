@@ -183,7 +183,7 @@ class MovieDetailViewModel(
         }
         collectionRepository?.let { repo ->
             viewModelScope.launch {
-                repo.collections.collect { cols ->
+                repo.collectionsSortedByRecency.collect { cols ->
                     _uiState.update { it.copy(collections = cols) }
                 }
             }
@@ -385,14 +385,15 @@ class MovieDetailViewModel(
                         isRefreshingDetails = cachedFast.isStale,
                         details = cachedFast.details,
                         selectedSeasonNumber = prefillSeason,
-                        isInWatchlist = prev.isInWatchlist,
-                        trailerMuted = prev.trailerMuted,
-                        subtitleStyle = prev.subtitleStyle,
-                        playbackPreferences = prev.playbackPreferences,
-                        collections = prev.collections,
-                        offlineMatches = prev.offlineMatches,
-                        hiddenMediaKeys = prev.hiddenMediaKeys,
-                        episodeDownloads = prev.episodeDownloads,
+                        isInWatchlist = current.isInWatchlist,
+                        trailerMuted = current.trailerMuted,
+                        subtitleStyle = current.subtitleStyle,
+                        playbackPreferences = current.playbackPreferences,
+                        collections = current.collections,
+                        memberCollectionIds = current.memberCollectionIds,
+                        offlineMatches = current.offlineMatches,
+                        hiddenMediaKeys = current.hiddenMediaKeys,
+                        episodeDownloads = current.episodeDownloads,
                         movieBoxAvailability = moviesRepository.movieBoxAvailability.value
                     )
                 }
@@ -410,14 +411,15 @@ class MovieDetailViewModel(
                         isRefreshingDetails = true,
                         details = MediaDetails(summary = cachedSummary),
                         selectedSeasonNumber = prefillSeason,
-                        isInWatchlist = prev.isInWatchlist,
-                        trailerMuted = prev.trailerMuted,
-                        subtitleStyle = prev.subtitleStyle,
-                        playbackPreferences = prev.playbackPreferences,
-                        collections = prev.collections,
-                        offlineMatches = prev.offlineMatches,
-                        hiddenMediaKeys = prev.hiddenMediaKeys,
-                        episodeDownloads = prev.episodeDownloads,
+                        isInWatchlist = current.isInWatchlist,
+                        trailerMuted = current.trailerMuted,
+                        subtitleStyle = current.subtitleStyle,
+                        playbackPreferences = current.playbackPreferences,
+                        collections = current.collections,
+                        memberCollectionIds = current.memberCollectionIds,
+                        offlineMatches = current.offlineMatches,
+                        hiddenMediaKeys = current.hiddenMediaKeys,
+                        episodeDownloads = current.episodeDownloads,
                         movieBoxAvailability = moviesRepository.movieBoxAvailability.value
                     )
                 }
@@ -433,14 +435,15 @@ class MovieDetailViewModel(
                     MovieDetailUiState(
                         isLoading = true,
                         isRefreshingDetails = true,
-                        isInWatchlist = prev.isInWatchlist,
-                        trailerMuted = prev.trailerMuted,
-                        subtitleStyle = prev.subtitleStyle,
-                        playbackPreferences = prev.playbackPreferences,
-                        collections = prev.collections,
-                        offlineMatches = prev.offlineMatches,
-                        hiddenMediaKeys = prev.hiddenMediaKeys,
-                        episodeDownloads = prev.episodeDownloads,
+                        isInWatchlist = current.isInWatchlist,
+                        trailerMuted = current.trailerMuted,
+                        subtitleStyle = current.subtitleStyle,
+                        playbackPreferences = current.playbackPreferences,
+                        collections = current.collections,
+                        memberCollectionIds = current.memberCollectionIds,
+                        offlineMatches = current.offlineMatches,
+                        hiddenMediaKeys = current.hiddenMediaKeys,
+                        episodeDownloads = current.episodeDownloads,
                         movieBoxAvailability = moviesRepository.movieBoxAvailability.value
                     )
                 }
@@ -987,6 +990,7 @@ class MovieDetailViewModel(
                 _uiState.update { it.copy(actionFeedbackMessage = "Removed from collection") }
             } else {
                 moviesRepository.addMediaToCollection(summary, collectionId)
+                collectionRepository?.recordCollectionSelection(collectionId)
                 _uiState.update { it.copy(actionFeedbackMessage = "Added to collection") }
             }
         }

@@ -670,7 +670,7 @@ class MoviesHomeViewModel(
         }
         if (collectionRepository != null) {
             viewModelScope.launch {
-                collectionRepository.collectionsWithCounts.collect { cols ->
+                collectionRepository.collectionsWithCountsSortedByRecency.collect { cols ->
                     _uiState.update { it.copy(collectionsWithCounts = cols) }
                 }
             }
@@ -1736,9 +1736,32 @@ class MoviesHomeViewModel(
         }
     }
 
+    fun observeCollectionIdsForTitle(item: MovieTitleSummary): kotlinx.coroutines.flow.Flow<Set<Long>> =
+        moviesRepository.observeCollectionIdsForMedia(item.providerId, item.id)
+            .map { it.toSet() }
+
+    fun toggleCollectionMembership(
+        item: MovieTitleSummary,
+        collectionId: Long,
+        currentlyMember: Boolean
+    ) {
+        viewModelScope.launch {
+            if (currentlyMember) {
+                moviesRepository.removeMediaFromCollection(item, collectionId)
+                _uiState.update { it.copy(actionFeedbackMessage = "Removed ${item.title} from collection") }
+            } else {
+                moviesRepository.addMediaToCollection(item, collectionId)
+                collectionRepository?.recordCollectionSelection(collectionId)
+                val colName = _uiState.value.collections.firstOrNull { it.id == collectionId }?.name ?: "collection"
+                _uiState.update { it.copy(actionFeedbackMessage = "Added ${item.title} to $colName") }
+            }
+        }
+    }
+
     fun addToCollection(item: MovieTitleSummary, collectionId: Long) {
         viewModelScope.launch {
             moviesRepository.addMediaToCollection(item, collectionId)
+            collectionRepository?.recordCollectionSelection(collectionId)
             val colName = _uiState.value.collections.firstOrNull { it.id == collectionId }?.name ?: "collection"
             _uiState.update { it.copy(actionFeedbackMessage = "Added ${item.title} to $colName") }
         }
@@ -1750,6 +1773,7 @@ class MoviesHomeViewModel(
         viewModelScope.launch {
             val id = collectionRepository.createCollection(clean)
             moviesRepository.addMediaToCollection(item, id)
+            intelligenceSignalLogger?.logCollectionCreated(id)
             _uiState.update { it.copy(actionFeedbackMessage = "Added ${item.title} to $clean") }
         }
     }

@@ -129,7 +129,7 @@ class SaveLinkViewModel(
         },
         combine(
             _previewImageUrl,
-            collectionRepository.collections,
+            collectionRepository.collectionsSortedByRecency,
             _inboxResolution,
             _isDownloadingMedia
         ) { p11, p12, p13, p14 ->
@@ -215,12 +215,18 @@ class SaveLinkViewModel(
 
     fun onToggleCollection(collectionId: Long) {
         val current = _selectedCollectionIds.value.toMutableSet()
-        if (current.contains(collectionId)) {
-            current.remove(collectionId)
-        } else {
+        val adding = !current.contains(collectionId)
+        if (adding) {
             current.add(collectionId)
+        } else {
+            current.remove(collectionId)
         }
         _selectedCollectionIds.value = current
+        if (adding) {
+            viewModelScope.launch {
+                collectionRepository.recordCollectionSelection(collectionId)
+            }
+        }
     }
 
     fun onCreateCollection(name: String) {

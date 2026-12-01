@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,8 @@ fun MoviesWatchlistScreen(
     onHideTitle: (MovieTitleSummary) -> Unit = {},
     onAddToCollection: (MovieTitleSummary, Long) -> Unit = { _, _ -> },
     onCreateAndAddToCollection: (MovieTitleSummary, String) -> Unit = { _, _ -> },
+    observeMemberCollectionIds: ((MovieTitleSummary) -> kotlinx.coroutines.flow.Flow<Set<Long>>)? = null,
+    onToggleCollectionMembership: ((MovieTitleSummary, Long, Boolean) -> Unit)? = null,
     titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
     onSetTitleReaction: (MovieTitleSummary, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
@@ -89,16 +92,23 @@ fun MoviesWatchlistScreen(
     }
 
     collectionPickerTarget?.let { target ->
-        MovieCollectionPickerDialog(
+        val memberIds by (observeMemberCollectionIds?.invoke(target) ?: remember { kotlinx.coroutines.flow.emptyFlow() })
+            .collectAsState(initial = emptySet())
+        MovieCollectionPickerBottomSheet(
             title = target.title,
             collections = collections,
+            memberCollectionIds = memberIds,
             onSelectCollection = { colId ->
-                onAddToCollection(target, colId)
-                collectionPickerTarget = null
+                val toggle = onToggleCollectionMembership
+                if (toggle != null) {
+                    toggle(target, colId, colId in memberIds)
+                } else {
+                    onAddToCollection(target, colId)
+                    collectionPickerTarget = null
+                }
             },
             onCreateAndAddCollection = { name ->
                 onCreateAndAddToCollection(target, name)
-                collectionPickerTarget = null
             },
             onDismiss = { collectionPickerTarget = null }
         )

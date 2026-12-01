@@ -8,6 +8,7 @@ import com.laterbox.app.data.local.entity.SyncTombstoneEntity
 import com.laterbox.app.domain.model.Collection
 import com.laterbox.app.domain.model.CollectionWithCount
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import org.json.JSONObject
@@ -26,8 +27,32 @@ class CollectionRepository(
         list.map { it.toDomain() }
     }
 
+    val collectionsSortedByRecency: Flow<List<Collection>> = combine(
+        collections,
+        collectionDao.observeCollectionRecency()
+    ) { cols, recency ->
+        sortCollectionsByRecencyFirst(cols, recency)
+    }.onStart { emit(emptyList()) }
+
+    val collectionsWithCountsSortedByRecency: Flow<List<CollectionWithCount>> = combine(
+        collectionsWithCounts,
+        collectionDao.observeCollectionRecency()
+    ) { cols, recency ->
+        sortCollectionsWithCountByRecencyFirst(cols, recency)
+    }
+
     fun getCollectionById(id: Long): Flow<Collection?> {
         return collectionDao.getCollectionById(id).map { it?.toDomain() }
+    }
+
+    suspend fun recordCollectionSelection(collectionId: Long) {
+        if (collectionId <= 0L) return
+        collectionDao.upsertCollectionRecency(
+            com.laterbox.app.data.local.entity.CollectionRecencyEntity(
+                collectionId = collectionId,
+                lastSelectedAtMs = nowMs()
+            )
+        )
     }
 
     suspend fun createCollection(name: String): Long {
@@ -36,6 +61,14 @@ class CollectionRepository(
         val ts = nowMs()
         val entity = CollectionEntity(name = trimmed, createdAt = ts, updatedAt = ts)
         val insertedId = collectionDao.insertCollection(entity)
+        if (insertedId > 0L) {
+            collectionDao.upsertCollectionRecency(
+                com.laterbox.app.data.local.entity.CollectionRecencyEntity(
+                    collectionId = insertedId,
+                    lastSelectedAtMs = ts
+                )
+            )
+        }
         intelligenceDao?.deleteSyncTombstone("collection", collectionEntityId(trimmed))
         return insertedId
     }
@@ -99,4 +132,30 @@ class CollectionRepository(
         ),
         itemCount = itemCount
     )
+
+    companion object {
+        fun sortCollectionsByRecencyFirst(
+            collections: List<Collection>,
+            recency: List<com.laterbox.app.data.local.entity.CollectionRecencyEntity>
+        ): List<Collection> {
+            if (collections.size <= 1 || recency.isEmpty()) return collections
+            val tsById = HashMap<Long, Long>(recency.size)
+            recency.forEach { tsById[it.collectionId] = it.lastSelectedAtMs }
+            return collections.sortedWith(
+                compareByDescending<Collection> { tsById[it.id] ?: Long.MIN_VALUE }
+            )
+        }
+
+        fun sortCollectionsWithCountByRecencyFirst(
+            collections: List<CollectionWithCount>,
+            recency: List<com.laterbox.app.data.local.entity.CollectionRecencyEntity>
+        ): List<CollectionWithCount> {
+            if (collections.size <= 1 || recency.isEmpty()) return collections
+            val tsById = HashMap<Long, Long>(recency.size)
+            recency.forEach { tsById[it.collectionId] = it.lastSelectedAtMs }
+            return collections.sortedWith(
+                compareByDescending<CollectionWithCount> { tsById[it.collection.id] ?: Long.MIN_VALUE }
+            )
+        }
+    }
 }
