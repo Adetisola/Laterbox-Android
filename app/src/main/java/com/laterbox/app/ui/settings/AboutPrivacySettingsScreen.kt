@@ -187,7 +187,7 @@ fun AboutLaterboxSection(
                 )
 
                 LaterboxSecondaryButton(
-                    text = "Open Source Licenses & Typography",
+                    text = "Open Source Licenses & Data Attribution",
                     onClick = { showLicensesDialog = true },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -397,7 +397,7 @@ fun AboutLaterboxSection(
                     )
                     Spacer(modifier = Modifier.height(spacing.xs))
                     Text(
-                        text = "Open Source Libraries:\n• AndroidX Jetpack & Compose (Apache 2.0)\n• AndroidX Media3 / ExoPlayer (Apache 2.0)\n• Room Persistence Library (Apache 2.0)\n• Coil Image Loading (Apache 2.0)\n• Jsoup HTML Parser (MIT License)\n• Kotlin & Coroutines (Apache 2.0)\n• yt-dlp (The Unlicense)\n• QuickJS (MIT License)\n• FFmpeg (LGPL / GPL)",
+                        text = "Open Source Libraries & Data Attribution:\n• AndroidX Jetpack & Compose (Apache 2.0)\n• AndroidX Media3 / ExoPlayer (Apache 2.0)\n• Room Persistence Library (Apache 2.0)\n• Coil Image Loading (Apache 2.0)\n• Jsoup HTML Parser (MIT License)\n• Kotlin & Coroutines (Apache 2.0)\n• yt-dlp (The Unlicense)\n• QuickJS (MIT License)\n• FFmpeg (LGPL / GPL)\n• Segment Timestamps: Contains data from IntroDB (introdb.app), available under the ODbL.",
                         style = typography.bodySecondary,
                         color = colors.textSecondary
                     )

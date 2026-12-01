@@ -142,12 +142,42 @@ interface MoviesRepository {
         episodeNumber: Int? = null,
         episodeLabel: String? = null
     )
+
+    suspend fun saveWatchProgressDetailed(
+        item: MovieTitleSummary,
+        positionMs: Long,
+        durationMs: Long,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        episodeLabel: String? = null,
+        isPlaybackEnded: Boolean = false,
+        cumulativeWatchedDeltaMs: Long = 0L,
+        outroStartMs: Long? = null,
+        hasPostCreditsOrPreview: Boolean = false,
+        isGenuineTick: Boolean = true
+    ) = saveWatchProgress(
+        item = item,
+        positionMs = positionMs,
+        durationMs = durationMs,
+        seasonNumber = seasonNumber,
+        episodeNumber = episodeNumber,
+        episodeLabel = episodeLabel
+    )
     suspend fun getSavedPositionMs(
         providerId: String,
         titleId: String,
         seasonNumber: Int? = null,
         episodeNumber: Int? = null
     ): Long
+
+    suspend fun fetchSegmentMarkers(
+        providerId: String,
+        titleId: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        durationMs: Long? = null,
+        imdbId: String? = null
+    ): com.laterbox.app.intelligence.model.TitleSegmentMarkers? = null
 
     fun observeViewingHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> = kotlinx.coroutines.flow.emptyFlow()
     fun observeMovieWatchHistory(limit: Int = 5_000): Flow<List<WatchHistoryItem>> = observeViewingHistory(limit)

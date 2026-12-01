@@ -1899,6 +1899,29 @@ class MoviesRepositoryImpl(
         }
     }
 
+    override suspend fun fetchSegmentMarkers(
+        providerId: String,
+        titleId: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        durationMs: Long?,
+        imdbId: String?
+    ): com.laterbox.app.intelligence.model.TitleSegmentMarkers? = withContext(ioDispatcher) {
+        val (resolvedProviderId, resolvedTitleId) = mediaResolver.resolveConcreteTarget(
+            providerId = providerId,
+            titleId = titleId,
+            preferPlayable = true
+        )
+        if (resolvedProviderId != MovieBoxProvider.PROVIDER_ID) return@withContext null
+        movieBoxProvider?.fetchSegmentMarkers(
+            titleId = resolvedTitleId,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            durationMs = durationMs,
+            imdbId = imdbId
+        )
+    }
+
     override suspend fun resolvePlayback(
         providerId: String,
         titleId: String,
@@ -2277,6 +2300,27 @@ class MoviesRepositoryImpl(
         seasonNumber: Int?,
         episodeNumber: Int?,
         episodeLabel: String?
+    ) = saveWatchProgressDetailed(
+        item = item,
+        positionMs = positionMs,
+        durationMs = durationMs,
+        seasonNumber = seasonNumber,
+        episodeNumber = episodeNumber,
+        episodeLabel = episodeLabel
+    )
+
+    override suspend fun saveWatchProgressDetailed(
+        item: MovieTitleSummary,
+        positionMs: Long,
+        durationMs: Long,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        episodeLabel: String?,
+        isPlaybackEnded: Boolean,
+        cumulativeWatchedDeltaMs: Long,
+        outroStartMs: Long?,
+        hasPostCreditsOrPreview: Boolean,
+        isGenuineTick: Boolean
     ) = withContext(ioDispatcher) {
         val baseResolved = if (item.canonicalId != null) item else mediaResolver.resolveOrRegister(item)
         val resolved = resolveCleanOfflineSummary(baseResolved, seasonNumber, episodeNumber)
@@ -2291,22 +2335,53 @@ class MoviesRepositoryImpl(
         val cleanPos = positionMs.coerceAtLeast(0L)
         val cleanDur = durationMs.coerceAtLeast(0L)
         val now = nowMs()
-        val reachedCompletion = cleanDur > 0L && (cleanPos.toFloat() / cleanDur.toFloat()) >= 0.96f
+
+        val prevState = existing?.let {
+            val parsed = com.laterbox.app.intelligence.model.PlaybackProgressState.fromWire(it.progressState)
+            if (parsed == com.laterbox.app.intelligence.model.PlaybackProgressState.NOT_STARTED && it.isCompleted) {
+                com.laterbox.app.intelligence.model.PlaybackProgressState.PLAYBACK_COMPLETED
+            } else {
+                parsed
+            }
+        } ?: com.laterbox.app.intelligence.model.PlaybackProgressState.NOT_STARTED
+
+        val classification = com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.classify(
+            com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.Input(
+                kind = resolved.kind,
+                positionMs = cleanPos,
+                durationMs = cleanDur,
+                previousState = prevState,
+                previousPositionMs = existing?.positionMs ?: 0L,
+                previousCumulativeWatchedMs = existing?.cumulativeWatchedMs ?: 0L,
+                previousStoryCompletedAt = existing?.storyCompletedAt,
+                previousPlaybackCompletedAt = existing?.playbackCompletedAt,
+                cumulativeWatchedDeltaMs = cumulativeWatchedDeltaMs,
+                isPlaybackEnded = isPlaybackEnded,
+                isGenuineTick = isGenuineTick,
+                outroStartMs = outroStartMs,
+                hasPostCreditsOrPreview = hasPostCreditsOrPreview,
+                dismissedFromContinueWatching = false,
+                nowMs = now
+            )
+        )
 
         val wasCompleted = existing?.isCompleted == true
         val prevFraction = if (existing != null && existing.durationMs > 0L) {
             existing.positionMs.toFloat() / existing.durationMs.toFloat()
         } else 0f
         val newRewatchCount = when {
-            reachedCompletion && wasCompleted && prevFraction < 0.90f -> existing!!.rewatchCount + 1
+            classification.isCompleted && wasCompleted && prevFraction < 0.90f -> existing!!.rewatchCount + 1
             else -> existing?.rewatchCount ?: 0
         }
-        val isCompleted = wasCompleted || reachedCompletion
+        val isCompleted = wasCompleted || classification.isCompleted
         val completedAt = when {
             wasCompleted -> existing?.completedAt ?: now
-            reachedCompletion -> now
+            classification.isCompleted -> classification.playbackCompletedAt ?: classification.storyCompletedAt ?: now
             else -> existing?.completedAt
         }
+        val hidePrematureFromCw = !classification.isEligibleForContinueWatching &&
+            !isCompleted &&
+            (existing == null || existing.hiddenFromContinueWatching)
 
         moviesDao.upsertWatchHistory(
             MovieWatchHistoryEntity(
@@ -2329,18 +2404,43 @@ class MoviesRepositoryImpl(
                 isCompleted = isCompleted,
                 completedAt = completedAt,
                 rewatchCount = newRewatchCount,
-                hiddenFromContinueWatching = if (cleanPos > 0L) false else existing?.hiddenFromContinueWatching ?: false,
-                isHiddenTitle = existing?.isHiddenTitle ?: false
+                hiddenFromContinueWatching = hidePrematureFromCw,
+                isHiddenTitle = existing?.isHiddenTitle ?: false,
+                progressState = classification.progressState.name,
+                storyCompletedAt = classification.storyCompletedAt,
+                playbackCompletedAt = classification.playbackCompletedAt,
+                cumulativeWatchedMs = classification.cumulativeWatchedMs
             )
         )
         clearSyncTombstone("movie_watch_history", existing?.historyKey ?: key)
 
-        if (!wasCompleted && reachedCompletion) {
+        if (!wasCompleted && classification.isCompleted) {
             intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = true, isRewatch = false, isManual = false)
         } else if (newRewatchCount > (existing?.rewatchCount ?: 0)) {
             intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = true, isRewatch = true, isManual = false)
         } else if (cleanDur > 0L && prevFraction < 0.25f && (cleanPos.toFloat() / cleanDur.toFloat()) >= 0.25f) {
             intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = false)
+        }
+
+        if (classification.reachedStoryCompletionNow) {
+            intelligenceSignalLogger?.logPlaybackMilestoneLocal(
+                summary = resolved,
+                signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.STORY_COMPLETED,
+                positionMs = cleanPos,
+                durationMs = cleanDur,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber
+            )
+            if (seasonNumber != null && episodeNumber != null && episodeNumber > 0) {
+                intelligenceSignalLogger?.logPlaybackMilestoneLocal(
+                    summary = resolved,
+                    signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.EPISODE_COMPLETED,
+                    positionMs = cleanPos,
+                    durationMs = cleanDur,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber
+                )
+            }
         }
 
         val dlProgressDao = downloadPlaybackProgressDao
@@ -2587,7 +2687,11 @@ class MoviesRepositoryImpl(
                 completedAt = now,
                 rewatchCount = newRewatchCount,
                 hiddenFromContinueWatching = false,
-                isHiddenTitle = false
+                isHiddenTitle = false,
+                progressState = com.laterbox.app.intelligence.model.PlaybackProgressState.PLAYBACK_COMPLETED.name,
+                storyCompletedAt = existing?.storyCompletedAt ?: now,
+                playbackCompletedAt = existing?.playbackCompletedAt ?: now,
+                cumulativeWatchedMs = existing?.cumulativeWatchedMs ?: effectiveDuration
             )
         )
         clearSyncTombstone("movie_watch_history", persistedHistoryKey)

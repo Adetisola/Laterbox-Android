@@ -142,6 +142,7 @@ class MovieBoxProvider(
     private val episodeSizesCache = ConcurrentHashMap<String, ConcurrentHashMap<Int, Map<Int, Double>>>()
     private val episodeMetadataCache = ConcurrentHashMap<String, Map<Int, EpisodeMetadataEnrichment>>()
     private val markerWindowCache = ConcurrentHashMap<String, Pair<PlaybackMarkerWindow?, PlaybackMarkerWindow?>>()
+    private val segmentMarkersCache = ConcurrentHashMap<String, Pair<Long, com.laterbox.app.intelligence.model.TitleSegmentMarkers>>()
     private val searchUpstreamCursor = ConcurrentHashMap<String, Int>()
     private val playbackCache = ConcurrentHashMap<String, Pair<Long, PlaybackResolution.Available>>()
     private val inflightPlayback = ConcurrentHashMap<String, CompletableDeferred<Result<PlaybackResolution>>>()
@@ -1538,6 +1539,96 @@ class MovieBoxProvider(
         }
     }
 
+    suspend fun fetchSegmentMarkers(
+        titleId: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        durationMs: Long? = null,
+        imdbId: String? = null
+    ): com.laterbox.app.intelligence.model.TitleSegmentMarkers? = withContext(Dispatchers.IO) {
+        val se = seasonNumber?.takeIf { it > 0 } ?: 0
+        val ep = episodeNumber?.takeIf { it > 0 } ?: 0
+        val durBucket = durationMs?.takeIf { it > 0L }?.let { (it / 5000L) * 5000L } ?: 0L
+        val cacheKey = "$titleId:$se:$ep:$durBucket:${imdbId.orEmpty()}"
+        val now = System.currentTimeMillis()
+        segmentMarkersCache[cacheKey]?.let { (expiresAt, cached) ->
+            if (expiresAt > now) return@withContext cached
+        }
+
+        runCatching {
+            val builder = requireBaseHttpUrl().newBuilder()
+                .addPathSegment("api")
+                .addPathSegment("segments")
+                .addPathSegment(titleId)
+                .addQueryParameter("se", se.toString())
+                .addQueryParameter("ep", ep.toString())
+            durationMs?.takeIf { it > 0L }?.let { builder.addQueryParameter("duration_ms", it.toString()) }
+            imdbId?.takeIf { it.isNotBlank() }?.let { builder.addQueryParameter("imdb_id", it) }
+
+            val raw = executeGet(builder.build())
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("segments")
+            val parsedMarkers = mutableListOf<com.laterbox.app.intelligence.model.SegmentMarker>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val segType = com.laterbox.app.intelligence.model.SegmentType.fromWire(obj.optString("segmentType"))
+                        ?: continue
+                    val startMs = obj.optLong("startMs", -1L)
+                    val endMs = obj.optLong("endMs", -1L)
+                    if (startMs < 0L || endMs <= startMs) continue
+                    parsedMarkers.add(
+                        com.laterbox.app.intelligence.model.SegmentMarker(
+                            canonicalContentId = obj.optCleanString("canonicalContentId"),
+                            imdbId = obj.optCleanString("imdbId"),
+                            mediaType = obj.optCleanString("mediaType") ?: "tv",
+                            seasonNumber = obj.optIntOrNull("seasonNumber"),
+                            episodeNumber = obj.optIntOrNull("episodeNumber"),
+                            segmentType = segType,
+                            startMs = startMs,
+                            endMs = endMs,
+                            source = obj.optCleanString("source") ?: "introdb",
+                            confidence = obj.optDouble("confidence", 0.75),
+                            matchType = com.laterbox.app.intelligence.model.SegmentMatchClassification.fromWire(obj.optString("matchType")),
+                            adjusted = obj.optBoolean("adjusted", false),
+                            streamDurationMs = obj.optLong("streamDurationMs", 0L).takeIf { it > 0L },
+                            updatedAt = obj.optCleanString("updatedAt"),
+                            safeForAutoSeek = obj.optBoolean("safeForAutoSeek", false)
+                        )
+                    )
+                }
+            }
+
+            val absentArr = root.optJSONArray("confirmedAbsent")
+            val absentSet = mutableSetOf<com.laterbox.app.intelligence.model.SegmentType>()
+            if (absentArr != null) {
+                for (i in 0 until absentArr.length()) {
+                    com.laterbox.app.intelligence.model.SegmentType.fromWire(absentArr.optString(i))?.let { absentSet.add(it) }
+                }
+            }
+
+            val attrArr = root.optJSONArray("attribution")
+            val attributions = mutableListOf<String>()
+            if (attrArr != null) {
+                for (i in 0 until attrArr.length()) {
+                    attrArr.optString(i)?.takeIf { it.isNotBlank() }?.let { attributions.add(it) }
+                }
+            }
+
+            val result = com.laterbox.app.intelligence.model.TitleSegmentMarkers(
+                subjectId = root.optString("subjectId", titleId),
+                imdbId = root.optCleanString("imdbId"),
+                mappingVerified = root.optBoolean("mappingVerified", false),
+                markers = parsedMarkers,
+                confirmedAbsent = absentSet,
+                attribution = attributions
+            )
+            if (segmentMarkersCache.size >= 64) segmentMarkersCache.clear()
+            segmentMarkersCache[cacheKey] = (now + 30L * 60L * 1000L) to result
+            result
+        }.getOrNull()
+    }
+
     private suspend fun requireBaseHttpUrl(): HttpUrl {
         val raw = activeBaseUrl()
         if (raw.isBlank()) {
@@ -1847,6 +1938,7 @@ class MovieBoxProvider(
         path.startsWith("/episodes/") -> "episodes"
         path.startsWith("/api/stream/") && path.endsWith("/captions") -> "captions"
         path.startsWith("/api/stream/") -> "stream_fallback"
+        path.startsWith("/api/segments/") -> "segments"
         path.startsWith("/home") -> "home"
         path.startsWith("/search/suggest") -> "search_suggest"
         path.startsWith("/search") -> "search"
