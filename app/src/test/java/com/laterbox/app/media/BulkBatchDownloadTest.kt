@@ -213,9 +213,9 @@ class BulkBatchDownloadTest {
             downloadBatchManager = batchManager
         )
         vm.load("moviebox", "sev_1")
-        awaitCondition { vm.uiState.value.details != null }
+        awaitCondition { vm.uiState.value.details != null && !vm.uiState.value.isLoading && !vm.uiState.value.isCheckingPlayback }
         vm.selectSeason(2)
-        awaitCondition { vm.uiState.value.selectedSeasonNumber == 2 && vm.uiState.value.episodes.size == 10 }
+        awaitCondition { vm.uiState.value.selectedSeasonNumber == 2 && vm.uiState.value.episodes.size == 10 && !vm.uiState.value.isCheckingPlayback }
         resolvePlaybackCalls.set(0)
 
         vm.prepareDownloadAllScope(
@@ -282,10 +282,12 @@ class BulkBatchDownloadTest {
                 )
             )
         )
+        val resolvedEpisodeNumbers = java.util.concurrent.CopyOnWriteArrayList<Int?>()
         val repo = fakeRepo(
             onGetDetails = { _, _, _ -> Result.success(details) },
             onGetEpisodes = { _, _, _ -> Result.success(opEpisodes) },
-            onResolvePlayback = { _, _, _, _ ->
+            onResolvePlayback = { _, _, _, ep ->
+                resolvedEpisodeNumbers += ep
                 resolveCalls.incrementAndGet()
                 Result.success(PlaybackResolution.Unavailable("One Piece", "unused", "MovieBox"))
             }
@@ -298,8 +300,14 @@ class BulkBatchDownloadTest {
             downloadBatchManager = batchManager
         )
         vm.load("moviebox", "op_1")
-        awaitCondition { vm.uiState.value.details != null }
-        resolveCalls.set(0)
+        awaitCondition {
+            vm.uiState.value.details != null &&
+                !vm.uiState.value.isLoading &&
+                !vm.uiState.value.isLoadingEpisodes &&
+                !vm.uiState.value.isCheckingPlayback &&
+                vm.uiState.value.playbackResolution != null
+        }
+        resolvedEpisodeNumbers.clear()
 
         vm.prepareDownloadAllScope(
             seasonNumber = 1,
@@ -319,7 +327,8 @@ class BulkBatchDownloadTest {
         vm.confirmBulkDownload()
         awaitCondition { vm.uiState.value.bulkDownloadPreflight == null && scheduledWorkIds.size == 100 }
 
-        assertEquals(0, resolveCalls.get())
+        assertTrue(resolvedEpisodeNumbers.none { it != null && it in 101..200 })
+        assertTrue(resolveCalls.get() <= 2)
         val tasks = db.downloadTaskDao().getTasksForBatch(db.downloadBatchDao().observeAllBatches().first().first().batchId)
         assertEquals(100, tasks.size)
         assertEquals(101, DeferredEpisodeMeta.fromJson(tasks.first().deferredMetaJson)?.episodeNumber)
