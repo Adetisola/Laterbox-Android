@@ -150,7 +150,17 @@ object AppViewModelProvider {
                 computeDispatcher = kotlinx.coroutines.Dispatchers.Default,
                 userUnderstandingRepository = app.container.userUnderstandingRepository,
                 remoteConfigManager = app.container.remoteConfigManager,
-                hybridRecommendationCoordinator = app.container.hybridRecommendationCoordinator
+                hybridRecommendationCoordinator = app.container.hybridRecommendationCoordinator,
+                contentUnderstandingEngine = app.container.contentUnderstandingEngine,
+                sessionIntentTracker = app.container.sessionIntentTracker,
+                userUnderstandingEngine = app.container.userUnderstandingEngine,
+                recommendationCandidateGenerator = app.container.recommendationCandidateGenerator,
+                recommendationRanker = app.container.recommendationRanker,
+                homepageComposer = app.container.homepageComposer,
+                heroSpotlightSelector = app.container.heroSpotlightSelector,
+                surpriseMeSelector = app.container.surpriseMeSelector,
+                localExperienceEvaluator = app.container.localExperienceEvaluator,
+                intelligenceSignalLogger = app.container.intelligenceSignalLogger
             )
         }
         initializer {

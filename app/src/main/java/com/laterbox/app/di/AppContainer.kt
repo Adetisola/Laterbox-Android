@@ -65,6 +65,9 @@ interface AppContainer {
     val userUnderstandingEngine: com.laterbox.app.intelligence.UserUnderstandingEngine
     val recommendationCandidateGenerator: com.laterbox.app.movies.domain.engine.RecommendationCandidateGenerator
     val recommendationRanker: com.laterbox.app.movies.domain.engine.RecommendationRanker
+    val homepageComposer: com.laterbox.app.movies.domain.engine.HomepageComposer
+    val heroSpotlightSelector: com.laterbox.app.movies.domain.engine.HeroSpotlightSelector
+    val surpriseMeSelector: com.laterbox.app.movies.domain.engine.SurpriseMeSelector
     val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator
     suspend fun resolveBackendBaseUrl(): String
     suspend fun getBackendAppCheckToken(forceRefresh: Boolean = false): String?
@@ -631,6 +634,27 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         com.laterbox.app.movies.domain.engine.RecommendationRanker(
             contentEngine = contentUnderstandingEngine,
             userEngine = userUnderstandingEngine,
+            sessionIntentTracker = sessionIntentTracker
+        )
+    }
+
+    override val homepageComposer: com.laterbox.app.movies.domain.engine.HomepageComposer by lazy {
+        com.laterbox.app.movies.domain.engine.HomepageComposer()
+    }
+
+    override val heroSpotlightSelector: com.laterbox.app.movies.domain.engine.HeroSpotlightSelector by lazy {
+        com.laterbox.app.movies.domain.engine.HeroSpotlightSelector(
+            contentEngine = contentUnderstandingEngine,
+            userEngine = userUnderstandingEngine,
+            sessionIntentTracker = sessionIntentTracker
+        )
+    }
+
+    override val surpriseMeSelector: com.laterbox.app.movies.domain.engine.SurpriseMeSelector by lazy {
+        com.laterbox.app.movies.domain.engine.SurpriseMeSelector(
+            contentEngine = contentUnderstandingEngine,
+            ranker = recommendationRanker,
+            candidateGenerator = recommendationCandidateGenerator,
             sessionIntentTracker = sessionIntentTracker
         )
     }

@@ -936,16 +936,41 @@ fun MoviesScreen(
                                 }
                             }
 
-                            val renderSlots = remember(remoteConfig, recommendationsEnabled) {
+                            val visibleNewEpisodes by remember(catalogueState.newEpisodesRail, uiState.hiddenMediaKeys) {
+                                derivedStateOf {
+                                    catalogueState.newEpisodesRail.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                                }
+                            }
+                            val visibleDiscoveries by remember(catalogueState.recommendedDiscoveriesRail, uiState.hiddenMediaKeys) {
+                                derivedStateOf {
+                                    catalogueState.recommendedDiscoveriesRail.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                                }
+                            }
+                            val visiblePopularInInterests by remember(catalogueState.popularInInterestsRail, uiState.hiddenMediaKeys) {
+                                derivedStateOf {
+                                    catalogueState.popularInInterestsRail.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                                }
+                            }
+
+                            val baseRenderSlots = remember(remoteConfig, recommendationsEnabled) {
                                 com.laterbox.app.remoteconfig.RemoteConfigLayoutHelper.buildMoviesHomeSlots(
                                     snapshot = remoteConfig,
                                     recommendationsEnabled = recommendationsEnabled
+                                )
+                            }
+                            val renderSlots = remember(baseRenderSlots, catalogueState.homepagePlan) {
+                                com.laterbox.app.movies.domain.engine.HomepageComposer.mergeSlotsWithPlan(
+                                    remoteSlots = baseRenderSlots,
+                                    plan = catalogueState.homepagePlan
                                 )
                             }
 
                             val hasCatalogueContent = visibleRecentlyAdded.isNotEmpty() ||
                                 visibleTopRated.isNotEmpty() ||
                                 visibleSections.isNotEmpty() ||
+                                visibleNewEpisodes.isNotEmpty() ||
+                                visibleDiscoveries.isNotEmpty() ||
+                                visiblePopularInInterests.isNotEmpty() ||
                                 (catalogueState.isPersonalizationActive && catalogueState.personalizedForYouRail.isNotEmpty()) ||
                                 catalogueState.becauseYouWatchedGroups.any { it.items.isNotEmpty() } ||
                                 catalogueState.surprisePick != null
@@ -1103,60 +1128,100 @@ fun MoviesScreen(
                                             // the full tab and history remain preserved in Viewing History.
                                             "recently_viewed" -> Unit
 
-                                            "because_you_watched" -> if (recommendationsEnabled) {
-                                                if (catalogueState.isPersonalizationActive && catalogueState.personalizedForYouRail.isNotEmpty()) {
-                                                    item(key = "personalized_for_you_rail") {
-                                                        Column(
-                                                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                                                            modifier = Modifier.testTag("movies_home_for_you_rail")
+                                            "new_episodes" -> if (visibleNewEpisodes.isNotEmpty()) {
+                                                item(key = "new_episodes_rail") {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                        modifier = Modifier.testTag("movies_home_new_episodes_rail")
+                                                    ) {
+                                                        SectionHeaderRow(
+                                                            title = "New Episodes For You",
+                                                            subtitle = "From series in your library & history",
+                                                            onSeeAll = null
+                                                        )
+                                                        LazyRow(
+                                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            Row(
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .padding(horizontal = 16.dp),
-                                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                                verticalAlignment = Alignment.CenterVertically
-                                                            ) {
-                                                                Text(
-                                                                    text = "Picked For You",
-                                                                    style = typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                                    color = colors.textPrimary,
-                                                                    modifier = Modifier.weight(1f)
-                                                                )
-                                                            }
-                                                            LazyRow(
-                                                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                                            ) {
-                                                                items(
-                                                                    catalogueState.personalizedForYouRail.distinctBy { it.item.compositeId }.take(slot.maxItems),
-                                                                    key = { "fy_${it.item.compositeId}" },
-                                                                    contentType = { "movie_card" }
-                                                                ) { rec ->
-                                                                    val item = rec.item
-                                                                    androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
-                                                                        onRecordCardExposure(item.stableMediaKey)
-                                                                    }
-                                                                    val offlineAvail = offlineLookup.availabilityForTitle(item)
-                                                                    MoviePosterCard(
-                                                                        item = item,
-                                                                        onClick = { onOpenDetail(item.providerId, item.id) },
-                                                                        offlineAvailability = offlineAvail,
-                                                                        isInWatchlist = item.compositeId in watchlistIds,
-                                                                        onToggleWatchlist = onToggleWatchlist,
-                                                                        onAddToCollection = { collectionPickerTarget = it },
-                                                                        onMarkWatched = onMarkWatched,
-                                                                        onHideTitle = onHideTitle,
-                                                                        onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
-                                                                        titleReaction = uiState.reactionFor(item),
-                                                                        onSetTitleReaction = onSetTitleReaction,
-                                                                        modifier = Modifier.width(126.dp)
-                                                                    )
+                                                            items(visibleNewEpisodes.take(slot.maxItems), key = { "ne_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                                androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
+                                                                    onRecordCardExposure(item.stableMediaKey)
                                                                 }
+                                                                val offlineAvail = offlineLookup.availabilityForTitle(item)
+                                                                MoviePosterCard(
+                                                                    item = item,
+                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                    offlineAvailability = offlineAvail,
+                                                                    isInWatchlist = item.compositeId in watchlistIds,
+                                                                    onToggleWatchlist = onToggleWatchlist,
+                                                                    onAddToCollection = { collectionPickerTarget = it },
+                                                                    onMarkWatched = onMarkWatched,
+                                                                    onHideTitle = onHideTitle,
+                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    titleReaction = uiState.reactionFor(item),
+                                                                    onSetTitleReaction = onSetTitleReaction
+                                                                )
                                                             }
                                                         }
                                                     }
                                                 }
+                                            }
+
+                                            "picked_for_you" -> if (recommendationsEnabled && catalogueState.isPersonalizationActive && catalogueState.personalizedForYouRail.isNotEmpty()) {
+                                                item(key = "personalized_for_you_rail") {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                        modifier = Modifier.testTag("movies_home_for_you_rail")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 16.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = "Picked For You",
+                                                                style = typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                                color = colors.textPrimary,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                        }
+                                                        LazyRow(
+                                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                        ) {
+                                                            items(
+                                                                catalogueState.personalizedForYouRail.distinctBy { it.item.compositeId }.take(slot.maxItems),
+                                                                key = { "fy_${it.item.compositeId}" },
+                                                                contentType = { "movie_card" }
+                                                            ) { rec ->
+                                                                val item = rec.item
+                                                                androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
+                                                                    onRecordCardExposure(item.stableMediaKey)
+                                                                }
+                                                                val offlineAvail = offlineLookup.availabilityForTitle(item)
+                                                                MoviePosterCard(
+                                                                    item = item,
+                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                    offlineAvailability = offlineAvail,
+                                                                    isInWatchlist = item.compositeId in watchlistIds,
+                                                                    onToggleWatchlist = onToggleWatchlist,
+                                                                    onAddToCollection = { collectionPickerTarget = it },
+                                                                    onMarkWatched = onMarkWatched,
+                                                                    onHideTitle = onHideTitle,
+                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    titleReaction = uiState.reactionFor(item),
+                                                                    onSetTitleReaction = onSetTitleReaction,
+                                                                    modifier = Modifier.width(126.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            "because_you_watched", "because_you_enjoyed" -> if (recommendationsEnabled) {
                                                 val distinctBywGroups = catalogueState.becauseYouWatchedGroups
                                                     .filter { it.items.isNotEmpty() }
                                                     .distinctBy { "${it.anchorKind.wireValue}:${it.anchorTitle.trim().lowercase()}" }
@@ -1202,6 +1267,87 @@ fun MoviesScreen(
                                                         }
                                                     }
                                                 }
+                                            }
+
+                                            "recommended_discoveries" -> if (recommendationsEnabled && visibleDiscoveries.isNotEmpty()) {
+                                                item(key = "recommended_discoveries_rail") {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                        modifier = Modifier.testTag("movies_home_discoveries_rail")
+                                                    ) {
+                                                        SectionHeaderRow(
+                                                            title = "Recommended Discoveries",
+                                                            subtitle = "Shared themes & storylines beyond usual genres",
+                                                            onSeeAll = null
+                                                        )
+                                                        LazyRow(
+                                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                        ) {
+                                                            items(visibleDiscoveries.take(slot.maxItems), key = { "disc_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                                androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
+                                                                    onRecordCardExposure(item.stableMediaKey)
+                                                                }
+                                                                val offlineAvail = offlineLookup.availabilityForTitle(item)
+                                                                MoviePosterCard(
+                                                                    item = item,
+                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                    offlineAvailability = offlineAvail,
+                                                                    isInWatchlist = item.compositeId in watchlistIds,
+                                                                    onToggleWatchlist = onToggleWatchlist,
+                                                                    onAddToCollection = { collectionPickerTarget = it },
+                                                                    onMarkWatched = onMarkWatched,
+                                                                    onHideTitle = onHideTitle,
+                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    titleReaction = uiState.reactionFor(item),
+                                                                    onSetTitleReaction = onSetTitleReaction
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            "popular_in_your_interests" -> if (recommendationsEnabled && visiblePopularInInterests.isNotEmpty()) {
+                                                item(key = "popular_in_interests_rail") {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                        modifier = Modifier.testTag("movies_home_popular_interests_rail")
+                                                    ) {
+                                                        SectionHeaderRow(
+                                                            title = "Popular in Your Interests",
+                                                            subtitle = "High-rated favorites aligned with your taste",
+                                                            onSeeAll = null
+                                                        )
+                                                        LazyRow(
+                                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                        ) {
+                                                            items(visiblePopularInInterests.take(slot.maxItems), key = { "popint_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                                androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
+                                                                    onRecordCardExposure(item.stableMediaKey)
+                                                                }
+                                                                val offlineAvail = offlineLookup.availabilityForTitle(item)
+                                                                MoviePosterCard(
+                                                                    item = item,
+                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                    offlineAvailability = offlineAvail,
+                                                                    isInWatchlist = item.compositeId in watchlistIds,
+                                                                    onToggleWatchlist = onToggleWatchlist,
+                                                                    onAddToCollection = { collectionPickerTarget = it },
+                                                                    onMarkWatched = onMarkWatched,
+                                                                    onHideTitle = onHideTitle,
+                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    titleReaction = uiState.reactionFor(item),
+                                                                    onSetTitleReaction = onSetTitleReaction
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            "surprise_me" -> if (recommendationsEnabled) {
                                                 catalogueState.surprisePick?.let { surprise ->
                                                     item(key = "surprise_me_card") {
                                                         Surface(

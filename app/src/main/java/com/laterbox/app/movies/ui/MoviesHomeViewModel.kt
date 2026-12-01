@@ -87,6 +87,10 @@ data class CatalogueRowsSectionState(
     val personalizedSections: List<com.laterbox.app.movies.domain.model.BrowseSection> = emptyList(),
     val becauseYouWatchedGroups: List<BecauseYouWatchedGroup> = emptyList(),
     val personalizedForYouRail: List<PersonalizedTitleRecommendation> = emptyList(),
+    val newEpisodesRail: List<MovieTitleSummary> = emptyList(),
+    val recommendedDiscoveriesRail: List<MovieTitleSummary> = emptyList(),
+    val popularInInterestsRail: List<MovieTitleSummary> = emptyList(),
+    val homepagePlan: com.laterbox.app.intelligence.model.HomepageCompositionPlan? = null,
     val surprisePick: SurprisePickResult? = null,
     val isPersonalizationActive: Boolean = false,
     val errorMessage: String? = null
@@ -100,6 +104,7 @@ data class MoviesHomeUiState(
     val isHeroCarouselLoading: Boolean = false,
     val isCatalogueRowsLoading: Boolean = false,
     val feed: MoviesHomeFeed? = null,
+    val rankedHeroBanners: List<MovieTitleSummary> = emptyList(),
     val topRatedRail: List<MovieTitleSummary> = emptyList(),
     val watchlist: List<MovieTitleSummary> = emptyList(),
     val continueWatching: List<WatchHistoryItem> = emptyList(),
@@ -137,6 +142,10 @@ data class MoviesHomeUiState(
     val isPersonalizationActive: Boolean = false,
     val recentlyAddedRail: List<MovieTitleSummary> = emptyList(),
     val personalizedSections: List<com.laterbox.app.movies.domain.model.BrowseSection> = emptyList(),
+    val newEpisodesRail: List<MovieTitleSummary> = emptyList(),
+    val recommendedDiscoveriesRail: List<MovieTitleSummary> = emptyList(),
+    val popularInInterestsRail: List<MovieTitleSummary> = emptyList(),
+    val homepagePlan: com.laterbox.app.intelligence.model.HomepageCompositionPlan? = null,
     val surprisePick: SurprisePickResult? = null,
     val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
     val offlineMatches: List<OfflineMediaMatch> = emptyList(),
@@ -193,7 +202,17 @@ class MoviesHomeViewModel(
     private val computeDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Main.immediate,
     private val userUnderstandingRepository: UserUnderstandingRepository? = null,
     private val remoteConfigManager: RemoteConfigManager? = null,
-    private val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator? = null
+    private val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator? = null,
+    private val contentUnderstandingEngine: com.laterbox.app.movies.domain.engine.ContentUnderstandingEngine = com.laterbox.app.movies.domain.engine.ContentUnderstandingEngine(),
+    private val sessionIntentTracker: com.laterbox.app.intelligence.SessionIntentTracker = com.laterbox.app.intelligence.SessionIntentTracker(),
+    private val userUnderstandingEngine: com.laterbox.app.intelligence.UserUnderstandingEngine? = null,
+    private val recommendationCandidateGenerator: com.laterbox.app.movies.domain.engine.RecommendationCandidateGenerator? = null,
+    private val recommendationRanker: com.laterbox.app.movies.domain.engine.RecommendationRanker? = null,
+    private val homepageComposer: com.laterbox.app.movies.domain.engine.HomepageComposer = com.laterbox.app.movies.domain.engine.HomepageComposer(),
+    private val heroSpotlightSelector: com.laterbox.app.movies.domain.engine.HeroSpotlightSelector? = null,
+    private val surpriseMeSelector: com.laterbox.app.movies.domain.engine.SurpriseMeSelector? = null,
+    private val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator? = null,
+    private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -228,7 +247,12 @@ class MoviesHomeViewModel(
         val recentlyAddedRail: List<MovieTitleSummary>,
         val personalizedSections: List<com.laterbox.app.movies.domain.model.BrowseSection>,
         val availableLanguages: List<String>,
-        val surprisePick: SurprisePickResult?
+        val surprisePick: SurprisePickResult?,
+        val newEpisodesRail: List<MovieTitleSummary> = emptyList(),
+        val recommendedDiscoveriesRail: List<MovieTitleSummary> = emptyList(),
+        val popularInInterestsRail: List<MovieTitleSummary> = emptyList(),
+        val rankedHeroBanners: List<MovieTitleSummary> = emptyList(),
+        val homepagePlan: com.laterbox.app.intelligence.model.HomepageCompositionPlan? = null
     )
 
     private var loadJob: Job? = null
@@ -279,7 +303,12 @@ class MoviesHomeViewModel(
         val surprisePick: SurprisePickResult?,
         val feed: MoviesHomeFeed? = null,
         val topRatedRail: List<MovieTitleSummary>? = null,
-        val hasCloudOverlay: Boolean = false
+        val hasCloudOverlay: Boolean = false,
+        val newEpisodesRail: List<MovieTitleSummary> = emptyList(),
+        val recommendedDiscoveriesRail: List<MovieTitleSummary> = emptyList(),
+        val popularInInterestsRail: List<MovieTitleSummary> = emptyList(),
+        val rankedHeroBanners: List<MovieTitleSummary> = emptyList(),
+        val homepagePlan: com.laterbox.app.intelligence.model.HomepageCompositionPlan? = null
     )
 
     private val _hasPendingSessionRefresh = MutableStateFlow(false)
@@ -323,7 +352,12 @@ class MoviesHomeViewModel(
                 availableLanguages = staged.availableLanguages,
                 surprisePick = staged.surprisePick ?: current.surprisePick,
                 feed = staged.feed ?: current.feed,
-                topRatedRail = staged.topRatedRail ?: current.topRatedRail
+                topRatedRail = staged.topRatedRail ?: current.topRatedRail,
+                newEpisodesRail = staged.newEpisodesRail,
+                recommendedDiscoveriesRail = staged.recommendedDiscoveriesRail,
+                popularInInterestsRail = staged.popularInInterestsRail,
+                rankedHeroBanners = staged.rankedHeroBanners,
+                homepagePlan = staged.homepagePlan
             )
             if (combinedExclusions.isEmpty()) updated else excludeKeysFromDiscoveryState(combinedExclusions, updated)
         }
@@ -351,7 +385,12 @@ class MoviesHomeViewModel(
         surprisePick = overlay?.surprisePick ?: bundle.surprisePick,
         feed = feed,
         topRatedRail = topRatedRail,
-        hasCloudOverlay = overlay != null
+        hasCloudOverlay = overlay != null,
+        newEpisodesRail = bundle.newEpisodesRail,
+        recommendedDiscoveriesRail = bundle.recommendedDiscoveriesRail,
+        popularInInterestsRail = bundle.popularInInterestsRail,
+        rankedHeroBanners = bundle.rankedHeroBanners,
+        homepagePlan = bundle.homepagePlan
     )
 
     private fun matchesExcludedKeys(item: MovieTitleSummary, excluded: Set<String>): Boolean =
@@ -376,6 +415,10 @@ class MoviesHomeViewModel(
                 val filteredItems = section.items.filterNot { matchesExcludedKeys(it, excluded) }
                 if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
             },
+            newEpisodesRail = state.newEpisodesRail.filterNot { matchesExcludedKeys(it, excluded) },
+            recommendedDiscoveriesRail = state.recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, excluded) },
+            popularInInterestsRail = state.popularInInterestsRail.filterNot { matchesExcludedKeys(it, excluded) },
+            rankedHeroBanners = state.rankedHeroBanners.filterNot { matchesExcludedKeys(it, excluded) },
             surprisePick = state.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excluded) }
         )
     }
@@ -395,6 +438,10 @@ class MoviesHomeViewModel(
                 val filteredItems = section.items.filterNot { matchesExcludedKeys(it, excluded) }
                 if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
             },
+            newEpisodesRail = staged.newEpisodesRail.filterNot { matchesExcludedKeys(it, excluded) },
+            recommendedDiscoveriesRail = staged.recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, excluded) },
+            popularInInterestsRail = staged.popularInInterestsRail.filterNot { matchesExcludedKeys(it, excluded) },
+            rankedHeroBanners = staged.rankedHeroBanners.filterNot { matchesExcludedKeys(it, excluded) },
             surprisePick = staged.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excluded) }
         )
     }
@@ -407,7 +454,7 @@ class MoviesHomeViewModel(
         )
         _heroCarouselState.value = HeroCarouselSectionState(
             isLoading = current.isHeroCarouselLoading,
-            banners = current.feed?.featuredBanners.orEmpty(),
+            banners = current.rankedHeroBanners.ifEmpty { current.feed?.featuredBanners.orEmpty() },
             errorMessage = if (current.feed == null) current.errorMessage else null
         )
         _catalogueRowsState.value = CatalogueRowsSectionState(
@@ -418,6 +465,10 @@ class MoviesHomeViewModel(
             personalizedSections = current.personalizedSections,
             becauseYouWatchedGroups = current.becauseYouWatchedGroups,
             personalizedForYouRail = current.personalizedForYouRail,
+            newEpisodesRail = current.newEpisodesRail,
+            recommendedDiscoveriesRail = current.recommendedDiscoveriesRail,
+            popularInInterestsRail = current.popularInInterestsRail,
+            homepagePlan = current.homepagePlan,
             surprisePick = current.surprisePick,
             isPersonalizationActive = current.isPersonalizationActive,
             errorMessage = if (current.feed == null) current.errorMessage else null
@@ -1132,9 +1183,16 @@ class MoviesHomeViewModel(
             )
         }
         if (q.isNotBlank()) {
+            sessionIntentTracker.onSearchPerformed(q)
+            recommendationRanker?.invalidateCache()
             viewModelScope.launch {
                 moviesRepository.recordSearchQuery(q)
+                localExperienceEvaluator?.recordMetric(
+                    com.laterbox.app.intelligence.local.LocalExperienceEvaluator.MetricType.SEARCH_PERFORMED,
+                    surface = "movies_home"
+                )
             }
+            scheduleDiscoveryRecompute(immediate = false)
         }
         if (_uiState.value.isFilteredMode) {
             loadFiltered(page = 1, append = false)
@@ -1173,6 +1231,8 @@ class MoviesHomeViewModel(
     fun selectKind(kind: MediaKind?) {
         if (_uiState.value.selectedKind == kind) return
         suggestJob?.cancel()
+        sessionIntentTracker.onFilterChanged(genre = _uiState.value.selectedGenre, kind = kind)
+        recommendationRanker?.invalidateCache()
         _uiState.update { current ->
             val matchedShortcut = matchingShortcut(kind, current.selectedGenre, current.selectedCountry)
             current.copy(
@@ -1193,6 +1253,8 @@ class MoviesHomeViewModel(
     fun selectGenre(genre: String) {
         if (_uiState.value.selectedGenre == genre) return
         suggestJob?.cancel()
+        sessionIntentTracker.onFilterChanged(genre = genre, kind = _uiState.value.selectedKind)
+        recommendationRanker?.invalidateCache()
         _uiState.update { current ->
             val matchedShortcut = matchingShortcut(current.selectedKind, genre, current.selectedCountry)
             current.copy(
@@ -1837,7 +1899,7 @@ class MoviesHomeViewModel(
                     profile = profile
                 )
                 val languages = MoviesDiscoveryEngine.extractAvailableLanguages(candidatePool)
-                val surprise = MoviesDiscoveryEngine.pickSurpriseMe(
+                val surpriseFallback = MoviesDiscoveryEngine.pickSurpriseMe(
                     watchHistory = historySnapshot,
                     recentlyViewed = recentlyViewedSnapshot,
                     hiddenMediaKeys = hidden,
@@ -1846,6 +1908,150 @@ class MoviesHomeViewModel(
                     seed = seed,
                     preferredKind = prefKind,
                     profile = profile
+                )
+
+                val prefLayer = buildPreferenceLayerForBundle(
+                    facets = facetsSnapshot,
+                    feedback = feedbackSnapshot,
+                    hiddenKeys = hidden,
+                    watchlist = watchlistSnapshot
+                )
+                val completedKeys = historySnapshot
+                    .filter { it.isCompleted || it.progressState.isStoryOrPlaybackCompleted }
+                    .flatMapTo(mutableSetOf()) { listOf(it.stableMediaKey, it.compositeId) }
+
+                val followedSeriesKeys = (
+                    historySnapshot.filter { it.kind == MediaKind.TV_SERIES || it.kind == MediaKind.SHORT_DRAMA }
+                        .flatMap { listOfNotNull(it.canonicalId, it.compositeId) } +
+                        watchlistSnapshot.filter { it.kind == MediaKind.TV_SERIES || it.kind == MediaKind.SHORT_DRAMA }
+                            .flatMap { listOfNotNull(it.canonicalId, it.stableMediaKey, it.compositeId) }
+                    ).toSet()
+
+                val newEpisodesRail = candidatePool
+                    .asSequence()
+                    .filter { item ->
+                        (item.kind == MediaKind.TV_SERIES || item.kind == MediaKind.SHORT_DRAMA) &&
+                            item.stableMediaKey !in hidden &&
+                            item.compositeId !in hidden &&
+                            (item.stableMediaKey in followedSeriesKeys || item.compositeId in followedSeriesKeys || item.canonicalId in followedSeriesKeys)
+                    }
+                    .distinctBy { it.stableMediaKey }
+                    .take(12)
+                    .toList()
+
+                val candGen = recommendationCandidateGenerator
+                val recRanker = recommendationRanker
+                val rankedCandidates = if (candGen != null && recRanker != null && personalizationActive) {
+                    val anchorTitles = candidatePool.filter { item ->
+                        historySnapshot.any { h -> h.compositeId == item.compositeId || h.canonicalId == item.canonicalId }
+                    }.take(4)
+                    val cands = candGen.generate(
+                        com.laterbox.app.movies.domain.engine.CandidateGenerationInput(
+                            catalogTitles = candidatePool,
+                            preferenceLayer = prefLayer,
+                            watchHistory = historySnapshot,
+                            watchlistTitles = watchlistSnapshot,
+                            seedAnchorTitles = anchorTitles,
+                            followedSeriesWithNewEpisodes = newEpisodesRail,
+                            excludedMediaKeys = hidden,
+                            recentlyCompletedKeys = completedKeys
+                        )
+                    )
+                    recRanker.rank(
+                        candidates = cands,
+                        preferenceLayer = prefLayer,
+                        recentExposureKeys = exposureSnapshot.filterValues { it >= 3 }.keys,
+                        recentCompletedKeys = completedKeys,
+                        cacheKey = "home:$signature"
+                    )
+                } else {
+                    emptyList()
+                }
+
+                val recommendedDiscoveriesRail = rankedCandidates
+                    .asSequence()
+                    .filter {
+                        com.laterbox.app.intelligence.model.CandidateSource.DISCOVERY_EXPLORATION in it.candidate.sources ||
+                            com.laterbox.app.intelligence.model.CandidateSource.RELATED_THEMES_STORYLINES in it.candidate.sources
+                    }
+                    .map { it.candidate.item }
+                    .distinctBy { it.stableMediaKey }
+                    .take(12)
+                    .toList()
+                    .ifEmpty {
+                        personalizedSections.firstOrNull()?.items
+                            ?.filterNot { matchesExcludedKeys(it, hidden) }
+                            ?.take(10)
+                            .orEmpty()
+                    }
+
+                val popularInInterestsRail = rankedCandidates
+                    .asSequence()
+                    .filter {
+                        com.laterbox.app.intelligence.model.CandidateSource.POPULAR_IN_INTERESTS in it.candidate.sources ||
+                            com.laterbox.app.intelligence.model.CandidateSource.LONG_TERM_INTERESTS in it.candidate.sources
+                    }
+                    .map { it.candidate.item }
+                    .distinctBy { it.stableMediaKey }
+                    .take(12)
+                    .toList()
+                    .ifEmpty {
+                        state.topRatedRail.filterNot { matchesExcludedKeys(it, hidden) }.take(12)
+                    }
+
+                val heroSelector = heroSpotlightSelector
+                val rankedHeroBanners = if (heroSelector != null && personalizationActive) {
+                    val heroPool = (state.feed?.featuredBanners.orEmpty() + candidatePool).distinctBy { it.stableMediaKey }
+                    heroSelector.selectOrganicSlides(
+                        candidatePool = heroPool,
+                        preferenceLayer = prefLayer,
+                        completedKeys = completedKeys,
+                        excludedKeys = hidden,
+                        exposureCounts = exposureSnapshot,
+                        maxSlides = 6
+                    ).slides
+                } else {
+                    state.feed?.featuredBanners.orEmpty()
+                }
+
+                val surprise = if (personalizationActive && surpriseMeSelector != null) {
+                    surpriseMeSelector.pickSurprise(
+                        catalogTitles = candidatePool,
+                        watchlist = watchlistSnapshot,
+                        preferenceLayer = prefLayer,
+                        recentExposureKeys = exposureSnapshot.filterValues { it >= 2 }.keys,
+                        recentCompletedKeys = completedKeys,
+                        rejectedSurpriseKeys = hidden,
+                        preferredKind = prefKind,
+                        seed = seed
+                    ) ?: surpriseFallback
+                } else {
+                    surpriseFallback
+                }
+
+                val heroConfig = remoteConfigManager?.currentConfig
+                    ?.componentsForSurface(com.laterbox.app.remoteconfig.RemoteUiSurface.MOVIES)
+                    ?.firstOrNull { it.type == com.laterbox.app.ai.RemoteCapabilities.TYPE_HERO_CAROUSEL }
+                val heroVisible = heroConfig?.visible ?: true
+                val hpPlan = homepageComposer.compose(
+                    com.laterbox.app.movies.domain.engine.HomepageCompositionInput(
+                        sessionId = prefLayer.sessionIntent.sessionId.ifBlank { "default_session" },
+                        heroVisible = heroVisible,
+                        recommendationsEnabled = personalizationActive,
+                        continueWatchingCount = state.continueWatching.size,
+                        newEpisodesCount = newEpisodesRail.size,
+                        pickedForYouCount = forYou.size,
+                        becauseYouEnjoyedCount = byw.size,
+                        recommendedDiscoveriesCount = recommendedDiscoveriesRail.size,
+                        popularInInterestsCount = popularInInterestsRail.size,
+                        hasSurpriseMe = surprise != null,
+                        watchlistCount = watchlistSnapshot.size,
+                        recentlyAddedCount = recentAdded.size,
+                        topRatedCount = state.topRatedRail.size,
+                        discoverySectionsCount = personalizedSections.size,
+                        preferenceLayer = prefLayer,
+                        watchHistoryCount = historySnapshot.size
+                    )
                 )
 
                 ComputedDiscoveryBundle(
@@ -1857,7 +2063,12 @@ class MoviesHomeViewModel(
                     recentlyAddedRail = recentAdded,
                     personalizedSections = personalizedSections,
                     availableLanguages = languages,
-                    surprisePick = surprise
+                    surprisePick = surprise,
+                    newEpisodesRail = newEpisodesRail,
+                    recommendedDiscoveriesRail = recommendedDiscoveriesRail,
+                    popularInInterestsRail = popularInInterestsRail,
+                    rankedHeroBanners = rankedHeroBanners,
+                    homepagePlan = hpPlan
                 ).also { fresh ->
                     lastComputedSignature = signature
                     lastComputedBundle = fresh
@@ -2034,9 +2245,49 @@ class MoviesHomeViewModel(
             recentlyAddedRail = mergedOverlayRecent,
             personalizedSections = bundle.personalizedSections,
             availableLanguages = bundle.availableLanguages,
-            surprisePick = mergedSurprise
+            surprisePick = mergedSurprise,
+            newEpisodesRail = bundle.newEpisodesRail.filterNot { matchesExcludedKeys(it, excluded) },
+            recommendedDiscoveriesRail = bundle.recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, excluded) },
+            popularInInterestsRail = bundle.popularInInterestsRail.filterNot { matchesExcludedKeys(it, excluded) },
+            rankedHeroBanners = bundle.rankedHeroBanners.filterNot { matchesExcludedKeys(it, excluded) },
+            homepagePlan = bundle.homepagePlan
         )
         return if (excluded.isEmpty()) updated else excludeKeysFromDiscoveryState(excluded, updated)
+    }
+
+    private suspend fun buildPreferenceLayerForBundle(
+        facets: List<UserTasteFacetEntity>,
+        feedback: List<com.laterbox.app.data.local.entity.TitleFeedbackEntity>,
+        hiddenKeys: Set<String>,
+        watchlist: List<MovieTitleSummary>
+    ): com.laterbox.app.intelligence.model.UserPreferenceLayer {
+        userUnderstandingEngine?.let {
+            return runCatching { it.buildPreferenceLayer() }.getOrElse { fallbackPreferenceLayer(facets, feedback, hiddenKeys, watchlist) }
+        }
+        return fallbackPreferenceLayer(facets, feedback, hiddenKeys, watchlist)
+    }
+
+    private fun fallbackPreferenceLayer(
+        facets: List<UserTasteFacetEntity>,
+        feedback: List<com.laterbox.app.data.local.entity.TitleFeedbackEntity>,
+        hiddenKeys: Set<String>,
+        watchlist: List<MovieTitleSummary>
+    ): com.laterbox.app.intelligence.model.UserPreferenceLayer {
+        val longTerm = facets.filter { !it.isSuppressedByUser && it.score > 0.0 }
+            .associate { it.facetKey.substringAfterLast(':').lowercase() to (it.score * it.confidence) }
+        val dislikes = feedback.filter { it.reaction == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE.name }
+            .flatMapTo(mutableSetOf()) { listOfNotNull(it.mediaKey, it.compositeId, it.canonicalId) }
+        val likes = (feedback.filter { it.reaction == com.laterbox.app.data.local.entity.TitleReaction.LIKE.name }
+            .flatMap { listOfNotNull(it.mediaKey, it.compositeId, it.canonicalId) } +
+            watchlist.flatMap { listOf(it.stableMediaKey, it.compositeId) }).toSet()
+        return com.laterbox.app.intelligence.model.UserPreferenceLayer(
+            longTermFacetWeights = longTerm,
+            recentBehavioralWeights = longTerm,
+            explicitLikedMediaKeys = likes,
+            explicitDislikedMediaKeys = dislikes,
+            negativeExclusions = hiddenKeys + dislikes,
+            sessionIntent = sessionIntentTracker.currentIntentSnapshot()
+        )
     }
 
     private fun com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay.personalizedForYouCompat(
