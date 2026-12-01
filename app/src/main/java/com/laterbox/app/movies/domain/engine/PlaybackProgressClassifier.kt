@@ -96,7 +96,7 @@ object PlaybackProgressClassifier {
 
         val meetsMinimumEntryThreshold = cleanDur > 0L &&
             ratio >= input.config.minProgressRatio &&
-            cleanPos >= min(minMeaningfulMs, (cleanDur * 0.60).toLong())
+            cleanPos >= min(minMeaningfulMs, (cleanDur * 0.25).toLong().coerceAtLeast(10_000L))
 
         val reachedStoryBoundaryViaOutro = !input.hasPostCreditsOrPreview &&
             input.outroStartMs != null &&
