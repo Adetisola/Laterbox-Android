@@ -181,7 +181,8 @@ object AppViewModelProvider {
                 mediaRepository = app.container.mediaRepository,
                 computeDispatcher = kotlinx.coroutines.Dispatchers.Default,
                 userUnderstandingRepository = app.container.userUnderstandingRepository,
-                hybridRecommendationCoordinator = app.container.hybridRecommendationCoordinator
+                hybridRecommendationCoordinator = app.container.hybridRecommendationCoordinator,
+                downloadBatchManager = app.container.downloadBatchManager
             )
         }
         initializer {

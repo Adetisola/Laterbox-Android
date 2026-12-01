@@ -198,4 +198,38 @@ interface DownloadTaskDao {
         LIMIT 1
     """)
     suspend fun findActiveOrPausedBySourceRefPrefix(prefix: String): DownloadTaskEntity?
+
+    @Query("""
+        SELECT * FROM download_task
+        WHERE sourceRef LIKE :prefix || '%'
+          AND status IN ('QUEUED', 'WAITING_FOR_WIFI', 'INSPECTING', 'READY', 'DOWNLOADING', 'PROCESSING', 'PAUSED')
+        ORDER BY createdAt ASC
+    """)
+    suspend fun findAllActiveOrPausedBySourceRefPrefix(prefix: String): List<DownloadTaskEntity>
+
+    @Query("SELECT * FROM download_task WHERE batchId = :batchId ORDER BY createdAt ASC")
+    suspend fun getTasksForBatch(batchId: String): List<DownloadTaskEntity>
+
+    @Query("SELECT * FROM download_task WHERE batchId = :batchId ORDER BY createdAt ASC")
+    fun observeTasksForBatch(batchId: String): Flow<List<DownloadTaskEntity>>
+
+    @Query("""
+        UPDATE download_task
+        SET sourceUrl = :sourceUrl,
+            headersJson = :headersJson,
+            qualityLabel = :qualityLabel,
+            urlExpiresAt = :urlExpiresAt,
+            totalBytes = :totalBytes,
+            updatedAt = :updatedAt
+        WHERE id = :id
+    """)
+    suspend fun updateResolvedDeferredSource(
+        id: String,
+        sourceUrl: String,
+        headersJson: String?,
+        qualityLabel: String?,
+        urlExpiresAt: Long?,
+        totalBytes: Long?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
 }

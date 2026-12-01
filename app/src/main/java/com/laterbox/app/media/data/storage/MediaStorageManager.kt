@@ -104,20 +104,25 @@ class MediaStorageManager(private val context: Context) {
         return File(mediaBaseDir, relativePath)
     }
 
+    fun getAvailableStorageBytes(): Long {
+        return try {
+            val stat = StatFs(context.filesDir.path)
+            stat.availableBytes
+        } catch (_: Exception) {
+            Long.MAX_VALUE
+        }
+    }
+
     /**
      * Checks available storage space against estimated bytes + 50 MB safety margin.
      * If estimatedBytes is null, requires at least 50 MB safety margin.
      */
     fun hasSufficientSpace(estimatedBytes: Long?): Boolean {
-        return try {
-            val stat = StatFs(context.filesDir.path)
-            val available = stat.availableBytes
-            val safetyMargin = 50L * 1024 * 1024 // 50 MB
-            val required = (estimatedBytes ?: 0L) + safetyMargin
-            available >= required
-        } catch (_: Exception) {
-            true // Safeguard if StatFs fails
-        }
+        val available = getAvailableStorageBytes()
+        if (available == Long.MAX_VALUE) return true
+        val safetyMargin = 50L * 1024 * 1024 // 50 MB
+        val required = (estimatedBytes ?: 0L) + safetyMargin
+        return available >= required
     }
 
     /**

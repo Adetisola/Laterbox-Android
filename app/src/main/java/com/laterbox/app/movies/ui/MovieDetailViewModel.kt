@@ -84,7 +84,9 @@ data class MovieDetailUiState(
     val actionFeedbackMessage: String? = null,
     val actionErrorMessage: String? = null,
     val errorMessage: String? = null,
-    val movieBoxAvailability: MovieBoxAvailabilityState = MovieBoxAvailabilityState()
+    val movieBoxAvailability: MovieBoxAvailabilityState = MovieBoxAvailabilityState(),
+    val bulkDownloadPreflight: com.laterbox.app.media.data.download.BulkDownloadPreflight? = null,
+    val activeDownloadBatches: List<com.laterbox.app.media.data.download.BulkDownloadBatchProgress> = emptyList()
 )
 
 enum class EpisodeDownloadStatus {
@@ -120,7 +122,8 @@ class MovieDetailViewModel(
     private val computeDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Main.immediate,
     private val mediaRepository: com.laterbox.app.media.domain.repository.MediaRepository? = null,
     private val userUnderstandingRepository: com.laterbox.app.intelligence.UserUnderstandingRepository? = null,
-    private val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator? = null
+    private val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator? = null,
+    private val downloadBatchManager: com.laterbox.app.media.data.download.DownloadBatchManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MovieDetailUiState())
@@ -264,6 +267,13 @@ class MovieDetailViewModel(
 
         libraryObserversJob?.cancel()
         libraryObserversJob = viewModelScope.launch {
+            downloadBatchManager?.let { mgr ->
+                launch {
+                    mgr.observeBatchesForTitle(titleId).collect { batches ->
+                        _uiState.update { it.copy(activeDownloadBatches = batches) }
+                    }
+                }
+            }
             launch {
                 moviesRepository.observeSeriesProgress(providerId, titleId).collect { progress ->
                     val currentDetails = _uiState.value.details
@@ -1499,6 +1509,154 @@ class MovieDetailViewModel(
                 }
             )
         }
+    }
+
+    fun prepareDownloadAllScope(
+        seasonNumber: Int,
+        groupKey: String,
+        groupLabel: String,
+        preferredQualityHeight: Int? = null,
+        scopedEpisodeNumbers: List<Int>? = null
+    ) {
+        val mgr = downloadBatchManager ?: return
+        val current = _uiState.value
+        val summary = current.details?.summary ?: return
+        val effectiveProvider = summary.providerId.trim()
+        val effectiveId = summary.id.trim()
+        if (effectiveProvider.isEmpty() || effectiveId.isEmpty()) return
+
+        val seasonSummary = current.details.seasons.firstOrNull { it.seasonNumber == seasonNumber }
+        val loadedByEp = current.episodes
+            .filter { it.seasonNumber == seasonNumber }
+            .associateBy { it.episodeNumber }
+
+        val opRange = current.onePieceRangeState?.selectedRange
+        val targetNumbers = when {
+            !scopedEpisodeNumbers.isNullOrEmpty() -> scopedEpisodeNumbers.distinct().sorted()
+            opRange != null && seasonNumber == 1 -> {
+                val loadedInRange = loadedByEp.keys.filter { opRange.containsEpisode(it) }.sorted()
+                when {
+                    loadedInRange.isNotEmpty() -> loadedInRange
+                    opRange.episodes.isNotEmpty() -> opRange.episodes.map { it.episodeNumber }.distinct().sorted()
+                    opRange.startEpisode != null && opRange.endEpisode != null ->
+                        (opRange.startEpisode..opRange.endEpisode).toList()
+                    else -> emptyList()
+                }
+            }
+            seasonSummary != null && seasonSummary.availableEpisodes.isNotEmpty() -> {
+                seasonSummary.availableEpisodes.distinct().sorted()
+            }
+            loadedByEp.isNotEmpty() -> loadedByEp.keys.sorted()
+            seasonSummary != null && seasonSummary.episodeCount > 0 -> (1..seasonSummary.episodeCount).toList()
+            else -> emptyList()
+        }
+
+        if (targetNumbers.isEmpty()) {
+            _uiState.update { it.copy(downloadStatusMessage = "No episodes available in $groupLabel.") }
+            return
+        }
+
+        val availableEpsSet = seasonSummary?.availableEpisodes?.takeIf { it.isNotEmpty() }?.toSet()
+        val targets = targetNumbers.map { epNum ->
+            val loaded = loadedByEp[epNum]
+            val estimatedMb = if (preferredQualityHeight != null) {
+                loaded?.sizesMbByQuality?.get(preferredQualityHeight)
+            } else {
+                loaded?.sizesMbByQuality?.values?.maxOrNull()
+            }
+            val estimatedBytes = estimatedMb?.takeIf { it > 0.0 }?.let { (it * 1024.0 * 1024.0).toLong() }
+            val isAvailable = availableEpsSet == null || epNum in availableEpsSet || loaded != null
+            com.laterbox.app.media.data.download.BulkDownloadEpisodeTarget(
+                episodeNumber = epNum,
+                title = loaded?.title ?: "Episode $epNum",
+                estimatedBytes = estimatedBytes,
+                isPlayableAvailable = isAvailable
+            )
+        }
+
+        val scope = com.laterbox.app.media.data.download.BulkDownloadScope(
+            seasonNumber = seasonNumber,
+            groupKey = groupKey,
+            groupLabel = groupLabel,
+            ctaLabel = "Download All $groupLabel",
+            episodes = targets
+        )
+
+        viewModelScope.launch {
+            val preflight = mgr.buildPreflight(
+                providerId = effectiveProvider,
+                titleId = effectiveId,
+                seriesTitle = summary.title,
+                artworkUrl = summary.posterUrl ?: summary.backdropUrl,
+                scope = scope,
+                selectedQualityHeight = preferredQualityHeight
+            )
+            _uiState.update { it.copy(bulkDownloadPreflight = preflight) }
+        }
+    }
+
+    fun dismissBulkDownloadPreflight() {
+        _uiState.update { it.copy(bulkDownloadPreflight = null) }
+    }
+
+    fun confirmBulkDownload(allowCellularOverride: Boolean = false) {
+        val mgr = downloadBatchManager ?: return
+        val preflight = _uiState.value.bulkDownloadPreflight ?: return
+        if (preflight.eligibleEpisodes.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    bulkDownloadPreflight = null,
+                    downloadStatusMessage = "All available episodes in ${preflight.scope.groupLabel} are already downloaded or queued."
+                )
+            }
+            return
+        }
+        if (!preflight.hasEnoughStorage) {
+            _uiState.update {
+                it.copy(
+                    bulkDownloadPreflight = null,
+                    downloadStatusMessage = "Not enough device storage for ${preflight.scope.groupLabel}."
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEnqueuingDownload = true) }
+            val batchId = runCatching {
+                mgr.enqueueBulkBatch(preflight, allowCellularOverride = allowCellularOverride)
+            }.getOrNull()
+            _uiState.update {
+                it.copy(
+                    isEnqueuingDownload = false,
+                    bulkDownloadPreflight = null,
+                    downloadStatusMessage = if (batchId != null) {
+                        "Queued ${preflight.eligibleEpisodes.size} episodes in ${preflight.scope.groupLabel}."
+                    } else {
+                        "No eligible episodes to queue in ${preflight.scope.groupLabel}."
+                    }
+                )
+            }
+        }
+    }
+
+    fun pauseDownloadBatch(batchId: String) {
+        val mgr = downloadBatchManager ?: return
+        viewModelScope.launch { mgr.pauseBatch(batchId) }
+    }
+
+    fun resumeDownloadBatch(batchId: String) {
+        val mgr = downloadBatchManager ?: return
+        viewModelScope.launch { mgr.resumeBatch(batchId) }
+    }
+
+    fun cancelDownloadBatch(batchId: String) {
+        val mgr = downloadBatchManager ?: return
+        viewModelScope.launch { mgr.cancelBatch(batchId) }
+    }
+
+    fun retryFailedDownloadBatch(batchId: String) {
+        val mgr = downloadBatchManager ?: return
+        viewModelScope.launch { mgr.retryFailedInBatch(batchId) }
     }
 
     fun downloadEpisodesBatch(

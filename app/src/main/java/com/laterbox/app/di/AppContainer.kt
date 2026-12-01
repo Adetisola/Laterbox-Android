@@ -27,6 +27,7 @@ interface AppContainer {
     val reminderScheduler: com.laterbox.app.reminders.ReminderScheduler
     val notificationHistoryRepository: NotificationHistoryRepository
     val mediaRepository: com.laterbox.app.media.domain.repository.MediaRepository
+    val downloadBatchManager: com.laterbox.app.media.data.download.DownloadBatchManager
     val mediaInspectionManager: com.laterbox.app.media.data.inspection.MediaInspectionManager
     val platformResolver: com.laterbox.app.media.domain.adapter.PlatformResolver
     val inboxResolverClient: com.laterbox.app.media.data.inbox.LaterboxInboxResolverClient
@@ -215,6 +216,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             inspectionManager = mediaInspectionManager,
             subtitleDownloadManager = subtitleDownloadManager,
             onDownloadStarted = { analyticsTracker.trackFeatureUsed("media_download") },
+            batchDao = database.downloadBatchDao(),
+        )
+    }
+
+    override val downloadBatchManager: com.laterbox.app.media.data.download.DownloadBatchManager by lazy {
+        com.laterbox.app.media.data.download.DownloadBatchManager(
+            context = context.applicationContext,
+            batchDao = database.downloadBatchDao(),
+            taskDao = database.downloadTaskDao(),
+            assetDao = database.downloadedAssetDao()
         )
     }
 

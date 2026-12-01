@@ -209,15 +209,71 @@ class DownloadWorker(
         }
 
         return try {
-            downloadSemaphore.withPermit {
+            withTaskConcurrencyPermit(task.batchId) {
+                task.batchId?.let { bId ->
+                    runCatching { container?.downloadBatchManager?.refreshBatchState(bId) }
+                }
+                var activeTask = task
+                if (activeTask.sourceUrl.isBlank() && !activeTask.deferredMetaJson.isNullOrBlank()) {
+                    val outcome = DeferredEpisodeResolver.resolveIfNeeded(
+                        task = activeTask,
+                        taskDao = taskDao,
+                        storageManager = storageManager,
+                        moviesRepository = container?.moviesRepository,
+                        nowMs = clockMsProvider()
+                    )
+                    val resolved = outcome.task
+                    if (resolved == null) {
+                        val failCode = outcome.failureCode ?: FailureCode.UNKNOWN
+                        val failMsg = outcome.failureMessage ?: failCode.userMessage
+                        val newRetry = activeTask.retryCount + 1
+                        if (outcome.retryable && newRetry <= 3) {
+                            taskDao.updateError(
+                                id = taskId,
+                                status = DownloadState.QUEUED.name,
+                                errorCode = failCode.name,
+                                errorMessage = failMsg,
+                                retryCount = newRetry
+                            )
+                            activeTask.batchId?.let { bId ->
+                                runCatching { container?.downloadBatchManager?.refreshBatchState(bId) }
+                            }
+                            return@withTaskConcurrencyPermit Result.retry()
+                        } else {
+                            taskDao.updateError(
+                                id = taskId,
+                                status = DownloadState.FAILED.name,
+                                errorCode = failCode.name,
+                                errorMessage = failMsg,
+                                retryCount = newRetry
+                            )
+                            activeTask.batchId?.let { bId ->
+                                runCatching { container?.downloadBatchManager?.refreshBatchState(bId) }
+                            }
+                            notifyTerminalDownloadFailure(
+                                container = container,
+                                taskId = taskId,
+                                savedLinkId = activeTask.savedLinkId,
+                                title = activeTask.title,
+                                errorMessage = failMsg,
+                                retryCount = newRetry
+                            )
+                            return@withTaskConcurrencyPermit Result.failure()
+                        }
+                    }
+                    activeTask = resolved
+                }
+
                 taskDao.updateStatusAndStage(taskId, DownloadState.DOWNLOADING.name, DownloadStage.DOWNLOADING.name, null)
+                activeTask.batchId?.let { bId ->
+                    runCatching { container?.downloadBatchManager?.refreshBatchState(bId) }
+                }
                 val partFile = storageManager.getPartFile(taskId)
 
                 val onProgressCallback: (Long, Long?, Int, DownloadStage?) -> Unit = { bytes, total, percent, stage ->
                     progressChannel.trySend(ProgressEvent(bytes, total, percent, stage))
                 }
 
-                var activeTask = task
                 var refreshedSourceThisAttempt = false
                 var latestObservedBytes = activeTask.downloadedBytes
                 var latestObservedTotalBytes = activeTask.totalBytes?.takeIf { it > 0L }
@@ -775,6 +831,11 @@ class DownloadWorker(
                 Result.success()
             }
         } finally {
+            task.batchId?.let { bId ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching { container?.downloadBatchManager?.refreshBatchState(bId) }
+                }
+            }
             notificationManager.cancel(notificationId)
         }
     }
@@ -861,6 +922,21 @@ class DownloadWorker(
         const val KEY_TASK_ID = "task_id"
         const val CHANNEL_ID = "laterbox_media_downloads"
         val downloadSemaphore = Semaphore(permits = 2)
+        val batchSemaphore = Semaphore(permits = 1)
+
+        suspend inline fun <T> withTaskConcurrencyPermit(batchId: String?, block: () -> T): T {
+            return if (!batchId.isNullOrBlank()) {
+                batchSemaphore.withPermit {
+                    downloadSemaphore.withPermit {
+                        block()
+                    }
+                }
+            } else {
+                downloadSemaphore.withPermit {
+                    block()
+                }
+            }
+        }
 
         internal var clockMsProvider: () -> Long = { System.currentTimeMillis() }
 
@@ -893,6 +969,174 @@ class DownloadWorker(
                 policy,
                 builder.build()
             )
+        }
+    }
+}
+
+internal data class DeferredResolveOutcome(
+    val task: com.laterbox.app.media.data.db.entity.DownloadTaskEntity?,
+    val failureCode: FailureCode? = null,
+    val failureMessage: String? = null,
+    val retryable: Boolean = false
+)
+
+internal object DeferredEpisodeResolver {
+    suspend fun resolveIfNeeded(
+        task: com.laterbox.app.media.data.db.entity.DownloadTaskEntity,
+        taskDao: com.laterbox.app.media.data.db.dao.DownloadTaskDao,
+        storageManager: MediaStorageManager,
+        moviesRepository: com.laterbox.app.movies.domain.repository.MoviesRepository?,
+        nowMs: Long = System.currentTimeMillis(),
+        hasSufficientStorageProvider: (Long?) -> Boolean = { storageManager.hasSufficientSpace(it) }
+    ): DeferredResolveOutcome {
+        if (task.sourceUrl.isNotBlank() || task.deferredMetaJson.isNullOrBlank()) {
+            return DeferredResolveOutcome(task = task)
+        }
+        val meta = DeferredEpisodeMeta.fromJson(task.deferredMetaJson)
+            ?: return DeferredResolveOutcome(
+                task = null,
+                failureCode = FailureCode.UNSUPPORTED_URL,
+                failureMessage = "Missing deferred episode metadata.",
+                retryable = false
+            )
+
+        taskDao.updateStatusAndStage(
+            task.id,
+            DownloadState.INSPECTING.name,
+            DownloadStage.EXTRACTING_INFO.name,
+            "Resolving ${meta.seriesTitle} S${meta.seasonNumber}E${meta.episodeNumber}"
+        )
+
+        if (!hasSufficientStorageProvider(meta.estimatedBytes)) {
+            return DeferredResolveOutcome(
+                task = null,
+                failureCode = FailureCode.INSUFFICIENT_STORAGE,
+                failureMessage = FailureCode.INSUFFICIENT_STORAGE.userMessage,
+                retryable = false
+            )
+        }
+
+        if (moviesRepository == null) {
+            return DeferredResolveOutcome(
+                task = null,
+                failureCode = FailureCode.UNKNOWN,
+                failureMessage = "Catalog resolver unavailable.",
+                retryable = true
+            )
+        }
+
+        val res = moviesRepository.resolvePlayback(
+            meta.providerId,
+            meta.titleId,
+            meta.seasonNumber,
+            meta.episodeNumber
+        )
+        if (res.isFailure) {
+            val err = res.exceptionOrNull()
+            val msg = err?.message ?: "Failed to resolve episode stream."
+            val code = classifyResolutionFailure(err, msg)
+            return DeferredResolveOutcome(
+                task = null,
+                failureCode = code,
+                failureMessage = msg,
+                retryable = code.isRetryable
+            )
+        }
+
+        val available = res.getOrNull() as? com.laterbox.app.movies.domain.model.PlaybackResolution.Available
+            ?: return DeferredResolveOutcome(
+                task = null,
+                failureCode = FailureCode.UNSUPPORTED_URL,
+                failureMessage = "No downloadable stream available for this episode.",
+                retryable = false
+            )
+
+        val progressive = available.sources.filter { src ->
+            src.isAuthorised &&
+                !src.format.equals("DASH", ignoreCase = true) &&
+                !src.format.equals("HLS", ignoreCase = true) &&
+                !src.url.contains(".mpd", ignoreCase = true) &&
+                !src.url.contains(".m3u8", ignoreCase = true)
+        }
+        val selected = selectPreferredSource(progressive, meta.preferredQualityHeight)
+            ?: return DeferredResolveOutcome(
+                task = null,
+                failureCode = FailureCode.UNSUPPORTED_URL,
+                failureMessage = "No offline-compatible progressive stream available.",
+                retryable = false
+            )
+
+        val requiredBytes = selected.sizeMb?.takeIf { it > 0.0 }?.let { (it * 1024.0 * 1024.0).toLong() }
+            ?: meta.estimatedBytes
+        if (!hasSufficientStorageProvider(requiredBytes)) {
+            return DeferredResolveOutcome(
+                task = null,
+                failureCode = FailureCode.INSUFFICIENT_STORAGE,
+                failureMessage = FailureCode.INSUFFICIENT_STORAGE.userMessage,
+                retryable = false
+            )
+        }
+
+        val headersJson = if (selected.headers.isNotEmpty()) {
+            org.json.JSONObject().apply {
+                selected.headers.forEach { (k, v) -> put(k, v) }
+            }.toString()
+        } else null
+        val expiresAt = com.laterbox.app.movies.data.download.MoviesDownloadBridge.parseUrlExpiryMillis(selected.url)
+
+        taskDao.updateResolvedDeferredSource(
+            id = task.id,
+            sourceUrl = selected.url,
+            headersJson = headersJson,
+            qualityLabel = selected.qualityLabel,
+            urlExpiresAt = expiresAt,
+            totalBytes = requiredBytes,
+            updatedAt = nowMs
+        )
+        val refreshed = taskDao.getEntityById(task.id) ?: task.copy(
+            sourceUrl = selected.url,
+            headersJson = headersJson,
+            qualityLabel = selected.qualityLabel,
+            urlExpiresAt = expiresAt,
+            totalBytes = requiredBytes,
+            updatedAt = nowMs
+        )
+        return DeferredResolveOutcome(task = refreshed)
+    }
+
+    internal fun selectPreferredSource(
+        sources: List<com.laterbox.app.movies.domain.model.PlaybackSource>,
+        preferredHeight: Int?
+    ): com.laterbox.app.movies.domain.model.PlaybackSource? {
+        if (sources.isEmpty()) return null
+        if (preferredHeight == null) {
+            return sources.maxByOrNull { parseHeight(it.qualityLabel) } ?: sources.first()
+        }
+        val exact = sources.firstOrNull { parseHeight(it.qualityLabel) == preferredHeight }
+        if (exact != null) return exact
+        val belowOrEqual = sources.filter { parseHeight(it.qualityLabel) in 1..preferredHeight }
+            .maxByOrNull { parseHeight(it.qualityLabel) }
+        return belowOrEqual ?: sources.minByOrNull { kotlin.math.abs(parseHeight(it.qualityLabel) - preferredHeight) }
+    }
+
+    private fun parseHeight(qualityLabel: String): Int {
+        val digits = Regex("(\\d{3,4})p?").find(qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return digits ?: when {
+            qualityLabel.contains("1080") -> 1080
+            qualityLabel.contains("720") -> 720
+            qualityLabel.contains("480") -> 480
+            qualityLabel.contains("360") -> 360
+            else -> 0
+        }
+    }
+
+    private fun classifyResolutionFailure(err: Throwable?, message: String): FailureCode {
+        val lower = message.lowercase()
+        return when {
+            err is java.net.SocketTimeoutException || lower.contains("timeout") -> FailureCode.CONNECTION_TIMEOUT
+            err is java.io.IOException || lower.contains("network") || lower.contains("unable to resolve host") -> FailureCode.NETWORK_ERROR
+            lower.contains("429") || lower.contains("rate") -> FailureCode.RATE_LIMITED
+            else -> FailureCode.HTTP_ERROR
         }
     }
 }

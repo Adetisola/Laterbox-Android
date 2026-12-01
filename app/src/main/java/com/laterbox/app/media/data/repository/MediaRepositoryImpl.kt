@@ -40,6 +40,7 @@ class MediaRepositoryImpl(
     private val subtitleDownloadManager: com.laterbox.app.movies.data.download.SubtitleDownloadManager? = null,
     private val onDownloadStarted: (() -> Unit)? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val batchDao: com.laterbox.app.media.data.db.dao.DownloadBatchDao? = null,
 ) : MediaRepository {
 
     override fun getAssetsForLink(linkId: Long): Flow<List<MediaAsset>> {
@@ -263,6 +264,14 @@ class MediaRepositoryImpl(
     override suspend fun retryDownload(taskId: String): Unit = withContext(Dispatchers.IO) {
         val task = taskDao.getEntityById(taskId) ?: return@withContext
         taskDao.updateError(taskId, DownloadState.QUEUED.name, null, null, 0)
+        task.batchId?.let { bId ->
+            val batch = batchDao?.getBatchById(bId)
+            if (batch != null) {
+                val summary = batchDao.getBatchTaskSummary(bId)
+                val derived = com.laterbox.app.media.data.download.DownloadBatchManager.deriveBatchState(batch, summary)
+                batchDao.updateBatchState(bId, derived.name, clockMs())
+            }
+        }
         enqueueWorkManagerTask(taskId, allowCellular = task.allowCellularOverride)
     }
 
@@ -340,6 +349,12 @@ class MediaRepositoryImpl(
                     )
                 }
             }
+        }
+        val unfinishedBatches = batchDao?.getUnfinishedBatches().orEmpty()
+        for (batch in unfinishedBatches) {
+            val summary = batchDao?.getBatchTaskSummary(batch.batchId)
+            val derived = com.laterbox.app.media.data.download.DownloadBatchManager.deriveBatchState(batch, summary)
+            batchDao?.updateBatchState(batch.batchId, derived.name, nowMs)
         }
     }
 

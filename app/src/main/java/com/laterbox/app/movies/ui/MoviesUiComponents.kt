@@ -1852,6 +1852,7 @@ fun DownloadOptionsBottomSheet(
     onSelectSeason: (Int) -> Unit = {},
     onSelectSource: (PlaybackSource) -> Unit,
     onDownloadBatch: (seasonNumber: Int, episodeNumbers: List<Int>, preferredQualityHeight: Int?) -> Unit,
+    onRequestDownloadAll: ((seasonNumber: Int, groupKey: String, groupLabel: String, preferredQualityHeight: Int?, scopedEpisodeNumbers: List<Int>) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val colors = LaterboxTheme.colors
@@ -2016,10 +2017,12 @@ fun DownloadOptionsBottomSheet(
         modifier = Modifier.testTag("download_resolution_dialog")
     ) {
         if (isTvSeriesExperience) {
+            val maxSheetHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.78f).dp
+                .coerceIn(320.dp, 620.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 620.dp)
+                    .heightIn(max = maxSheetHeight)
             ) {
                 // Fixed header + filter controls above the scrollable episode list
                 Column(
@@ -2401,29 +2404,80 @@ fun DownloadOptionsBottomSheet(
                             count == 1 -> "Download 1 episode"
                             else -> "Download $count episodes"
                         }
-                        Button(
-                            onClick = {
-                                onDownloadBatch(
-                                    batchSeason,
-                                    selectedEpisodes.sorted(),
-                                    batchPreferredQualityHeight
-                                )
-                                onDismiss()
-                            },
-                            enabled = !isEnqueuing && selectedEpisodes.isNotEmpty(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accentPrimary,
-                                contentColor = colors.onAccentPrimary
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("batch_download_confirm_button")
+                        val scopedNumbers = if (onRequestDownloadAll != null && batchSourceEpisodes.isNotEmpty()) {
+                            remember(activeRange, batchSourceEpisodes) {
+                                if (activeRange != null) {
+                                    batchSourceEpisodes
+                                        .filter { activeRange.containsEpisode(it.episodeNumber) }
+                                        .map { it.episodeNumber }
+                                } else {
+                                    batchSourceEpisodes.map { it.episodeNumber }
+                                }
+                            }
+                        } else emptyList()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = buttonText,
-                                style = typography.buttonLabel
-                            )
+                            Button(
+                                onClick = {
+                                    onDownloadBatch(
+                                        batchSeason,
+                                        selectedEpisodes.sorted(),
+                                        batchPreferredQualityHeight
+                                    )
+                                    onDismiss()
+                                },
+                                enabled = !isEnqueuing && selectedEpisodes.isNotEmpty(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.accentPrimary,
+                                    contentColor = colors.onAccentPrimary
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("batch_download_confirm_button")
+                            ) {
+                                Text(
+                                    text = buttonText,
+                                    style = typography.buttonLabel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (onRequestDownloadAll != null && scopedNumbers.isNotEmpty()) {
+                                val scopeGroupKey = activeRange?.key ?: "season_$batchSeason"
+                                val scopeGroupLabel = if (activeRange != null) "Eps ${activeRange.label}" else "Season $batchSeason"
+                                OutlinedButton(
+                                    onClick = {
+                                        onRequestDownloadAll(
+                                            batchSeason,
+                                            scopeGroupKey,
+                                            scopeGroupLabel,
+                                            batchPreferredQualityHeight,
+                                            scopedNumbers
+                                        )
+                                        onDismiss()
+                                    },
+                                    enabled = !isEnqueuing,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("download_all_scope_button")
+                                ) {
+                                    Text(
+                                        text = "Download All $scopeGroupLabel",
+                                        style = typography.buttonLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -3007,4 +3061,226 @@ fun TitleReactionMenuSection(
         }
     }
 }
+
+@Composable
+fun BulkDownloadPreflightDialog(
+    preflight: com.laterbox.app.media.data.download.BulkDownloadPreflight,
+    onConfirm: (allowCellularOverride: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceElevated,
+        modifier = Modifier.testTag("bulk_download_preflight_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = preflight.scope.ctaLabel,
+                    style = typography.sheetTitle,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = "${preflight.seriesTitle} • Quality: ${preflight.qualityDisplayLabel}",
+                    style = typography.metaText,
+                    color = colors.textSecondary
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "${preflight.eligibleEpisodes.size} episode(s) will be queued cleanly and resolved one by one as downloads run.",
+                    style = typography.bodySecondary,
+                    color = colors.textPrimary
+                )
+                if (preflight.alreadyDownloadedCount > 0) {
+                    Text(
+                        text = "• Already downloaded: ${preflight.alreadyDownloadedCount} (skipped)",
+                        style = typography.metaText,
+                        color = colors.textSecondary
+                    )
+                }
+                if (preflight.alreadyQueuedCount > 0) {
+                    Text(
+                        text = "• Already in queue: ${preflight.alreadyQueuedCount} (skipped)",
+                        style = typography.metaText,
+                        color = colors.textSecondary
+                    )
+                }
+                if (preflight.unavailableCount > 0) {
+                    Text(
+                        text = "• Unavailable right now: ${preflight.unavailableCount} (skipped)",
+                        style = typography.metaText,
+                        color = colors.textSecondary
+                    )
+                }
+                val sizeSummary = preflight.estimatedKnownBytes?.let { bytes ->
+                    val prefix = if (preflight.knownSizeEpisodeCount < preflight.eligibleEpisodes.size) {
+                        "Estimated size (${preflight.knownSizeEpisodeCount}/${preflight.eligibleEpisodes.size} known): "
+                    } else {
+                        "Estimated size: "
+                    }
+                    "$prefix~${formatStorageBytesCompact(bytes)}"
+                } ?: "Episode file size will resolve automatically as each episode starts."
+                Text(
+                    text = sizeSummary,
+                    style = typography.metaText,
+                    color = colors.textSecondary
+                )
+                if (preflight.availableStorageBytes != Long.MAX_VALUE) {
+                    Text(
+                        text = "Available device storage: ${formatStorageBytesCompact(preflight.availableStorageBytes)}",
+                        style = typography.metaText,
+                        color = if (preflight.hasEnoughStorage) colors.textSecondary else colors.statusDanger
+                    )
+                }
+                if (!preflight.hasEnoughStorage) {
+                    Text(
+                        text = "Not enough storage space for this batch. Free up space before downloading.",
+                        style = typography.metaText.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.statusDanger
+                    )
+                }
+                if (preflight.requiresWifiWarning) {
+                    Text(
+                        text = "You are on a metered connection. Downloads run best on Wi-Fi unless cellular is allowed.",
+                        style = typography.metaText,
+                        color = colors.accentPrimary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(preflight.requiresWifiWarning) },
+                enabled = preflight.eligibleEpisodes.isNotEmpty() && preflight.hasEnoughStorage,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentPrimary,
+                    contentColor = colors.onAccentPrimary
+                ),
+                modifier = Modifier.testTag("bulk_download_confirm_button")
+            ) {
+                Text("Queue ${preflight.eligibleEpisodes.size}")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("bulk_download_cancel_button")
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun BulkDownloadBatchProgressCard(
+    batch: com.laterbox.app.media.data.download.BulkDownloadBatchProgress,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
+    onRetryFailed: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val completedFraction = if (batch.totalCount > 0) {
+        (batch.completedCount.toFloat() / batch.totalCount.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.borderSubtle),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("bulk_download_batch_card_${batch.batchId}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${batch.groupLabel} • ${batch.qualityLabel}",
+                    style = typography.uiLabel,
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${batch.completedCount}/${batch.totalCount} done",
+                    style = typography.metaText,
+                    color = colors.accentPrimary
+                )
+            }
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { completedFraction },
+                color = colors.accentPrimary,
+                trackColor = colors.surfaceSecondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+            )
+            val statusDetail = buildString {
+                append(batch.state.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() })
+                if (batch.queuedCount > 0) append(" • ${batch.queuedCount} queued")
+                if (batch.failedCount > 0) append(" • ${batch.failedCount} failed")
+                if (batch.skippedCount > 0) append(" • ${batch.skippedCount} skipped")
+            }
+            Text(
+                text = statusDetail,
+                style = typography.metaText,
+                color = colors.textSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when (batch.state) {
+                    com.laterbox.app.media.data.db.entity.DownloadBatchState.QUEUED,
+                    com.laterbox.app.media.data.db.entity.DownloadBatchState.RUNNING -> {
+                        TextButton(onClick = { onPause(batch.batchId) }) { Text("Pause") }
+                    }
+                    com.laterbox.app.media.data.db.entity.DownloadBatchState.PAUSED -> {
+                        TextButton(onClick = { onResume(batch.batchId) }) { Text("Resume") }
+                    }
+                    com.laterbox.app.media.data.db.entity.DownloadBatchState.COMPLETED_WITH_FAILURES,
+                    com.laterbox.app.media.data.db.entity.DownloadBatchState.FAILED -> {
+                        TextButton(onClick = { onRetryFailed(batch.batchId) }) { Text("Retry Failed") }
+                    }
+                    else -> Unit
+                }
+                if (batch.state != com.laterbox.app.media.data.db.entity.DownloadBatchState.COMPLETED &&
+                    batch.state != com.laterbox.app.media.data.db.entity.DownloadBatchState.CANCELLED
+                ) {
+                    TextButton(onClick = { onCancel(batch.batchId) }) {
+                        Text("Cancel", color = colors.statusDanger)
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun formatStorageBytesCompact(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+    } else {
+        String.format(java.util.Locale.US, "%.0f MB", mb)
+    }
+}
+
 

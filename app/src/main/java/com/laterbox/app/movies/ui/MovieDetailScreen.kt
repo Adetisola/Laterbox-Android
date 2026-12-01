@@ -197,6 +197,13 @@ fun MovieDetailScreen(
     onCastMemberClick: (CastMember) -> Unit = {},
     onDismissPersonSheet: () -> Unit = {},
     onDownloadEpisodesBatch: (seasonNumber: Int, episodeNumbers: List<Int>, preferredQualityHeight: Int?) -> Unit = { _, _, _ -> },
+    onRequestDownloadAll: (seasonNumber: Int, groupKey: String, groupLabel: String, preferredQualityHeight: Int?, scopedEpisodeNumbers: List<Int>) -> Unit = { _, _, _, _, _ -> },
+    onConfirmBulkDownload: (allowCellularOverride: Boolean) -> Unit = {},
+    onDismissBulkDownloadPreflight: () -> Unit = {},
+    onPauseDownloadBatch: (String) -> Unit = {},
+    onResumeDownloadBatch: (String) -> Unit = {},
+    onRetryFailedDownloadBatch: (String) -> Unit = {},
+    onCancelDownloadBatch: (String) -> Unit = {},
     onPlayTrailerClick: () -> Unit = {},
     onStopTrailer: () -> Unit = {},
     onToggleTrailerMute: () -> Unit = {},
@@ -264,7 +271,16 @@ fun MovieDetailScreen(
             onSelectSeason = onSelectSeason,
             onSelectSource = onDownloadSource,
             onDownloadBatch = onDownloadEpisodesBatch,
+            onRequestDownloadAll = onRequestDownloadAll,
             onDismiss = { showDownloadDialog = false }
+        )
+    }
+
+    uiState.bulkDownloadPreflight?.let { preflight ->
+        BulkDownloadPreflightDialog(
+            preflight = preflight,
+            onConfirm = onConfirmBulkDownload,
+            onDismiss = onDismissBulkDownloadPreflight
         )
     }
 
@@ -1958,6 +1974,25 @@ fun MovieDetailScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            val visibleBatches = uiState.activeDownloadBatches.filter {
+                                it.state != com.laterbox.app.media.data.db.entity.DownloadBatchState.CANCELLED
+                            }
+                            if (visibleBatches.isNotEmpty()) {
+                                items(
+                                    items = visibleBatches,
+                                    key = { "batch_${it.batchId}" }
+                                ) { batch ->
+                                    BulkDownloadBatchProgressCard(
+                                        batch = batch,
+                                        onPause = onPauseDownloadBatch,
+                                        onResume = onResumeDownloadBatch,
+                                        onRetryFailed = onRetryFailedDownloadBatch,
+                                        onCancel = onCancelDownloadBatch,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                                    )
                                 }
                             }
 
