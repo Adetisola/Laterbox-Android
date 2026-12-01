@@ -96,6 +96,9 @@ interface SavedLinkDao {
     @Query("SELECT * FROM saved_links WHERE id = :id LIMIT 1")
     suspend fun getEntityById(id: Long): SavedLinkEntity?
 
+    @Query("SELECT * FROM saved_links WHERE id IN (:ids)")
+    suspend fun getEntitiesByIds(ids: List<Long>): List<SavedLinkEntity>
+
     @Query("SELECT * FROM saved_links WHERE metadata_status = 'PENDING' OR (metadata_status = 'FETCHING' AND updated_at < :staleThreshold) ORDER BY created_at ASC")
     suspend fun getPendingLinks(staleThreshold: Long = System.currentTimeMillis() - 30_000L): List<SavedLinkEntity>
 

@@ -2389,4 +2389,48 @@ class LaterboxDatabaseTest {
             context.deleteDatabase(dbName)
         }
     }
+
+    @Test
+    fun migrate_24_to_25_addsSyncTombstoneTableAndPreservesCheckpoints() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val helper = androidx.room.testing.MigrationTestHelper(
+            instrumentation,
+            LaterboxDatabase::class.java
+        )
+        val dbName = "migration_24_25_test.db"
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(dbName)
+
+        helper.createDatabase(dbName, 24).use { db ->
+            db.execSQL(
+                "INSERT INTO `ei_sync_checkpoints` (`account_scope`, `last_cursor_ms`, `last_sync_attempt_ms`, `last_sync_success_ms`, `pending_tombstones_json`) " +
+                    "VALUES ('uid:user1', 12345, 12340, 12345, '{}')"
+            )
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            dbName,
+            25,
+            true,
+            LaterboxDatabase.MIGRATION_24_25
+        )
+        try {
+            val tableNames = mutableSetOf<String>()
+            migratedDb.query("SELECT `name` FROM `sqlite_master` WHERE `type` = 'table'").use { c ->
+                while (c.moveToNext()) {
+                    tableNames += c.getString(0)
+                }
+            }
+            assertTrue(tableNames.contains("ei_sync_tombstones"))
+
+            migratedDb.query("SELECT `account_scope`, `last_cursor_ms` FROM `ei_sync_checkpoints`").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("uid:user1", c.getString(0))
+                assertEquals(12345L, c.getLong(1))
+            }
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
 }

@@ -3,20 +3,33 @@ package com.laterbox.app.intelligence
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.ListenableWorker
 import com.laterbox.app.data.local.LaterboxDatabase
+import com.laterbox.app.data.local.entity.IntelligenceSignalEntity
 import com.laterbox.app.data.local.entity.SavedLinkEntity
+import com.laterbox.app.data.local.entity.SuggestionDismissalType
 import com.laterbox.app.data.local.entity.SyncCheckpointEntity
 import com.laterbox.app.data.local.entity.TitleFeedbackEntity
 import com.laterbox.app.data.local.entity.TitleReaction
 import com.laterbox.app.data.preferences.ThemeMode
 import com.laterbox.app.data.preferences.UserPreferencesRepository
+import com.laterbox.app.data.repository.CollectionRepository
+import com.laterbox.app.data.repository.LinkRepository
 import com.laterbox.app.domain.model.ContentType
 import com.laterbox.app.domain.model.MetadataStatus
+import com.laterbox.app.movies.data.fixtures.DevelopmentMoviesFixtureProvider
 import com.laterbox.app.movies.data.local.entity.HiddenTitleEntity
 import com.laterbox.app.movies.data.local.entity.MovieWatchHistoryEntity
 import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
+import com.laterbox.app.movies.data.provider.InternetArchiveMoviesProvider
+import com.laterbox.app.movies.data.provider.TmdbOptionalMoviesProvider
+import com.laterbox.app.movies.data.provider.TvMazeSeriesProvider
+import com.laterbox.app.movies.data.repository.MoviesRepositoryImpl
+import com.laterbox.app.movies.domain.model.MediaKind
+import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -25,7 +38,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -91,7 +106,9 @@ class EiSyncReliabilityTest {
 
     private fun newCoordinator(
         database: LaterboxDatabase = db,
-        nowMs: () -> Long = { 50_000L }
+        nowMs: () -> Long = { 50_000L },
+        maxPullPages: Int = 250,
+        maxSignalBatchesPerSync: Int = 20
     ): EiSyncCoordinator {
         val understandingRepo = UserUnderstandingRepository(
             intelligenceDao = database.intelligenceDao(),
@@ -103,7 +120,9 @@ class EiSyncReliabilityTest {
             userPreferencesRepository = prefsRepo,
             userUnderstandingRepository = understandingRepo,
             eiClient = newEiClient(),
-            nowMs = nowMs
+            nowMs = nowMs,
+            maxPullPages = maxPullPages,
+            maxSignalBatchesPerSync = maxSignalBatchesPerSync
         )
     }
 
@@ -684,5 +703,406 @@ class EiSyncReliabilityTest {
         assertTrue(newCoordinator(nowMs = { 101_000L }).syncSignedInAccountNow().isSuccess)
         assertNotNull(db.intelligenceDao().getSyncCheckpoint("account:uid-prefs-stable"))
         assertNotNull(db.intelligenceDao().getSyncCheckpoint("account:uid-second-account"))
+    }
+
+    @Test
+    fun pendingSignals_drainMultipleBatchesWithinBound_andPropagateFailure() = runBlocking {
+        val signalBatches = CopyOnWriteArrayList<Int>()
+        var failSignalsWithStatus: Int? = null
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: ""
+                return when {
+                    path.startsWith("/ei/v2/signals/batch") -> {
+                        val failCode = failSignalsWithStatus
+                        if (failCode != null) {
+                            MockResponse().setResponseCode(failCode).setBody("""{"detail":"signal outage"}""")
+                        } else {
+                            val obj = JSONObject(request.body.readUtf8())
+                            val events = obj.optJSONArray("events") ?: JSONArray()
+                            signalBatches.add(events.length())
+                            MockResponse().setResponseCode(200).setBody(
+                                JSONObject().apply {
+                                    put("accepted", events.length())
+                                    put("deduplicated", 0)
+                                    put("profileVersion", 3)
+                                    put("profile", emptyProfileJson(version = 3))
+                                }.toString()
+                            )
+                        }
+                    }
+                    path.startsWith("/ei/v2/sync/push") -> MockResponse().setResponseCode(200).setBody(
+                        JSONObject().apply {
+                            put("scopeKey", "user:uid-signal-test")
+                            put("serverCursorMs", 60_000L)
+                            put("appliedItems", 0)
+                            put("acceptedSignals", 0)
+                            put("profileVersion", 3)
+                            put("profile", emptyProfileJson(version = 3))
+                        }.toString()
+                    )
+                    path.startsWith("/ei/v2/sync/pull") -> MockResponse().setResponseCode(200).setBody(
+                        JSONObject().apply {
+                            put("scopeKey", "user:uid-signal-test")
+                            put("serverCursorMs", 60_000L)
+                            put("hasMore", false)
+                            put("items", JSONArray())
+                        }.toString()
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val iDao = db.intelligenceDao()
+        val batchSignals = (1..250).map { idx ->
+            IntelligenceSignalEntity(
+                eventId = "sig-$idx",
+                accountScope = "guest",
+                signalType = "TITLE_VIEWED",
+                surfaceScope = "MOVIES",
+                targetKey = "moviebox:m_$idx",
+                topicsCsv = "genre:action",
+                isMediaCue = true,
+                strength = 1.0,
+                createdAtMs = 1_000L + idx
+            )
+        }
+        iDao.insertSignals(batchSignals)
+
+        // Bounded drain at 2 batches -> syncs 200 signals and leaves 50 PENDING for next cycle
+        val boundedRes = newCoordinator(maxSignalBatchesPerSync = 2).syncPendingSignalsNow()
+        assertTrue(boundedRes.isSuccess)
+        assertEquals(200, boundedRes.getOrThrow())
+        assertEquals(listOf(100, 100), signalBatches.toList())
+        assertEquals(50, iDao.getPendingSignalsForSync(limit = 100).size)
+
+        // Default drain empties remaining 50
+        val remainderRes = newCoordinator().syncPendingSignalsNow()
+        assertTrue(remainderRes.isSuccess)
+        assertEquals(50, remainderRes.getOrThrow())
+        assertEquals(0, iDao.getPendingSignalsForSync(limit = 100).size)
+
+        // Signal push failure must propagate through runBackgroundSync() AND syncSignedInAccountNow()
+        iDao.insertSignal(
+            IntelligenceSignalEntity(
+                eventId = "sig-fail-prop",
+                accountScope = "guest",
+                signalType = "TITLE_LIKE",
+                surfaceScope = "MOVIES",
+                targetKey = "moviebox:m_999",
+                topicsCsv = "genre:drama",
+                isMediaCue = true,
+                strength = 1.0,
+                createdAtMs = 5_000L
+            )
+        )
+        failSignalsWithStatus = 503
+
+        val guestBgRes = newCoordinator().runBackgroundSync()
+        assertTrue(guestBgRes.isFailure)
+
+        signIn("uid-signal-test")
+        val signedInBgRes = newCoordinator().runBackgroundSync()
+        assertTrue(signedInBgRes.isFailure)
+        val signedInNowRes = newCoordinator().syncSignedInAccountNow()
+        assertTrue(signedInNowRes.isFailure)
+        assertEquals(1, iDao.getPendingSignalsForSync(limit = 10).size)
+    }
+
+    @Test
+    fun signalErrorClassification_separatesRetryableAuthAndPermanentValidation_andWorkerOutcome() = runBlocking {
+        var responseCode = 503
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return if (request.path?.startsWith("/ei/v2/signals/batch") == true) {
+                    MockResponse().setResponseCode(responseCode).setBody("""{"detail":"err_$responseCode"}""")
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        // 503/429/408/IOException -> retryable; 401/403 -> auth permanent for worker; 400/422 -> permanent validation
+        assertEquals(EiSyncCoordinator.SyncFailureKind.RETRYABLE, EiSyncCoordinator.classifySyncFailure(EiClientHttpException(503, "down")))
+        assertEquals(EiSyncCoordinator.SyncFailureKind.RETRYABLE, EiSyncCoordinator.classifySyncFailure(EiClientHttpException(429, "rate")))
+        assertEquals(EiSyncCoordinator.SyncFailureKind.RETRYABLE, EiSyncCoordinator.classifySyncFailure(java.net.SocketTimeoutException("timeout")))
+        assertEquals(EiSyncCoordinator.SyncFailureKind.AUTH_REQUIRED, EiSyncCoordinator.classifySyncFailure(EiClientHttpException(401, "unauth")))
+        assertEquals(EiSyncCoordinator.SyncFailureKind.AUTH_REQUIRED, EiSyncCoordinator.classifySyncFailure(EiClientHttpException(403, "forbidden")))
+        assertEquals(EiSyncCoordinator.SyncFailureKind.PERMANENT_VALIDATION, EiSyncCoordinator.classifySyncFailure(EiClientHttpException(400, "bad")))
+        assertEquals(EiSyncCoordinator.SyncFailureKind.PERMANENT_VALIDATION, EiSyncCoordinator.classifySyncFailure(EiClientHttpException(422, "unprocessable")))
+
+        assertEquals(
+            ListenableWorker.Result.retry(),
+            EiSyncWorker.decideWorkerResult(kotlin.Result.failure(EiClientHttpException(503, "down")), runAttemptCount = 0)
+        )
+        assertEquals(
+            ListenableWorker.Result.failure(),
+            EiSyncWorker.decideWorkerResult(kotlin.Result.failure(EiClientHttpException(503, "down")), runAttemptCount = 3)
+        )
+        assertEquals(
+            ListenableWorker.Result.failure(),
+            EiSyncWorker.decideWorkerResult(kotlin.Result.failure(EiClientHttpException(401, "unauth")), runAttemptCount = 0)
+        )
+        assertEquals(
+            ListenableWorker.Result.failure(),
+            EiSyncWorker.decideWorkerResult(kotlin.Result.failure(EiClientHttpException(400, "bad")), runAttemptCount = 0)
+        )
+
+        val iDao = db.intelligenceDao()
+        iDao.insertSignal(
+            IntelligenceSignalEntity(
+                eventId = "sig-401",
+                accountScope = "guest",
+                signalType = "TITLE_VIEWED",
+                surfaceScope = "MOVIES",
+                targetKey = "moviebox:m_401",
+                topicsCsv = "",
+                isMediaCue = true,
+                strength = 1.0,
+                createdAtMs = 1_000L
+            )
+        )
+        responseCode = 401
+        val res401 = newCoordinator().syncPendingSignalsNow()
+        assertTrue(res401.isFailure)
+        // Auth failure increments syncAttempts once so re-auth can still upload later
+        val after401 = iDao.getPendingSignalsForSync(limit = 10)
+        assertEquals(1, after401.size)
+        assertEquals(1, after401.first().syncAttempts)
+
+        // 400 validation failure permanently exhausts signal retry attempts
+        responseCode = 400
+        val res400 = newCoordinator().syncPendingSignalsNow()
+        assertTrue(res400.isFailure)
+        assertTrue(iDao.getPendingSignalsForSync(limit = 10).isEmpty())
+    }
+
+    @Test
+    fun inboundPull_hittingMaxPullPagesOrStalledCursor_failsSafelyWithoutAdvancingCheckpoint() = runBlocking {
+        signIn("uid-pull-limit")
+        val iDao = db.intelligenceDao()
+        iDao.upsertSyncCheckpoint(
+            SyncCheckpointEntity(
+                accountScope = "account:uid-pull-limit",
+                lastCursorMs = 1_000L,
+                lastSyncAttemptMs = 1_000L,
+                lastSyncSuccessMs = 1_000L,
+                pendingTombstonesJson = "{}"
+            )
+        )
+
+        var stallCursor = false
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: ""
+                return when {
+                    path.startsWith("/ei/v2/sync/push") -> MockResponse().setResponseCode(200).setBody(
+                        JSONObject().apply {
+                            put("scopeKey", "user:uid-pull-limit")
+                            put("serverCursorMs", 1_000L)
+                            put("appliedItems", 0)
+                            put("acceptedSignals", 0)
+                            put("profileVersion", 1)
+                            put("profile", emptyProfileJson("user:uid-pull-limit", 1))
+                        }.toString()
+                    )
+                    path.startsWith("/ei/v2/sync/pull") -> {
+                        val url = request.requestUrl!!
+                        val cursorToken = url.queryParameter("cursor_token")
+                        val pageIdx = cursorToken?.removePrefix("tok_")?.toIntOrNull() ?: 1
+                        val linkPayload = JSONObject().apply {
+                            put("originalUrl", "https://example.com/page-$pageIdx")
+                            put("normalizedUrl", "https://example.com/page-$pageIdx")
+                            put("title", "Page $pageIdx")
+                            put("domain", "example.com")
+                            put("contentType", "WEBSITE")
+                            put("createdAt", 1_000L + pageIdx)
+                            put("updatedAt", 1_000L + pageIdx)
+                        }
+                        MockResponse().setResponseCode(200).setBody(
+                            JSONObject().apply {
+                                put("scopeKey", "user:uid-pull-limit")
+                                put("serverCursorMs", if (stallCursor) 1_000L else 1_000L + pageIdx * 100L)
+                                put("hasMore", true)
+                                if (!stallCursor) put("nextCursorToken", "tok_${pageIdx + 1}")
+                                put("items", JSONArray().put(
+                                    JSONObject().apply {
+                                        put("entityType", "saved_link")
+                                        put("entityId", "link:page-$pageIdx")
+                                        put("updatedAtMs", 1_000L + pageIdx)
+                                        put("deleted", false)
+                                        put("payload", linkPayload)
+                                    }
+                                ))
+                            }.toString()
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        // Case 1: maxPullPages = 2 reached while hasMore=true -> must fail and preserve cursor 1_000L + empty Room table
+        val limitFail = newCoordinator(maxPullPages = 2).syncSignedInAccountNow()
+        assertTrue(limitFail.isFailure)
+        assertEquals(1_000L, iDao.getSyncCheckpoint("account:uid-pull-limit")?.lastCursorMs)
+        assertTrue(db.savedLinkDao().getAllLinksSnapshot().isEmpty())
+
+        // Case 2: Backend returns hasMore=true with stalled cursor -> must fail and preserve cursor 1_000L
+        stallCursor = true
+        val stallFail = newCoordinator(maxPullPages = 50).syncSignedInAccountNow()
+        assertTrue(stallFail.isFailure)
+        assertEquals(1_000L, iDao.getSyncCheckpoint("account:uid-pull-limit")?.lastCursorMs)
+        assertTrue(db.savedLinkDao().getAllLinksSnapshot().isEmpty())
+    }
+
+    @Test
+    fun durableDeletionTombstones_propagateAcrossAllEntityTypesWithoutResurrection() = runBlocking {
+        signIn("uid-tombstone-e2e")
+        val dbDeviceB = Room.inMemoryDatabaseBuilder(context, LaterboxDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dispatcher = StatefulSyncDispatcher(defaultPullPageLimit = 50)
+            server.dispatcher = dispatcher
+
+            var clockMs = 10_000L
+            fun createRepos(targetDb: LaterboxDatabase): Triple<CollectionRepository, LinkRepository, Pair<UserUnderstandingRepository, MoviesRepositoryImpl>> {
+                val iDao = targetDb.intelligenceDao()
+                val colRepo = CollectionRepository(targetDb.collectionDao(), iDao, nowMs = { clockMs })
+                val linkRepo = LinkRepository(targetDb.savedLinkDao(), intelligenceDao = iDao, nowMs = { clockMs })
+                val understandingRepo = UserUnderstandingRepository(
+                    intelligenceDao = iDao,
+                    userPreferencesRepository = prefsRepo,
+                    moviesDao = targetDb.moviesDao(),
+                    savedLinkDao = targetDb.savedLinkDao(),
+                    nowMs = { clockMs }
+                )
+                val okHttp = OkHttpClient()
+                val moviesRepo = MoviesRepositoryImpl(
+                    moviesDao = targetDb.moviesDao(),
+                    internetArchiveProvider = InternetArchiveMoviesProvider(okHttp, "http://127.0.0.1"),
+                    tvMazeProvider = TvMazeSeriesProvider(okHttp, "http://127.0.0.1"),
+                    tmdbProvider = TmdbOptionalMoviesProvider(okHttp, apiKeyProvider = { "" }, baseUrl = "http://127.0.0.1"),
+                    fixtureProvider = DevelopmentMoviesFixtureProvider(),
+                    nowMs = { clockMs },
+                    intelligenceDao = iDao
+                )
+                return Triple(colRepo, linkRepo, understandingRepo to moviesRepo)
+            }
+
+            val (colRepoA, linkRepoA, pairA) = createRepos(db)
+            val (understandingA, moviesRepoA) = pairA
+            val (_, _, pairB) = createRepos(dbDeviceB)
+            val (_, _) = pairB
+
+            val m1 = MovieTitleSummary(
+                id = "m_1",
+                providerId = "moviebox",
+                kind = MediaKind.MOVIE,
+                title = "Arrival",
+                genres = listOf("Sci-Fi")
+            )
+            val mHidden = MovieTitleSummary(
+                id = "m_h1",
+                providerId = "moviebox",
+                kind = MediaKind.MOVIE,
+                title = "Hidden Film"
+            )
+
+            // 1. Device A creates items across every synced deletable entity type
+            val colId = colRepoA.createCollection("Favorites")
+            val linkId = linkRepoA.saveLink(originalUrl = "https://example.com/article-tomb", title = "Article Tomb", autoFetchMetadata = false)
+            assertTrue(linkId > 0)
+            assertTrue(moviesRepoA.toggleWatchlist(m1))
+            moviesRepoA.markWatched(m1, durationMs = 120_000L)
+            understandingA.setTitleReaction(m1, TitleReaction.LIKE, timestampMs = clockMs)
+            moviesRepoA.setTitleHidden(mHidden, hidden = true)
+            understandingA.recordSuggestionDismissal(
+                SuggestionDismissalType.PICK_BACK_UP,
+                linkId,
+                "https://example.com/article-tomb",
+                timestampMs = clockMs
+            )
+
+            // Device A pushes, Device B pulls all 7 entities
+            assertTrue(newCoordinator(database = db, nowMs = { clockMs }).syncSignedInAccountNow().isSuccess)
+            assertTrue(newCoordinator(database = dbDeviceB, nowMs = { clockMs }).syncSignedInAccountNow().isSuccess)
+
+            assertEquals(1, dbDeviceB.collectionDao().getCollectionsSnapshot().size)
+            assertEquals(1, dbDeviceB.savedLinkDao().getAllLinksSnapshot().size)
+            assertEquals(1, dbDeviceB.moviesDao().getWatchlistSnapshot().size)
+            assertEquals(1, dbDeviceB.moviesDao().getWatchHistorySnapshot(50).size)
+            assertEquals(1, dbDeviceB.intelligenceDao().getAllTitleFeedbackSnapshot().size)
+            assertEquals(1, dbDeviceB.moviesDao().getHiddenTitlesSnapshot().size)
+            assertEquals(1, dbDeviceB.intelligenceDao().getAllDismissalsSnapshot().size)
+
+            // 2. Device A deletes/unhides/clears all 7 items at t = 20_000L
+            clockMs = 20_000L
+            colRepoA.deleteCollection(colId)
+            linkRepoA.deleteLink(linkId)
+            assertFalse(moviesRepoA.toggleWatchlist(m1))
+            moviesRepoA.markUnwatched("moviebox", "m_1", null, null)
+            understandingA.setTitleReaction(m1, null, timestampMs = clockMs)
+            moviesRepoA.setTitleHidden(mHidden, hidden = false)
+            understandingA.clearSuggestionDismissal(SuggestionDismissalType.PICK_BACK_UP, "https://example.com/article-tomb")
+
+            val recordedTombstones = db.intelligenceDao().getAllSyncTombstonesSnapshot()
+            assertEquals(7, recordedTombstones.size)
+
+            // Simulate push failure -> tombstones must remain durable locally
+            dispatcher.failPushOnAttempt = dispatcher.pushAttemptCounter.get() + 1
+            assertTrue(newCoordinator(database = db, nowMs = { clockMs }).syncSignedInAccountNow().isFailure)
+            assertEquals(7, db.intelligenceDao().getAllSyncTombstonesSnapshot().size)
+
+            // Recover & Device A pushes tombstones -> local tombstones are cleaned after ack
+            dispatcher.failPushOnAttempt = null
+            clockMs = 21_000L
+            assertTrue(newCoordinator(database = db, nowMs = { clockMs }).syncSignedInAccountNow().isSuccess)
+            assertTrue(db.intelligenceDao().getAllSyncTombstonesSnapshot().isEmpty())
+
+            // Device B pulls tombstones -> all 7 deleted on Device B
+            assertTrue(newCoordinator(database = dbDeviceB, nowMs = { clockMs }).syncSignedInAccountNow().isSuccess)
+
+            assertTrue(dbDeviceB.collectionDao().getCollectionsSnapshot().isEmpty())
+            assertTrue(dbDeviceB.savedLinkDao().getAllLinksSnapshot().isEmpty())
+            assertTrue(dbDeviceB.moviesDao().getWatchlistSnapshot().isEmpty())
+            assertTrue(dbDeviceB.moviesDao().getWatchHistorySnapshot(50).isEmpty())
+            assertTrue(dbDeviceB.intelligenceDao().getAllTitleFeedbackSnapshot().isEmpty())
+            assertTrue(dbDeviceB.moviesDao().getHiddenTitlesSnapshot().isEmpty())
+            assertTrue(dbDeviceB.intelligenceDao().getAllDismissalsSnapshot().isEmpty())
+
+            // 3. Re-sync both devices to verify ZERO resurrection
+            clockMs = 25_000L
+            assertTrue(newCoordinator(database = db, nowMs = { clockMs }).syncSignedInAccountNow().isSuccess)
+            assertTrue(newCoordinator(database = dbDeviceB, nowMs = { clockMs }).syncSignedInAccountNow().isSuccess)
+
+            assertTrue(db.collectionDao().getCollectionsSnapshot().isEmpty())
+            assertTrue(db.savedLinkDao().getAllLinksSnapshot().isEmpty())
+            assertTrue(db.moviesDao().getWatchlistSnapshot().isEmpty())
+            assertTrue(db.moviesDao().getWatchHistorySnapshot(50).isEmpty())
+            assertTrue(db.intelligenceDao().getAllTitleFeedbackSnapshot().isEmpty())
+            assertTrue(db.moviesDao().getHiddenTitlesSnapshot().isEmpty())
+            assertTrue(db.intelligenceDao().getAllDismissalsSnapshot().isEmpty())
+            assertTrue(dbDeviceB.collectionDao().getCollectionsSnapshot().isEmpty())
+            assertTrue(dbDeviceB.savedLinkDao().getAllLinksSnapshot().isEmpty())
+            assertTrue(dbDeviceB.moviesDao().getWatchlistSnapshot().isEmpty())
+            assertTrue(dbDeviceB.moviesDao().getWatchHistorySnapshot(50).isEmpty())
+            assertTrue(dbDeviceB.intelligenceDao().getAllTitleFeedbackSnapshot().isEmpty())
+            assertTrue(dbDeviceB.moviesDao().getHiddenTitlesSnapshot().isEmpty())
+            assertTrue(dbDeviceB.intelligenceDao().getAllDismissalsSnapshot().isEmpty())
+
+            // 4. Re-adding on Device A clears tombstone and propagates to Device B without older tombstone deleting it
+            clockMs = 30_000L
+            colRepoA.createCollection("Favorites")
+            assertTrue(moviesRepoA.toggleWatchlist(m1))
+            assertTrue(newCoordinator(database = db, nowMs = { clockMs }).syncSignedInAccountNow().isSuccess)
+            assertTrue(newCoordinator(database = dbDeviceB, nowMs = { clockMs }).syncSignedInAccountNow().isSuccess)
+            assertEquals(1, dbDeviceB.collectionDao().getCollectionsSnapshot().size)
+            assertEquals(1, dbDeviceB.moviesDao().getWatchlistSnapshot().size)
+        } finally {
+            dbDeviceB.close()
+        }
     }
 }

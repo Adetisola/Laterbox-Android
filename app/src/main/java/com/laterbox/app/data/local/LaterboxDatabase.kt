@@ -25,6 +25,7 @@ import com.laterbox.app.data.local.entity.NotificationHistoryEntity
 import com.laterbox.app.data.local.entity.SavedLinkEntity
 import com.laterbox.app.data.local.entity.SuggestionDismissalEntity
 import com.laterbox.app.data.local.entity.SyncCheckpointEntity
+import com.laterbox.app.data.local.entity.SyncTombstoneEntity
 import com.laterbox.app.data.local.entity.TitleFeedbackEntity
 import com.laterbox.app.data.local.entity.UserTasteFacetEntity
 import com.laterbox.app.media.data.db.dao.DownloadPlaybackProgressDao
@@ -80,9 +81,10 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
         CloudUserProfileCacheEntity::class,
         MediaContentProfileEntity::class,
         CachedRecommendationEntity::class,
-        SyncCheckpointEntity::class
+        SyncCheckpointEntity::class,
+        SyncTombstoneEntity::class
     ],
-    version = 24,
+    version = 25,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -1261,6 +1263,25 @@ abstract class LaterboxDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ei_sync_tombstones` (
+                        `entity_type` TEXT NOT NULL,
+                        `entity_id` TEXT NOT NULL,
+                        `deleted_at_ms` INTEGER NOT NULL,
+                        `payload_json` TEXT NOT NULL,
+                        PRIMARY KEY(`entity_type`, `entity_id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ei_sync_tombstones_deleted_at_ms` ON `ei_sync_tombstones` (`deleted_at_ms`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: LaterboxDatabase? = null
 
@@ -1294,7 +1315,8 @@ abstract class LaterboxDatabase : RoomDatabase() {
                         MIGRATION_20_21,
                         MIGRATION_21_22,
                         MIGRATION_22_23,
-                        MIGRATION_23_24
+                        MIGRATION_23_24,
+                        MIGRATION_24_25
                     )
                     .build()
                     .also { INSTANCE = it }

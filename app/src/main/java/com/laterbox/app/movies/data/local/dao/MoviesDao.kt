@@ -182,6 +182,23 @@ interface MoviesDao {
 
     @Query(
         """
+        SELECT * FROM hidden_titles
+        WHERE media_key = :mediaKey
+           OR composite_id = :compositeId
+           OR (:canonicalId IS NOT NULL AND canonical_id = :canonicalId)
+           OR (provider_id = :providerId AND title_id = :titleId)
+        """
+    )
+    suspend fun getHiddenTitlesForTarget(
+        mediaKey: String,
+        compositeId: String,
+        canonicalId: String?,
+        providerId: String,
+        titleId: String
+    ): List<HiddenTitleEntity>
+
+    @Query(
+        """
         DELETE FROM hidden_titles
         WHERE media_key = :mediaKey
            OR composite_id = :compositeId
@@ -258,6 +275,12 @@ interface MoviesDao {
 
     @Query("DELETE FROM movie_watch_history WHERE history_key = :historyKey")
     suspend fun deleteWatchHistoryEntry(historyKey: String)
+
+    @Query("SELECT * FROM movie_watch_history WHERE is_trailer = 0 AND (composite_id = :compositeId OR (:canonicalId IS NOT NULL AND canonical_id = :canonicalId))")
+    suspend fun getAllWatchHistoryForTitleSnapshot(compositeId: String, canonicalId: String?): List<MovieWatchHistoryEntity>
+
+    @Query("SELECT * FROM movie_watch_history WHERE is_trailer = :isTrailer")
+    suspend fun getWatchHistoryByTrailerFlagSnapshot(isTrailer: Boolean): List<MovieWatchHistoryEntity>
 
     @Query("DELETE FROM movie_watch_history WHERE is_trailer = 0 AND (composite_id = :compositeId OR (:canonicalId IS NOT NULL AND canonical_id = :canonicalId))")
     suspend fun deleteAllWatchHistoryForTitle(compositeId: String, canonicalId: String?)

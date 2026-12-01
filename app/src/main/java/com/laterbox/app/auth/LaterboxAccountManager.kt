@@ -451,6 +451,7 @@ class LaterboxAccountManager(
             iDao.clearAllCloudUserProfiles()
             iDao.clearAllCachedRecommendations()
             iDao.clearAllSyncCheckpoints()
+            iDao.clearAllSyncTombstones()
 
             val mDao = database.moviesDao()
             mDao.clearWatchlist()

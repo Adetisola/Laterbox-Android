@@ -108,6 +108,9 @@ interface IntelligenceDao {
     @Query("UPDATE intelligence_signals SET sync_state = 'FAILED', sync_attempts = sync_attempts + 1, last_sync_error = :error WHERE event_id IN (:eventIds)")
     suspend fun markSignalsSyncFailed(eventIds: List<String>, error: String?)
 
+    @Query("UPDATE intelligence_signals SET sync_state = 'FAILED', sync_attempts = :attempts, last_sync_error = :error WHERE event_id IN (:eventIds)")
+    suspend fun markSignalsSyncPermanentlyFailed(eventIds: List<String>, error: String?, attempts: Int = 8)
+
     @Query(
         """
         SELECT * FROM intelligence_signals
@@ -264,4 +267,22 @@ interface IntelligenceDao {
 
     @Query("DELETE FROM ei_sync_checkpoints")
     suspend fun clearAllSyncCheckpoints()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncTombstone(tombstone: com.laterbox.app.data.local.entity.SyncTombstoneEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncTombstones(tombstones: List<com.laterbox.app.data.local.entity.SyncTombstoneEntity>)
+
+    @Query("SELECT * FROM ei_sync_tombstones ORDER BY deleted_at_ms ASC")
+    suspend fun getAllSyncTombstonesSnapshot(): List<com.laterbox.app.data.local.entity.SyncTombstoneEntity>
+
+    @Query("DELETE FROM ei_sync_tombstones WHERE entity_type = :entityType AND entity_id = :entityId")
+    suspend fun deleteSyncTombstone(entityType: String, entityId: String)
+
+    @Query("DELETE FROM ei_sync_tombstones WHERE entity_type = :entityType AND entity_id = :entityId AND deleted_at_ms <= :maxDeletedAtMs")
+    suspend fun deleteSyncTombstoneIfNotNewer(entityType: String, entityId: String, maxDeletedAtMs: Long)
+
+    @Query("DELETE FROM ei_sync_tombstones")
+    suspend fun clearAllSyncTombstones()
 }

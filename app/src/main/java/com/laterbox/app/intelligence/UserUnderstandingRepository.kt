@@ -499,6 +499,17 @@ class UserUnderstandingRepository(
         writeMutex.withLock {
             if (reaction == null) {
                 intelligenceDao.deleteTitleFeedback(mediaKey, item.compositeId)
+                intelligenceDao.upsertSyncTombstone(
+                    com.laterbox.app.data.local.entity.SyncTombstoneEntity(
+                        entityType = "title_feedback",
+                        entityId = mediaKey,
+                        deletedAtMs = timestampMs,
+                        payloadJson = org.json.JSONObject()
+                            .put("mediaKey", mediaKey)
+                            .put("compositeId", item.compositeId)
+                            .toString()
+                    )
+                )
             } else {
                 intelligenceDao.upsertTitleFeedback(
                     TitleFeedbackEntity(
@@ -514,6 +525,7 @@ class UserUnderstandingRepository(
                         updatedAtMs = timestampMs
                     )
                 )
+                intelligenceDao.deleteSyncTombstone("title_feedback", mediaKey)
             }
         }
     }
@@ -552,6 +564,7 @@ class UserUnderstandingRepository(
                     suppressUntilMs = suppressUntil
                 )
             )
+            intelligenceDao.deleteSyncTombstone("suggestion_dismissal", dismissalKey)
         }
     }
 
@@ -560,8 +573,17 @@ class UserUnderstandingRepository(
         normalizedUrl: String
     ) = withContext(Dispatchers.IO) {
         val linkHash = TopicExtractor.stableLinkIdentityHash(normalizedUrl)
+        val dismissalKey = "${type.name}:$linkHash"
         writeMutex.withLock {
-            intelligenceDao.deleteDismissalByKey("${type.name}:$linkHash")
+            intelligenceDao.deleteDismissalByKey(dismissalKey)
+            intelligenceDao.upsertSyncTombstone(
+                com.laterbox.app.data.local.entity.SyncTombstoneEntity(
+                    entityType = "suggestion_dismissal",
+                    entityId = dismissalKey,
+                    deletedAtMs = nowMs(),
+                    payloadJson = org.json.JSONObject().put("dismissalKey", dismissalKey).toString()
+                )
+            )
         }
     }
 

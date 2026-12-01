@@ -13,6 +13,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.laterbox.app.LaterboxApplication
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 class EiSyncWorker(
@@ -22,17 +23,15 @@ class EiSyncWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? LaterboxApplication ?: return Result.success()
-        val syncResult = runCatching {
+        val syncResult = try {
             app.container.eiSyncCoordinator.runBackgroundSync()
-        }.getOrElse { t ->
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
             Log.w(TAG, "EI background sync exception: ${t.message}")
             kotlin.Result.failure(t)
         }
-        return if (syncResult.isSuccess || runAttemptCount >= MAX_ATTEMPTS) {
-            Result.success()
-        } else {
-            Result.retry()
-        }
+        return decideWorkerResult(syncResult, runAttemptCount)
     }
 
     companion object {
@@ -40,6 +39,16 @@ class EiSyncWorker(
         private const val PERIODIC_WORK_NAME = "laterbox_ei_periodic_sync"
         private const val SOON_WORK_NAME = "laterbox_ei_soon_sync"
         private const val MAX_ATTEMPTS = 3
+
+        internal fun decideWorkerResult(syncResult: kotlin.Result<Unit>, runAttemptCount: Int): Result {
+            if (syncResult.isSuccess) return Result.success()
+            val error = syncResult.exceptionOrNull()
+            return if (!EiSyncCoordinator.isRetryableSyncFailure(error) || runAttemptCount >= MAX_ATTEMPTS) {
+                Result.failure()
+            } else {
+                Result.retry()
+            }
+        }
 
         fun enqueuePeriodic(context: Context) {
             runCatching {

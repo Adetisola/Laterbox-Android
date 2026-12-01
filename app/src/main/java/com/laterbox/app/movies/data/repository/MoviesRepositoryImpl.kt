@@ -104,6 +104,7 @@ class MoviesRepositoryImpl(
     private val onAnalyticsError: ((category: String, screenId: String?) -> Unit)? = null,
     private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null,
     private val userUnderstandingRepository: com.laterbox.app.intelligence.UserUnderstandingRepository? = null,
+    private val intelligenceDao: com.laterbox.app.data.local.dao.IntelligenceDao? = null,
 ) : MoviesRepository {
 
     @Volatile
@@ -116,6 +117,59 @@ class MoviesRepositoryImpl(
 
     private val _movieBoxAvailability = MutableStateFlow(MovieBoxAvailabilityState())
     override val movieBoxAvailability: StateFlow<MovieBoxAvailabilityState> = _movieBoxAvailability.asStateFlow()
+
+    private suspend fun clearSyncTombstone(entityType: String, entityId: String) {
+        val key = entityId.trim()
+        if (key.isEmpty()) return
+        intelligenceDao?.deleteSyncTombstone(entityType, key)
+    }
+
+    private suspend fun recordWatchlistRemovalTombstones(
+        existingCompositeId: String,
+        existingCanonicalId: String?,
+        resolvedCompositeId: String,
+        resolvedCanonicalId: String?
+    ) {
+        val dao = intelligenceDao ?: return
+        val ts = nowMs()
+        val entries = linkedMapOf<String, String?>()
+        entries[existingCompositeId] = existingCanonicalId
+        if (resolvedCompositeId != existingCompositeId) {
+            entries[resolvedCompositeId] = resolvedCanonicalId ?: existingCanonicalId
+        }
+        val tombstones = entries.entries.mapNotNull { (cid, canon) ->
+            val clean = cid.trim()
+            if (clean.isEmpty()) null else com.laterbox.app.data.local.entity.SyncTombstoneEntity(
+                entityType = "movie_watchlist",
+                entityId = clean,
+                deletedAtMs = ts,
+                payloadJson = org.json.JSONObject().apply {
+                    put("compositeId", clean)
+                    put("canonicalId", canon ?: org.json.JSONObject.NULL)
+                }.toString()
+            )
+        }
+        if (tombstones.isNotEmpty()) dao.upsertSyncTombstones(tombstones)
+    }
+
+    private suspend fun recordWatchHistoryDeletionTombstones(historyKeys: List<String>) {
+        val dao = intelligenceDao ?: return
+        val ts = nowMs()
+        val tombstones = historyKeys.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .map { key ->
+                com.laterbox.app.data.local.entity.SyncTombstoneEntity(
+                    entityType = "movie_watch_history",
+                    entityId = key,
+                    deletedAtMs = ts,
+                    payloadJson = org.json.JSONObject().put("historyKey", key).toString()
+                )
+            }
+            .toList()
+        if (tombstones.isNotEmpty()) dao.upsertSyncTombstones(tombstones)
+    }
 
     private fun activeMovieBox(): MovieBoxProvider? {
         val provider = movieBoxProvider ?: return null
@@ -2024,10 +2078,12 @@ class MoviesRepositoryImpl(
         if (existing != null) {
             moviesDao.deleteWatchlistItem(existing.compositeId)
             cid?.let { moviesDao.deleteWatchlistItemsByCanonical(it) }
+            recordWatchlistRemovalTombstones(existing.compositeId, existing.canonicalId, resolved.compositeId, cid)
             intelligenceSignalLogger?.logWatchlistChange(resolved, added = false)
             false
         } else {
             moviesDao.insertWatchlistItem(resolved.toWatchlistEntity(nowMs()))
+            clearSyncTombstone("movie_watchlist", resolved.compositeId)
             intelligenceSignalLogger?.logWatchlistChange(resolved, added = true)
             true
         }
@@ -2277,6 +2333,7 @@ class MoviesRepositoryImpl(
                 isHiddenTitle = existing?.isHiddenTitle ?: false
             )
         )
+        clearSyncTombstone("movie_watch_history", existing?.historyKey ?: key)
 
         if (!wasCompleted && reachedCompletion) {
             intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = true, isRewatch = false, isManual = false)
@@ -2507,9 +2564,10 @@ class MoviesRepositoryImpl(
             isRewatch || alreadyCompleted -> (existing?.rewatchCount ?: 0) + 1
             else -> existing?.rewatchCount ?: 0
         }
+        val persistedHistoryKey = existing?.historyKey ?: key
         moviesDao.upsertWatchHistory(
             MovieWatchHistoryEntity(
-                historyKey = existing?.historyKey ?: key,
+                historyKey = persistedHistoryKey,
                 compositeId = existing?.compositeId ?: resolved.compositeId,
                 providerId = resolved.providerId,
                 titleId = resolved.id,
@@ -2532,6 +2590,7 @@ class MoviesRepositoryImpl(
                 isHiddenTitle = false
             )
         )
+        clearSyncTombstone("movie_watch_history", persistedHistoryKey)
         intelligenceSignalLogger?.logWatchProgress(
             resolved,
             effectiveDuration,
@@ -2710,10 +2769,17 @@ class MoviesRepositoryImpl(
         if (seasonNumber == null && episodeNumber == null) {
             val resolvedComposite = "$resolvedProviderId:$resolvedTitleId"
             val rawComposite = "$providerId:$titleId"
+            val affectedKeys = linkedSetOf<String>().apply {
+                moviesDao.getAllWatchHistoryForTitleSnapshot(resolvedComposite, cid).forEach { add(it.historyKey) }
+                if (rawComposite != resolvedComposite) {
+                    moviesDao.getAllWatchHistoryForTitleSnapshot(rawComposite, cid).forEach { add(it.historyKey) }
+                }
+            }
             moviesDao.deleteAllWatchHistoryForTitle(resolvedComposite, cid)
             if (rawComposite != resolvedComposite) {
                 moviesDao.deleteAllWatchHistoryForTitle(rawComposite, cid)
             }
+            recordWatchHistoryDeletionTombstones(affectedKeys.toList())
             return@withContext
         }
         val key = buildHistoryKey(resolvedProviderId, resolvedTitleId, seasonNumber, episodeNumber)
@@ -2723,8 +2789,10 @@ class MoviesRepositoryImpl(
             }
         if (existing != null) {
             moviesDao.deleteWatchHistoryEntry(existing.historyKey)
+            recordWatchHistoryDeletionTombstones(listOf(existing.historyKey))
         } else {
             moviesDao.deleteWatchHistoryEntry(key)
+            recordWatchHistoryDeletionTombstones(listOf(key))
         }
     }
 
@@ -2824,6 +2892,7 @@ class MoviesRepositoryImpl(
                     hiddenAt = nowMs()
                 )
             )
+            clearSyncTombstone("hidden_title", mediaKey)
             val signalSummary = cached ?: MovieTitleSummary(
                 id = resolvedTitleId,
                 providerId = resolvedProviderId,
@@ -2839,12 +2908,26 @@ class MoviesRepositoryImpl(
         } else {
             val fallbackKind = itemHint?.kind?.wireValue ?: MediaKind.MOVIE.wireValue
             val mediaKey = cid ?: "$resolvedProviderId:$resolvedTitleId:$fallbackKind"
+            val matchedHidden = LinkedHashSet<HiddenTitleEntity>().apply {
+                addAll(moviesDao.getHiddenTitlesForTarget(mediaKey, resolvedCompositeId, cid, resolvedProviderId, resolvedTitleId))
+                if (rawCompositeId != resolvedCompositeId) {
+                    addAll(
+                        moviesDao.getHiddenTitlesForTarget(
+                            cid ?: "$providerId:$titleId:$fallbackKind",
+                            rawCompositeId,
+                            cid,
+                            providerId,
+                            titleId
+                        )
+                    )
+                }
+            }
             moviesDao.deleteHiddenTitle(
                 mediaKey = mediaKey,
                 compositeId = resolvedCompositeId,
                 canonicalId = cid,
                 providerId = resolvedProviderId,
-                titleId = resolvedTitleId
+                titleId = titleId
             )
             if (rawCompositeId != resolvedCompositeId) {
                 moviesDao.deleteHiddenTitle(
@@ -2857,6 +2940,28 @@ class MoviesRepositoryImpl(
             }
             moviesDao.setTitleHidden(resolvedCompositeId, cid, hidden = false)
             moviesDao.setHiddenFromContinueWatching(resolvedCompositeId, cid, hidden = false)
+            val ts = nowMs()
+            val tombstoneKeys = linkedSetOf<String>().apply {
+                matchedHidden.forEach { if (it.mediaKey.isNotBlank()) add(it.mediaKey) }
+                add(mediaKey)
+            }
+            val tombstones = tombstoneKeys.map { key ->
+                com.laterbox.app.data.local.entity.SyncTombstoneEntity(
+                    entityType = "hidden_title",
+                    entityId = key,
+                    deletedAtMs = ts,
+                    payloadJson = org.json.JSONObject().apply {
+                        put("mediaKey", key)
+                        put("compositeId", resolvedCompositeId)
+                        put("providerId", resolvedProviderId)
+                        put("titleId", resolvedTitleId)
+                        put("canonicalId", cid ?: org.json.JSONObject.NULL)
+                    }.toString()
+                )
+            }
+            if (tombstones.isNotEmpty()) {
+                intelligenceDao?.upsertSyncTombstones(tombstones)
+            }
         }
     }
 
@@ -2888,17 +2993,24 @@ class MoviesRepositoryImpl(
                 isTrailer = true
             )
         )
+        clearSyncTombstone("movie_watch_history", key)
     }
 
     override suspend fun deleteViewingHistoryEntry(historyKey: String) = withContext(ioDispatcher) {
         moviesDao.deleteWatchHistoryEntry(historyKey)
+        recordWatchHistoryDeletionTombstones(listOf(historyKey))
     }
 
     override suspend fun clearViewingHistory(trailersOnly: Boolean?) = withContext(ioDispatcher) {
+        val affected = when (trailersOnly) {
+            null -> moviesDao.getWatchHistorySnapshot(Int.MAX_VALUE)
+            else -> moviesDao.getWatchHistoryByTrailerFlagSnapshot(trailersOnly)
+        }
         when (trailersOnly) {
             null -> moviesDao.clearWatchHistory()
             else -> moviesDao.clearWatchHistoryByTrailerFlag(trailersOnly)
         }
+        recordWatchHistoryDeletionTombstones(affected.map { it.historyKey })
     }
 
     override fun observeRecentlyViewed(limit: Int): Flow<List<MovieTitleSummary>> =
@@ -3357,9 +3469,11 @@ class MoviesRepositoryImpl(
         if (existing != null) {
             moviesDao.deleteWatchlistItem(existing.compositeId)
             cid?.let { moviesDao.deleteWatchlistItemsByCanonical(it) }
+            recordWatchlistRemovalTombstones(existing.compositeId, existing.canonicalId, resolved.compositeId, cid)
             false
         } else {
             moviesDao.insertWatchlistItem(resolved.toWatchlistEntity(nowMs()))
+            clearSyncTombstone("movie_watchlist", resolved.compositeId)
             true
         }
     }
@@ -3398,9 +3512,10 @@ class MoviesRepositoryImpl(
         }
         val alreadyCompleted = existing?.isCompleted == true
         val newRewatchCount = if (isRewatch || alreadyCompleted) (existing?.rewatchCount ?: 0) + 1 else (existing?.rewatchCount ?: 0)
+        val persistedHistoryKey = existing?.historyKey ?: key
         moviesDao.upsertWatchHistory(
             MovieWatchHistoryEntity(
-                historyKey = existing?.historyKey ?: key,
+                historyKey = persistedHistoryKey,
                 compositeId = existing?.compositeId ?: resolved.compositeId,
                 providerId = resolved.providerId,
                 titleId = resolved.id,
@@ -3423,6 +3538,7 @@ class MoviesRepositoryImpl(
                 isHiddenTitle = false
             )
         )
+        clearSyncTombstone("movie_watch_history", persistedHistoryKey)
     }
 
     override suspend fun scheduleViewingReminderWithSignalPolicy(

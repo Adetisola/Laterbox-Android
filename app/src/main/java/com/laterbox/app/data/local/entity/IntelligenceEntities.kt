@@ -264,3 +264,21 @@ data class SyncCheckpointEntity(
     @ColumnInfo(name = "pending_tombstones_json")
     val pendingTombstonesJson: String = "[]"
 )
+
+@Entity(
+    tableName = "ei_sync_tombstones",
+    primaryKeys = ["entity_type", "entity_id"],
+    indices = [
+        Index(value = ["deleted_at_ms"])
+    ]
+)
+data class SyncTombstoneEntity(
+    @ColumnInfo(name = "entity_type")
+    val entityType: String,
+    @ColumnInfo(name = "entity_id")
+    val entityId: String,
+    @ColumnInfo(name = "deleted_at_ms")
+    val deletedAtMs: Long,
+    @ColumnInfo(name = "payload_json")
+    val payloadJson: String = "{}"
+)

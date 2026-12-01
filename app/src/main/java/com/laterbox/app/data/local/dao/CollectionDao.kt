@@ -34,6 +34,9 @@ interface CollectionDao {
     @Query("SELECT * FROM collections WHERE id = :id")
     fun getCollectionById(id: Long): Flow<CollectionEntity?>
 
+    @Query("SELECT * FROM collections WHERE id = :id LIMIT 1")
+    suspend fun getCollectionByIdSync(id: Long): CollectionEntity?
+
     @Query("SELECT * FROM collections WHERE name = :name LIMIT 1")
     suspend fun findByName(name: String): CollectionEntity?
 

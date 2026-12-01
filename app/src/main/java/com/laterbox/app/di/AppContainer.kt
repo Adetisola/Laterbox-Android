@@ -128,12 +128,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         LinkRepository(
             savedLinkDao = database.savedLinkDao(),
             appContext = context.applicationContext,
-            intelligenceSignalLogger = intelligenceSignalLogger
+            intelligenceSignalLogger = intelligenceSignalLogger,
+            intelligenceDao = database.intelligenceDao()
         )
     }
 
     override val collectionRepository: CollectionRepository by lazy {
-        CollectionRepository(database.collectionDao())
+        CollectionRepository(
+            collectionDao = database.collectionDao(),
+            intelligenceDao = database.intelligenceDao()
+        )
     }
 
     override val versionGate: com.laterbox.app.remoteconfig.LaterboxVersionGate by lazy {
@@ -476,6 +480,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             },
             intelligenceSignalLogger = intelligenceSignalLogger,
             userUnderstandingRepository = userUnderstandingRepository,
+            intelligenceDao = database.intelligenceDao(),
         )
     }
 

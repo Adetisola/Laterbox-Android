@@ -6,6 +6,7 @@ import com.laterbox.app.data.local.entity.CollectionEntity
 import com.laterbox.app.data.local.entity.SavedLinkEntity
 import com.laterbox.app.data.local.entity.SuggestionDismissalEntity
 import com.laterbox.app.data.local.entity.SyncCheckpointEntity
+import com.laterbox.app.data.local.entity.SyncTombstoneEntity
 import com.laterbox.app.data.local.entity.TitleFeedbackEntity
 import com.laterbox.app.data.preferences.ThemeMode
 import com.laterbox.app.data.preferences.UserPreferencesRepository
@@ -19,6 +20,8 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchHistoryEntity
 import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,7 +43,9 @@ class EiSyncCoordinator(
     private val eiClient: LaterboxEiClient,
     private val isNetworkAvailable: () -> Boolean = { true },
     private val isEiEnabled: () -> Boolean = { true },
-    private val nowMs: () -> Long = { System.currentTimeMillis() }
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val maxPullPages: Int = MAX_PULL_PAGES,
+    private val maxSignalBatchesPerSync: Int = MAX_SIGNAL_BATCHES_PER_SYNC
 ) {
     private val syncMutex = Mutex()
 
@@ -52,9 +57,20 @@ class EiSyncCoordinator(
                 val signalResult = syncPendingSignalsInternal()
                 val prefs = userPreferencesRepository.userPreferencesFlow.first()
                 if (prefs.isSignedIn) {
-                    val libResult = syncSignedInAccountInternal()
-                    if (libResult.isFailure) return@withLock libResult
+                    val libResult = if (classifySyncFailure(signalResult.exceptionOrNull()) == SyncFailureKind.AUTH_REQUIRED) {
+                        Result.success(Unit)
+                    } else {
+                        syncSignedInAccountInternal()
+                    }
+                    return@withLock when {
+                        libResult.isFailure -> libResult
+                        signalResult.isFailure -> Result.failure(signalResult.exceptionOrNull()!!)
+                        else -> Result.success(Unit)
+                    }
                 } else {
+                    if (signalResult.isFailure) {
+                        return@withLock Result.failure(signalResult.exceptionOrNull()!!)
+                    }
                     // For guest sessions with no pending signals that haven't fetched a cloud profile yet
                     if (signalResult.getOrDefault(0) == 0 &&
                         database.intelligenceDao().getCloudUserProfile(prefs.accountScope) == null &&
@@ -90,8 +106,17 @@ class EiSyncCoordinator(
         if (!isEiEnabled()) return@withContext Result.success(Unit)
         if (!isNetworkAvailable()) return@withContext Result.success(Unit)
         syncMutex.withLock {
-            syncPendingSignalsInternal()
-            syncSignedInAccountInternal()
+            val signalResult = syncPendingSignalsInternal()
+            val libResult = if (classifySyncFailure(signalResult.exceptionOrNull()) == SyncFailureKind.AUTH_REQUIRED) {
+                Result.success(Unit)
+            } else {
+                syncSignedInAccountInternal()
+            }
+            when {
+                libResult.isFailure -> libResult
+                signalResult.isFailure -> Result.failure(signalResult.exceptionOrNull()!!)
+                else -> Result.success(Unit)
+            }
         }
     }
 
@@ -99,35 +124,58 @@ class EiSyncCoordinator(
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
         val scope = prefs.accountScope
         val iDao = database.intelligenceDao()
-        val pending = iDao.getPendingSignalsForSync(limit = 100)
-        if (pending.isEmpty()) return Result.success(0)
-
         val installId = userPreferencesRepository.getOrCreateInstallId()
-        val payloads = pending.map { EiSignalEventPayload.fromEntity(it, installId) }
-        val eventIds = payloads.map { it.eventId }
         val seedProfile = userUnderstandingRepository.buildSeedProfileSnapshot(scope)
 
-        val response = eiClient.pushSignalBatch(
-            deviceId = installId,
-            events = payloads,
-            refreshProfile = true,
-            seedProfile = seedProfile
-        )
-        return response.fold(
-            onSuccess = { res ->
-                val ts = nowMs()
-                iDao.markSignalsSynced(eventIds, ts)
-                res.profile?.let { profile ->
-                    userUnderstandingRepository.reconcileCloudProfile(scope, profile, ts)
+        var totalSynced = 0
+        var batchesProcessed = 0
+        var latestProfile: CloudUserProfileDto? = null
+
+        while (batchesProcessed < maxSignalBatchesPerSync) {
+            currentCoroutineContext().ensureActive()
+            val pending = iDao.getPendingSignalsForSync(limit = SIGNAL_BATCH_SIZE)
+            if (pending.isEmpty()) break
+
+            batchesProcessed++
+            val payloads = pending.map { EiSignalEventPayload.fromEntity(it, installId) }
+            val eventIds = payloads.map { it.eventId }
+
+            val response = eiClient.pushSignalBatch(
+                deviceId = installId,
+                events = payloads,
+                refreshProfile = true,
+                seedProfile = if (batchesProcessed == 1) seedProfile else null
+            )
+
+            val failure = response.exceptionOrNull()
+            if (failure != null) {
+                if (failure is CancellationException) throw failure
+                val errMsg = failure.message?.take(120)
+                if (classifySyncFailure(failure) == SyncFailureKind.PERMANENT_VALIDATION) {
+                    iDao.markSignalsSyncPermanentlyFailed(eventIds, errMsg, MAX_SIGNAL_SYNC_ATTEMPTS)
+                } else {
+                    iDao.markSignalsSyncFailed(eventIds, errMsg)
                 }
-                iDao.deleteSyncedSignalsOlderThan(ts - SYNCED_RETENTION_MS)
-                Result.success(payloads.size)
-            },
-            onFailure = { err ->
-                iDao.markSignalsSyncFailed(eventIds, err.message?.take(120))
-                Result.failure(err)
+                latestProfile?.let { profile ->
+                    userUnderstandingRepository.reconcileCloudProfile(scope, profile, nowMs())
+                }
+                return Result.failure(failure)
             }
-        )
+
+            val res = response.getOrThrow()
+            val ts = nowMs()
+            iDao.markSignalsSynced(eventIds, ts)
+            res.profile?.let { profile ->
+                latestProfile = pickNewerProfile(latestProfile, profile)
+            }
+            iDao.deleteSyncedSignalsOlderThan(ts - SYNCED_RETENTION_MS)
+            totalSynced += payloads.size
+        }
+
+        latestProfile?.let { profile ->
+            userUnderstandingRepository.reconcileCloudProfile(scope, profile, nowMs())
+        }
+        return Result.success(totalSynced)
     }
 
     private suspend fun syncSignedInAccountInternal(): Result<Unit> {
@@ -257,7 +305,13 @@ class EiSyncCoordinator(
         val pulledByKey = LinkedHashMap<String, SyncEntityEnvelopeDto>()
         var latestPullRes: AccountSyncPullResultDto? = null
         var pageGuard = 0
-        while (pageGuard < MAX_PULL_PAGES) {
+        var pullIncomplete = false
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (pageGuard >= maxPullPages) {
+                pullIncomplete = true
+                break
+            }
             pageGuard++
             val prevSinceMs = pullSinceMs
             val pageResult = eiClient.pullSync(
@@ -295,8 +349,24 @@ class EiSyncCoordinator(
             } else if (pullPage.serverCursorMs > prevSinceMs) {
                 nextCursorToken = null
             } else {
+                pullIncomplete = true
                 break
             }
+        }
+
+        if (pullIncomplete) {
+            iDao.upsertSyncCheckpoint(
+                SyncCheckpointEntity(
+                    accountScope = scope,
+                    lastCursorMs = currentInboundCursorMs,
+                    lastSyncAttemptMs = nowMs(),
+                    lastSyncSuccessMs = checkpoint?.lastSyncSuccessMs ?: 0L,
+                    pendingTombstonesJson = serializeCursorMetadata(meta)
+                )
+            )
+            return Result.failure(
+                IllegalStateException("Inbound sync pagination limit reached ($pageGuard pages) with more items remaining")
+            )
         }
 
         val sortedPulledItems = pulledByKey.values.sortedWith(
@@ -308,10 +378,20 @@ class EiSyncCoordinator(
 
         var pulledPrefsUpdate: PulledUserPrefsUpdate? = null
         database.withTransaction {
+            val activeTombstonesByKey = iDao.getAllSyncTombstonesSnapshot()
+                .associateBy { "${it.entityType}:${it.entityId}" }
             pulledPrefsUpdate = applyPulledRoomItemsInTransaction(
                 items = sortedPulledItems,
-                currentUserPrefsUpdatedAtMs = meta.userPrefsUpdatedAtMs
+                currentUserPrefsUpdatedAtMs = meta.userPrefsUpdatedAtMs,
+                activeTombstonesByKey = activeTombstonesByKey
             )
+            for (tombstone in collected.emittedTombstones) {
+                iDao.deleteSyncTombstoneIfNotNewer(
+                    entityType = tombstone.entityType,
+                    entityId = tombstone.entityId,
+                    maxDeletedAtMs = tombstone.deletedAtMs
+                )
+            }
             finalProfile?.let { profile ->
                 userUnderstandingRepository.reconcileCloudProfileWithinTransaction(scope, profile, ts)
             }
@@ -631,12 +711,39 @@ class EiSyncCoordinator(
             )
         }
 
-        return CollectedOutboundSync(items = items, updatedMeta = updatedMeta)
+        val tombstones = iDao.getAllSyncTombstonesSnapshot()
+        if (tombstones.isNotEmpty()) {
+            val itemsByKey = LinkedHashMap<String, SyncEntityEnvelopeDto>(items.size + tombstones.size)
+            for (live in items) {
+                itemsByKey[live.entityKey] = live
+            }
+            for (tombstone in tombstones) {
+                val env = SyncEntityEnvelopeDto(
+                    entityType = tombstone.entityType,
+                    entityId = tombstone.entityId,
+                    updatedAtMs = tombstone.deletedAtMs,
+                    deleted = true,
+                    payload = runCatching { JSONObject(tombstone.payloadJson) }.getOrElse { JSONObject() }
+                )
+                val existingLive = itemsByKey[env.entityKey]
+                if (existingLive == null || env.updatedAtMs >= existingLive.updatedAtMs) {
+                    itemsByKey[env.entityKey] = env
+                }
+            }
+            return CollectedOutboundSync(
+                items = itemsByKey.values.toList(),
+                updatedMeta = updatedMeta,
+                emittedTombstones = tombstones
+            )
+        }
+
+        return CollectedOutboundSync(items = items, updatedMeta = updatedMeta, emittedTombstones = tombstones)
     }
 
     private suspend fun applyPulledRoomItemsInTransaction(
         items: List<SyncEntityEnvelopeDto>,
-        currentUserPrefsUpdatedAtMs: Long
+        currentUserPrefsUpdatedAtMs: Long,
+        activeTombstonesByKey: Map<String, SyncTombstoneEntity> = emptyMap()
     ): PulledUserPrefsUpdate? {
         if (items.isEmpty()) return null
         val linkDao = database.savedLinkDao()
@@ -644,9 +751,17 @@ class EiSyncCoordinator(
         val mDao = database.moviesDao()
         val iDao = database.intelligenceDao()
 
+        val existingDismissalsByKey = iDao.getAllDismissalsSnapshot()
+            .associateBy { it.dismissalKey }
+            .toMutableMap()
+
         var pendingUserPrefs: PulledUserPrefsUpdate? = null
         var latestUserPrefsTs = currentUserPrefsUpdatedAtMs
         for (item in items) {
+            val activeTombstone = activeTombstonesByKey[item.entityKey]
+            if (!item.deleted && activeTombstone != null && activeTombstone.deletedAtMs >= item.updatedAtMs) {
+                continue
+            }
             val p = item.payload
             when (item.entityType) {
                 "collection" -> {
@@ -654,7 +769,9 @@ class EiSyncCoordinator(
                     if (name.isEmpty()) continue
                     val existing = colDao.findByName(name)
                     if (item.deleted) {
-                        if (existing != null) colDao.deleteCollection(existing.id)
+                        if (existing != null && item.updatedAtMs >= existing.updatedAt) {
+                            colDao.deleteCollection(existing.id)
+                        }
                     } else if (existing == null || item.updatedAtMs > existing.updatedAt) {
                         colDao.upsertCollection(
                             CollectionEntity(
@@ -671,7 +788,9 @@ class EiSyncCoordinator(
                     if (normalizedUrl.isEmpty()) continue
                     val existing = linkDao.findLinkByNormalizedUrl(normalizedUrl)?.link
                     if (item.deleted) {
-                        if (existing != null) linkDao.deleteLink(existing.id)
+                        if (existing != null && item.updatedAtMs >= existing.updatedAt) {
+                            linkDao.deleteLink(existing.id)
+                        }
                     } else if (existing == null || item.updatedAtMs > existing.updatedAt) {
                         val ct = runCatching { ContentType.valueOf(p.optString("contentType", "WEBSITE")) }
                             .getOrDefault(ContentType.WEBSITE)
@@ -702,10 +821,16 @@ class EiSyncCoordinator(
                 "movie_watchlist" -> {
                     val cid = p.optString("compositeId", item.entityId).trim()
                     if (cid.isEmpty()) continue
+                    val canon = optNullableString(p, "canonicalId")
+                    val existing = mDao.getWatchlistItem(cid)
+                        ?: canon?.let { mDao.getWatchlistItemByCanonical(it) }
                     if (item.deleted) {
-                        mDao.deleteWatchlistItem(cid)
+                        if (existing == null || item.updatedAtMs >= existing.addedAt) {
+                            mDao.deleteWatchlistItem(cid)
+                            existing?.compositeId?.takeIf { it != cid }?.let { mDao.deleteWatchlistItem(it) }
+                            canon?.let { mDao.deleteWatchlistItemsByCanonical(it) }
+                        }
                     } else {
-                        val existing = mDao.getWatchlistItem(cid)
                         val addedAt = p.optLong("addedAt", item.updatedAtMs)
                         if (existing == null || addedAt > existing.addedAt) {
                             mDao.insertWatchlistItem(
@@ -724,7 +849,7 @@ class EiSyncCoordinator(
                                     sourceBadge = p.optString("sourceBadge", "LIVE_MOVIEBOX"),
                                     isPlayableHint = p.optBoolean("isPlayableHint", false),
                                     addedAt = addedAt,
-                                    canonicalId = optNullableString(p, "canonicalId")
+                                    canonicalId = canon
                                 )
                             )
                         }
@@ -733,10 +858,12 @@ class EiSyncCoordinator(
                 "movie_watch_history" -> {
                     val key = p.optString("historyKey", item.entityId).trim()
                     if (key.isEmpty()) continue
+                    val existing = mDao.getWatchHistoryByKey(key)
                     if (item.deleted) {
-                        mDao.deleteWatchHistoryEntry(key)
+                        if (existing == null || item.updatedAtMs >= existing.lastWatchedAt) {
+                            mDao.deleteWatchHistoryEntry(key)
+                        }
                     } else {
-                        val existing = mDao.getWatchHistoryByKey(key)
                         val lastWatched = p.optLong("lastWatchedAt", item.updatedAtMs)
                         if (existing == null || lastWatched > existing.lastWatchedAt) {
                             mDao.upsertWatchHistory(
@@ -774,7 +901,7 @@ class EiSyncCoordinator(
                     val existing = iDao.getTitleFeedback(mediaKey, compId)
                     val incomingTs = p.optLong("updatedAtMs", item.updatedAtMs)
                     if (item.deleted) {
-                        if (existing == null || incomingTs > existing.updatedAtMs) {
+                        if (existing == null || incomingTs >= existing.updatedAtMs) {
                             iDao.deleteTitleFeedback(mediaKey, compId)
                         }
                     } else if (existing == null || incomingTs > existing.updatedAtMs) {
@@ -797,18 +924,41 @@ class EiSyncCoordinator(
                 "hidden_title" -> {
                     val mediaKey = p.optString("mediaKey", item.entityId).trim()
                     if (mediaKey.isEmpty()) continue
-                    if (!item.deleted) {
+                    val compId = p.optString("compositeId", mediaKey)
+                    val providerId = p.optString("providerId", "moviebox")
+                    val titleId = p.optString("titleId", "")
+                    val canonicalId = optNullableString(p, "canonicalId")
+                    val existing = mDao.getHiddenTitlesForTarget(
+                        mediaKey = mediaKey,
+                        compositeId = compId,
+                        canonicalId = canonicalId,
+                        providerId = providerId,
+                        titleId = titleId
+                    ).maxByOrNull { it.hiddenAt }
+                    val incomingTs = p.optLong("hiddenAt", item.updatedAtMs)
+                    if (item.deleted) {
+                        if (existing == null || item.updatedAtMs >= existing.hiddenAt) {
+                            mDao.deleteHiddenTitle(
+                                mediaKey = mediaKey,
+                                compositeId = compId,
+                                canonicalId = canonicalId,
+                                providerId = providerId,
+                                titleId = titleId
+                            )
+                            mDao.setTitleHidden(compId, canonicalId, hidden = false)
+                        }
+                    } else if (existing == null || incomingTs > existing.hiddenAt) {
                         mDao.upsertHiddenTitle(
                             HiddenTitleEntity(
                                 mediaKey = mediaKey,
-                                compositeId = p.optString("compositeId", mediaKey),
-                                providerId = p.optString("providerId", "moviebox"),
-                                titleId = p.optString("titleId", ""),
-                                canonicalId = optNullableString(p, "canonicalId"),
+                                compositeId = compId,
+                                providerId = providerId,
+                                titleId = titleId,
+                                canonicalId = canonicalId,
                                 kind = p.optString("kind", "movie"),
                                 title = p.optString("title", ""),
                                 posterUrl = optNullableString(p, "posterUrl"),
-                                hiddenAt = p.optLong("hiddenAt", item.updatedAtMs)
+                                hiddenAt = incomingTs
                             )
                         )
                     }
@@ -860,17 +1010,26 @@ class EiSyncCoordinator(
                 }
                 "suggestion_dismissal" -> {
                     val key = p.optString("dismissalKey", item.entityId).trim()
-                    if (key.isEmpty() || item.deleted) continue
-                    iDao.upsertDismissal(
-                        SuggestionDismissalEntity(
+                    if (key.isEmpty()) continue
+                    val existing = existingDismissalsByKey[key]
+                    val incomingTs = p.optLong("dismissedAtMs", item.updatedAtMs)
+                    if (item.deleted) {
+                        if (existing == null || item.updatedAtMs >= existing.dismissedAtMs) {
+                            iDao.deleteDismissalByKey(key)
+                            existingDismissalsByKey.remove(key)
+                        }
+                    } else if (existing == null || incomingTs > existing.dismissedAtMs) {
+                        val entity = SuggestionDismissalEntity(
                             dismissalKey = key,
                             suggestionType = p.optString("suggestionType", "PICK_BACK_UP"),
                             linkId = p.optLong("linkId", 0L),
                             linkIdentityHash = p.optString("linkIdentityHash", ""),
-                            dismissedAtMs = p.optLong("dismissedAtMs", item.updatedAtMs),
+                            dismissedAtMs = incomingTs,
                             suppressUntilMs = if (p.has("suppressUntilMs") && !p.isNull("suppressUntilMs")) p.optLong("suppressUntilMs") else null
                         )
-                    )
+                        iDao.upsertDismissal(entity)
+                        existingDismissalsByKey[key] = entity
+                    }
                 }
                 "user_preferences" -> {
                     val incomingTs = item.updatedAtMs
@@ -952,7 +1111,8 @@ class EiSyncCoordinator(
 
     private data class CollectedOutboundSync(
         val items: List<SyncEntityEnvelopeDto>,
-        val updatedMeta: SyncCursorMetadata
+        val updatedMeta: SyncCursorMetadata,
+        val emittedTombstones: List<SyncTombstoneEntity> = emptyList()
     )
 
     private data class PulledUserPrefsUpdate(
@@ -961,10 +1121,40 @@ class EiSyncCoordinator(
         val updatedAtMs: Long
     )
 
+    enum class SyncFailureKind {
+        RETRYABLE,
+        AUTH_REQUIRED,
+        PERMANENT_VALIDATION
+    }
+
     companion object {
         private const val SYNCED_RETENTION_MS = 14L * 24L * 60L * 60L * 1000L
+        private const val SIGNAL_BATCH_SIZE = 100
+        private const val MAX_SIGNAL_BATCHES_PER_SYNC = 20
+        private const val MAX_SIGNAL_SYNC_ATTEMPTS = 8
         private const val MAX_SYNC_PUSH_BATCH_SIZE = 500
         private const val SYNC_PULL_PAGE_SIZE = 400
         private const val MAX_PULL_PAGES = 250
+
+        fun classifySyncFailure(error: Throwable?): SyncFailureKind {
+            if (error == null) return SyncFailureKind.RETRYABLE
+            if (error is EiClientHttpException) {
+                return when (error.statusCode) {
+                    400, 422 -> SyncFailureKind.PERMANENT_VALIDATION
+                    401, 403 -> SyncFailureKind.AUTH_REQUIRED
+                    408, 429 -> SyncFailureKind.RETRYABLE
+                    in 500..599 -> SyncFailureKind.RETRYABLE
+                    in 400..499 -> SyncFailureKind.PERMANENT_VALIDATION
+                    else -> SyncFailureKind.RETRYABLE
+                }
+            }
+            return when (error) {
+                is java.io.IOException -> SyncFailureKind.RETRYABLE
+                else -> SyncFailureKind.RETRYABLE
+            }
+        }
+
+        fun isRetryableSyncFailure(error: Throwable?): Boolean =
+            classifySyncFailure(error) == SyncFailureKind.RETRYABLE
     }
 }

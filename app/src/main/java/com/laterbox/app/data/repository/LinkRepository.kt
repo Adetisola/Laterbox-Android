@@ -39,7 +39,9 @@ class LinkRepository(
     private val appContext: Context? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val reminderScheduler: com.laterbox.app.reminders.ReminderScheduler? = null,
-    private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null
+    private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null,
+    private val intelligenceDao: com.laterbox.app.data.local.dao.IntelligenceDao? = null,
+    private val nowMs: () -> Long = { System.currentTimeMillis() }
 ) {
 
     private val saveMutex = Mutex()
@@ -140,8 +142,8 @@ class LinkRepository(
                 isRead = false,
                 isArchived = false,
                 metadataStatus = MetadataStatus.PENDING,
-                createdAt = System.currentTimeMillis(),
-                updatedAt = System.currentTimeMillis()
+                createdAt = nowMs(),
+                updatedAt = nowMs()
             )
             try {
                 savedLinkDao.insertLink(entity)
@@ -170,7 +172,7 @@ class LinkRepository(
                         collectionId = mergedCollectionId,
                         reminderAt = reminderAt ?: existing.reminderAt,
                         isArchived = false,
-                        updatedAt = System.currentTimeMillis()
+                        updatedAt = nowMs()
                     )
                     savedLinkDao.updateLink(updated)
                     existing.id
@@ -181,6 +183,9 @@ class LinkRepository(
         }
 
         if (linkId > 0) {
+            if (normalized.isNotBlank()) {
+                intelligenceDao?.deleteSyncTombstone("saved_link", savedLinkEntityId(normalized, domain))
+            }
             val allColIds = (collectionIds + listOfNotNull(collectionId)).distinct()
             for (cId in allColIds) {
                 savedLinkDao.insertLinkCollectionCrossRef(
@@ -573,7 +578,7 @@ class LinkRepository(
         savedLinkDao.updateLink(
             current.copy(
                 metadataStatus = MetadataStatus.PENDING,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = nowMs()
             )
         )
         appContext?.let { MetadataSyncWorker.enqueue(it) }
@@ -622,7 +627,7 @@ class LinkRepository(
             retryCount = link.retryCount,
             lastFetchedAt = link.lastFetchedAt ?: existing?.lastFetchedAt,
             createdAt = link.createdAt,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = nowMs()
         )
         savedLinkDao.updateLink(entity)
         if (link.collectionIds.isNotEmpty()) {
@@ -631,17 +636,45 @@ class LinkRepository(
     }
 
     suspend fun deleteLink(id: Long) {
+        val existing = savedLinkDao.getEntityById(id)
         savedLinkDao.deleteLink(id)
+        if (existing != null && existing.normalizedUrl.isNotBlank()) {
+            intelligenceDao?.upsertSyncTombstone(
+                com.laterbox.app.data.local.entity.SyncTombstoneEntity(
+                    entityType = "saved_link",
+                    entityId = savedLinkEntityId(existing.normalizedUrl, existing.domain),
+                    deletedAtMs = nowMs(),
+                    payloadJson = org.json.JSONObject().put("normalizedUrl", existing.normalizedUrl).toString()
+                )
+            )
+        }
     }
 
     suspend fun deleteLinks(ids: Collection<Long>) {
         if (ids.isEmpty()) return
-        savedLinkDao.deleteLinks(ids.toList())
+        val idList = ids.toList()
+        val existingList = savedLinkDao.getEntitiesByIds(idList)
+        savedLinkDao.deleteLinks(idList)
+        val ts = nowMs()
+        val tombstones = existingList
+            .filter { it.normalizedUrl.isNotBlank() }
+            .map { existing ->
+                com.laterbox.app.data.local.entity.SyncTombstoneEntity(
+                    entityType = "saved_link",
+                    entityId = savedLinkEntityId(existing.normalizedUrl, existing.domain),
+                    deletedAtMs = ts,
+                    payloadJson = org.json.JSONObject().put("normalizedUrl", existing.normalizedUrl).toString()
+                )
+            }
+        if (tombstones.isNotEmpty()) {
+            intelligenceDao?.upsertSyncTombstones(tombstones)
+        }
     }
 
     suspend fun restoreLink(link: SavedLink) {
         val existing = savedLinkDao.getEntityById(link.id)
         if (existing == null) {
+            val ts = nowMs()
             val entity = SavedLinkEntity(
                 id = link.id,
                 originalUrl = link.originalUrl,
@@ -665,15 +698,26 @@ class LinkRepository(
                 retryCount = link.retryCount,
                 lastFetchedAt = link.lastFetchedAt,
                 createdAt = link.createdAt,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = ts
             )
             savedLinkDao.insertLink(entity)
+            if (link.normalizedUrl.isNotBlank()) {
+                intelligenceDao?.deleteSyncTombstone(
+                    "saved_link",
+                    savedLinkEntityId(link.normalizedUrl, link.domain)
+                )
+            }
             for (colId in link.collectionIds) {
                 savedLinkDao.insertLinkCollectionCrossRef(
                     com.laterbox.app.data.local.entity.LinkCollectionCrossRef(link.id, colId)
                 )
             }
         }
+    }
+
+    private fun savedLinkEntityId(normalizedUrl: String, domain: String): String {
+        val safeKey = normalizedUrl.hashCode().toUInt().toString(16) + ":" + domain.take(40)
+        return "link:$safeKey"
     }
 
     suspend fun toggleLinkCollection(linkId: Long, collectionId: Long) {
@@ -702,7 +746,7 @@ class LinkRepository(
             )
             val entity = savedLinkDao.getEntityById(linkId)
             if (entity != null && entity.collectionId == null) {
-                savedLinkDao.updateLink(entity.copy(collectionId = collectionId, updatedAt = System.currentTimeMillis()))
+                savedLinkDao.updateLink(entity.copy(collectionId = collectionId, updatedAt = nowMs()))
             }
             runCatching {
                 val link = savedLinkDao.getLinkById(linkId).first()?.toDomain()
@@ -724,18 +768,18 @@ class LinkRepository(
     }
 
     suspend fun setArchived(id: Long, isArchived: Boolean) {
-        savedLinkDao.setArchived(id, isArchived)
+        savedLinkDao.setArchived(id, isArchived, updatedAt = nowMs())
     }
 
     suspend fun setArchivedBatch(ids: Collection<Long>, isArchived: Boolean) {
         if (ids.isEmpty()) return
-        savedLinkDao.setArchivedBatch(ids.toList(), isArchived)
+        savedLinkDao.setArchivedBatch(ids.toList(), isArchived, updatedAt = nowMs())
     }
 
     suspend fun archiveAllReadInboxLinks(): List<Long> {
         val readIds = savedLinkDao.getReadInboxLinkIds()
         if (readIds.isNotEmpty()) {
-            savedLinkDao.setArchivedBatch(readIds, true)
+            savedLinkDao.setArchivedBatch(readIds, true, updatedAt = nowMs())
         }
         return readIds
     }
@@ -744,7 +788,7 @@ class LinkRepository(
         val guideUrl = com.laterbox.app.data.reader.ArticleContentExtractor.STARTER_GUIDE_URL
         val normalized = UrlNormalizer.normalize(guideUrl)
         if (savedLinkDao.findLinkByNormalizedUrl(normalized) != null) return null
-        val now = System.currentTimeMillis()
+        val now = nowMs()
         val entity = SavedLinkEntity(
             originalUrl = guideUrl,
             normalizedUrl = normalized,
