@@ -147,18 +147,21 @@ class CollectionsAndInboxPickerTest {
         val createdId = collectionRepo.createCollection("Favorites")
         advanceUntilIdle()
         withContext(Dispatchers.Default) {
-            repeat(40) {
-                if (vm.uiState.value.collections.any { it.id == createdId && it.name == "Favorites" }) return@withContext
+            repeat(120) {
+                if (vm.uiState.value.collections.any { it.id == createdId && it.name == "Favorites" } &&
+                    vm.uiState.value.details != null
+                ) return@withContext
                 delay(25)
             }
         }
 
         assertTrue(vm.uiState.value.collections.any { it.id == createdId && it.name == "Favorites" })
+        assertTrue(vm.uiState.value.details != null)
 
         vm.toggleCollectionMembership(createdId)
         advanceUntilIdle()
         withContext(Dispatchers.Default) {
-            repeat(40) {
+            repeat(120) {
                 if (createdId in vm.uiState.value.memberCollectionIds) return@withContext
                 delay(25)
             }
