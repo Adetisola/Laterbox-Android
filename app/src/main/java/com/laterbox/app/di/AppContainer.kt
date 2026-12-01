@@ -60,6 +60,12 @@ interface AppContainer {
     val eiClient: com.laterbox.app.intelligence.LaterboxEiClient
     val eiSyncCoordinator: com.laterbox.app.intelligence.EiSyncCoordinator
     val hybridRecommendationCoordinator: com.laterbox.app.intelligence.HybridRecommendationCoordinator
+    val contentUnderstandingEngine: com.laterbox.app.movies.domain.engine.ContentUnderstandingEngine
+    val sessionIntentTracker: com.laterbox.app.intelligence.SessionIntentTracker
+    val userUnderstandingEngine: com.laterbox.app.intelligence.UserUnderstandingEngine
+    val recommendationCandidateGenerator: com.laterbox.app.movies.domain.engine.RecommendationCandidateGenerator
+    val recommendationRanker: com.laterbox.app.movies.domain.engine.RecommendationRanker
+    val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator
     suspend fun resolveBackendBaseUrl(): String
     suspend fun getBackendAppCheckToken(forceRefresh: Boolean = false): String?
     suspend fun getBackendAuthHeader(forceRefresh: Boolean = false): Pair<String, String>?
@@ -595,6 +601,44 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                     cfg.isFeatureEnabled(com.laterbox.app.ai.RemoteCapabilities.KEY_EXPERIENCE_INTELLIGENCE)
             },
             moviesDao = database.moviesDao()
+        )
+    }
+
+    override val contentUnderstandingEngine: com.laterbox.app.movies.domain.engine.ContentUnderstandingEngine by lazy {
+        com.laterbox.app.movies.domain.engine.ContentUnderstandingEngine()
+    }
+
+    override val sessionIntentTracker: com.laterbox.app.intelligence.SessionIntentTracker by lazy {
+        com.laterbox.app.intelligence.SessionIntentTracker()
+    }
+
+    override val userUnderstandingEngine: com.laterbox.app.intelligence.UserUnderstandingEngine by lazy {
+        com.laterbox.app.intelligence.UserUnderstandingEngine(
+            userUnderstandingRepository = userUnderstandingRepository,
+            moviesDao = database.moviesDao(),
+            sessionIntentTracker = sessionIntentTracker
+        )
+    }
+
+    override val recommendationCandidateGenerator: com.laterbox.app.movies.domain.engine.RecommendationCandidateGenerator by lazy {
+        com.laterbox.app.movies.domain.engine.RecommendationCandidateGenerator(
+            contentEngine = contentUnderstandingEngine,
+            sessionIntentTracker = sessionIntentTracker
+        )
+    }
+
+    override val recommendationRanker: com.laterbox.app.movies.domain.engine.RecommendationRanker by lazy {
+        com.laterbox.app.movies.domain.engine.RecommendationRanker(
+            contentEngine = contentUnderstandingEngine,
+            userEngine = userUnderstandingEngine,
+            sessionIntentTracker = sessionIntentTracker
+        )
+    }
+
+    override val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator by lazy {
+        com.laterbox.app.intelligence.local.LocalExperienceEvaluator(
+            evaluationDao = database.experienceEvaluationDao(),
+            userPreferencesRepository = userPreferencesRepository
         )
     }
 

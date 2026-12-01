@@ -32,18 +32,161 @@ class IntelligenceSignalLogger(
 
     private fun isActive(): Boolean = isIntelligenceEnabled()
 
-    private suspend fun insertScopedSignal(signal: IntelligenceSignalEntity) {
+    private val milestoneCooldowns = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun shouldThrottleLocalMilestone(key: String, minIntervalMs: Long): Boolean {
+        if (minIntervalMs <= 0L) return false
+        val now = nowMs()
+        if (milestoneCooldowns.size > 256) {
+            milestoneCooldowns.clear()
+        }
+        val prev = milestoneCooldowns[key]
+        if (prev != null && (now - prev) < minIntervalMs) {
+            return true
+        }
+        milestoneCooldowns[key] = now
+        return false
+    }
+
+    private suspend fun insertScopedSignal(
+        signal: IntelligenceSignalEntity,
+        localOnly: Boolean = false
+    ) {
         val scope = runCatching { userPreferencesRepository.userPreferencesFlow.first().accountScope }
             .getOrDefault("guest")
         val normalized = signal.copy(
             eventId = signal.eventId.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
             accountScope = scope,
-            syncState = "PENDING",
+            syncState = if (localOnly) "LOCAL_ONLY" else "PENDING",
             sourceSurface = signal.sourceSurface.ifBlank { signal.surfaceScope.lowercase() }
         )
         intelligenceDao.insertSignal(normalized)
-        runCatching { onSignalLogged?.invoke() }
+        if (!localOnly) {
+            runCatching { onSignalLogged?.invoke() }
+        }
     }
+
+    suspend fun logTitleSelected(
+        summary: MovieTitleSummary,
+        sourceSurface: String = "movies_home"
+    ) = withContext(Dispatchers.IO) {
+        if (!isActive()) return@withContext
+        val topics = buildTopicCsv(summary.genres, summary.kind.name.lowercase())
+        insertScopedSignal(
+            IntelligenceSignalEntity(
+                signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.TITLE_SELECTED.wireName,
+                surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
+                sourceSurface = sourceSurface,
+                targetKey = summary.stableMediaKey,
+                topicsCsv = topics,
+                isMediaCue = true,
+                strength = 1.0,
+                createdAtMs = nowMs(),
+                metadataJson = "{\"kind\":\"${summary.kind.name}\"}"
+            ),
+            localOnly = true
+        )
+    }
+
+    suspend fun logPlaybackMilestoneLocal(
+        summary: MovieTitleSummary,
+        signalType: com.laterbox.app.intelligence.model.ExperienceSignalType,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ) = withContext(Dispatchers.IO) {
+        if (!isActive()) return@withContext
+        val minCooldownMs = when (signalType) {
+            com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_PAUSED,
+            com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_RESUMED -> 4_000L
+            com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_SEEKED -> 3_000L
+            else -> 0L
+        }
+        val throttleKey = "${signalType.wireName}:${summary.stableMediaKey}:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
+        if (shouldThrottleLocalMilestone(throttleKey, minCooldownMs)) return@withContext
+
+        val topics = buildTopicCsv(summary.genres, summary.kind.name.lowercase())
+        insertScopedSignal(
+            IntelligenceSignalEntity(
+                signalType = signalType.wireName,
+                surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
+                sourceSurface = "movie_player",
+                targetKey = summary.stableMediaKey,
+                topicsCsv = topics,
+                isMediaCue = true,
+                strength = when (signalType) {
+                    com.laterbox.app.intelligence.model.ExperienceSignalType.STORY_COMPLETED,
+                    com.laterbox.app.intelligence.model.ExperienceSignalType.EPISODE_COMPLETED -> 1.8
+                    com.laterbox.app.intelligence.model.ExperienceSignalType.EPISODE_RESUMED -> 1.2
+                    else -> 0.5
+                },
+                createdAtMs = nowMs(),
+                metadataJson = "{\"posMs\":${positionMs.coerceAtLeast(0L)},\"durMs\":${durationMs.coerceAtLeast(0L)},\"se\":${seasonNumber ?: 0},\"ep\":${episodeNumber ?: 0}}"
+            ),
+            localOnly = true
+        )
+    }
+
+    suspend fun logRecommendationInteraction(
+        summary: MovieTitleSummary,
+        signalType: com.laterbox.app.intelligence.model.ExperienceSignalType,
+        railId: String,
+        positionIndex: Int = 0
+    ) = withContext(Dispatchers.IO) {
+        if (!isActive()) return@withContext
+        val isShown = signalType == com.laterbox.app.intelligence.model.ExperienceSignalType.RECOMMENDATION_SHOWN
+        if (isShown && shouldThrottleLocalMilestone("REC_SHOWN:$railId:${summary.stableMediaKey}", 60_000L)) {
+            return@withContext
+        }
+        val topics = buildTopicCsv(summary.genres, railId.lowercase())
+        insertScopedSignal(
+            IntelligenceSignalEntity(
+                signalType = signalType.wireName,
+                surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
+                sourceSurface = railId,
+                targetKey = summary.stableMediaKey,
+                topicsCsv = topics,
+                isMediaCue = true,
+                strength = when (signalType) {
+                    com.laterbox.app.intelligence.model.ExperienceSignalType.RECOMMENDATION_SELECTED -> 1.3
+                    com.laterbox.app.intelligence.model.ExperienceSignalType.RECOMMENDATION_IGNORED -> 0.4
+                    else -> 0.2
+                },
+                createdAtMs = nowMs(),
+                metadataJson = "{\"rail\":\"$railId\",\"idx\":$positionIndex}"
+            ),
+            localOnly = true
+        )
+    }
+
+    suspend fun logCollectionCreated(
+        collectionId: Long,
+        surfaceScope: String = IntelligenceSurfaceScope.MOVIES.name
+    ) = withContext(Dispatchers.IO) {
+        if (!isActive()) return@withContext
+        insertScopedSignal(
+            IntelligenceSignalEntity(
+                signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.COLLECTION_CREATED.wireName,
+                surfaceScope = surfaceScope,
+                sourceSurface = "collections",
+                targetKey = "collection:$collectionId",
+                topicsCsv = "",
+                isMediaCue = false,
+                strength = 1.0,
+                createdAtMs = nowMs(),
+                metadataJson = "{}"
+            ),
+            localOnly = true
+        )
+    }
+
+    private fun buildTopicCsv(genres: List<String>, extra: String): String =
+        (genres.map { it.trim().lowercase() } + extra.trim().lowercase())
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(8)
+            .joinToString(",")
 
     suspend fun logTitleFeedback(item: MovieTitleSummary, reaction: TitleReaction?) {
         if (!isActive()) return

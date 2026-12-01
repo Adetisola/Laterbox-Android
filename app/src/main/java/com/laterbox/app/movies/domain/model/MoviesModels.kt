@@ -106,7 +106,11 @@ data class MovieTitleSummary(
     val addedAtMs: Long? = null,
     val subjectType: Int? = null,
     val posterBlurHash: String? = null,
-    val backdropBlurHash: String? = null
+    val backdropBlurHash: String? = null,
+    val castNames: List<String> = emptyList(),
+    val directorNames: List<String> = emptyList(),
+    val popularityScore: Double? = null,
+    val seriesId: String? = null
 ) {
     val compositeId: String get() = "$providerId:$id"
     val stableMediaKey: String get() = canonicalId?.takeIf { it.isNotBlank() } ?: compositeId
