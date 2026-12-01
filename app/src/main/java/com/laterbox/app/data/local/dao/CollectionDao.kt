@@ -57,4 +57,16 @@ interface CollectionDao {
 
     @Query("DELETE FROM collections")
     suspend fun clearAllCollections()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCollectionRecency(recency: com.laterbox.app.data.local.entity.CollectionRecencyEntity)
+
+    @Query("SELECT * FROM collection_recency ORDER BY last_selected_at_ms DESC")
+    fun observeCollectionRecency(): Flow<List<com.laterbox.app.data.local.entity.CollectionRecencyEntity>>
+
+    @Query("SELECT * FROM collection_recency ORDER BY last_selected_at_ms DESC")
+    suspend fun getCollectionRecencySnapshot(): List<com.laterbox.app.data.local.entity.CollectionRecencyEntity>
+
+    @Query("DELETE FROM collection_recency WHERE collection_id = :collectionId")
+    suspend fun deleteCollectionRecency(collectionId: Long)
 }

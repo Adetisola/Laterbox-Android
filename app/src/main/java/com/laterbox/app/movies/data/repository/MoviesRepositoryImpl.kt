@@ -3794,7 +3794,11 @@ class MoviesRepositoryImpl(
         completedAt = completedAt,
         rewatchCount = rewatchCount,
         hiddenFromContinueWatching = hiddenFromContinueWatching,
-        isHiddenTitle = isHiddenTitle
+        isHiddenTitle = isHiddenTitle,
+        progressState = com.laterbox.app.intelligence.model.PlaybackProgressState.fromWire(progressState),
+        storyCompletedAt = storyCompletedAt,
+        playbackCompletedAt = playbackCompletedAt,
+        cumulativeWatchedMs = cumulativeWatchedMs
     )
 
     private fun MovieRecentlyViewedEntity.toDomain(): MovieTitleSummary = MovieTitleSummary(

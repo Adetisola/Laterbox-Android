@@ -22,7 +22,8 @@ import com.laterbox.app.media.domain.model.MediaType
     ],
     indices = [
         Index("savedLinkId"),
-        Index("status")
+        Index("status"),
+        Index("batchId")
     ]
 )
 data class DownloadTaskEntity(
@@ -61,7 +62,9 @@ data class DownloadTaskEntity(
     val etag: String? = null,
     val urlExpiresAt: Long? = null,
     val sourceRef: String? = null,
-    val nextRetryAtMs: Long? = null
+    val nextRetryAtMs: Long? = null,
+    val batchId: String? = null,
+    val deferredMetaJson: String? = null
 ) {
     fun toDomain(): DownloadTask = DownloadTask(
         id = id,
@@ -99,7 +102,9 @@ data class DownloadTaskEntity(
         etag = etag,
         urlExpiresAt = urlExpiresAt,
         sourceRef = sourceRef,
-        nextRetryAtMs = nextRetryAtMs
+        nextRetryAtMs = nextRetryAtMs,
+        batchId = batchId,
+        deferredMetaJson = deferredMetaJson
     )
 
     companion object {
@@ -156,7 +161,9 @@ data class DownloadTaskEntity(
             etag = task.etag,
             urlExpiresAt = task.urlExpiresAt,
             sourceRef = task.sourceRef,
-            nextRetryAtMs = task.nextRetryAtMs
+            nextRetryAtMs = task.nextRetryAtMs,
+            batchId = task.batchId,
+            deferredMetaJson = task.deferredMetaJson
         )
     }
 }

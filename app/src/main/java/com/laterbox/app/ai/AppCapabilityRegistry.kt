@@ -635,6 +635,8 @@ object RemoteCapabilities {
     const val KEY_AI_ASSISTANT = "ai_assistant_enabled"
     const val KEY_SMART_REMINDERS = "smart_reminders_enabled"
     const val KEY_PLAYER_INTRO_SKIP = "player_intro_skip_enabled"
+    const val KEY_SEGMENTS_INTRODB = "segments_introdb_enabled"
+    const val KEY_SEGMENTS_SKIPDB = "segments_skipdb_enabled"
     const val KEY_YTDLP_AUTO_UPDATE = "ytdlp_auto_update_enabled"
     const val KEY_EXPERIENCE_INTELLIGENCE = "experience_intelligence_enabled"
     const val KEY_CONTEXTUAL_NOTIFICATION_GOVERNOR = "contextual_notification_governor_enabled"
@@ -667,12 +669,16 @@ object RemoteCapabilities {
         KEY_AI_ASSISTANT,
         KEY_SMART_REMINDERS,
         KEY_PLAYER_INTRO_SKIP,
+        KEY_SEGMENTS_INTRODB,
+        KEY_SEGMENTS_SKIPDB,
         KEY_YTDLP_AUTO_UPDATE,
         KEY_EXPERIENCE_INTELLIGENCE,
         KEY_CONTEXTUAL_NOTIFICATION_GOVERNOR,
     )
 
-    val DEFAULT_FEATURES: Map<String, Boolean> = SUPPORTED_FEATURE_KEYS.associateWith { true }
+    val DEFAULT_FEATURES: Map<String, Boolean> = SUPPORTED_FEATURE_KEYS.associateWith { key ->
+        key != KEY_SEGMENTS_SKIPDB
+    }
 
     val SUPPORTED_UI_COMPONENT_TYPES: Set<String> = setOf(
         TYPE_ANNOUNCEMENT_BANNER,

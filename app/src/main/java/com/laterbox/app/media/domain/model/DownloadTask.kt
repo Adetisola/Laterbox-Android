@@ -36,5 +36,7 @@ data class DownloadTask(
     val etag: String? = null,
     val urlExpiresAt: Long? = null,
     val sourceRef: String? = null,
-    val nextRetryAtMs: Long? = null
+    val nextRetryAtMs: Long? = null,
+    val batchId: String? = null,
+    val deferredMetaJson: String? = null
 )

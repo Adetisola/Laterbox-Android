@@ -312,7 +312,12 @@ data class WatchHistoryItem(
     val completedAt: Long? = null,
     val rewatchCount: Int = 0,
     val hiddenFromContinueWatching: Boolean = false,
-    val isHiddenTitle: Boolean = false
+    val isHiddenTitle: Boolean = false,
+    val progressState: com.laterbox.app.intelligence.model.PlaybackProgressState =
+        com.laterbox.app.intelligence.model.PlaybackProgressState.NOT_STARTED,
+    val storyCompletedAt: Long? = null,
+    val playbackCompletedAt: Long? = null,
+    val cumulativeWatchedMs: Long = 0L
 ) {
     val stableMediaKey: String get() = canonicalId?.takeIf { it.isNotBlank() } ?: compositeId
     val progressFraction: Float

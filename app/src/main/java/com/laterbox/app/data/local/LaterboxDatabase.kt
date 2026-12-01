@@ -19,6 +19,7 @@ import com.laterbox.app.data.local.entity.ChatConversationEntity
 import com.laterbox.app.data.local.entity.ChatMessageEntity
 import com.laterbox.app.data.local.entity.CloudUserProfileCacheEntity
 import com.laterbox.app.data.local.entity.CollectionEntity
+import com.laterbox.app.data.local.entity.CollectionRecencyEntity
 import com.laterbox.app.data.local.entity.IntelligenceSignalEntity
 import com.laterbox.app.data.local.entity.MediaContentProfileEntity
 import com.laterbox.app.data.local.entity.NotificationHistoryEntity
@@ -28,10 +29,15 @@ import com.laterbox.app.data.local.entity.SyncCheckpointEntity
 import com.laterbox.app.data.local.entity.SyncTombstoneEntity
 import com.laterbox.app.data.local.entity.TitleFeedbackEntity
 import com.laterbox.app.data.local.entity.UserTasteFacetEntity
+import com.laterbox.app.intelligence.local.ExperienceEvaluationDao
+import com.laterbox.app.intelligence.local.LocalEvaluationEventEntity
+import com.laterbox.app.intelligence.local.LocalExperimentEntity
+import com.laterbox.app.media.data.db.dao.DownloadBatchDao
 import com.laterbox.app.media.data.db.dao.DownloadPlaybackProgressDao
 import com.laterbox.app.media.data.db.dao.DownloadedAssetDao
 import com.laterbox.app.media.data.db.dao.DownloadTaskDao
 import com.laterbox.app.media.data.db.dao.MediaInspectionDao
+import com.laterbox.app.media.data.db.entity.DownloadBatchEntity
 import com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressEntity
 import com.laterbox.app.media.data.db.entity.DownloadedAssetEntity
 import com.laterbox.app.media.data.db.entity.DownloadTaskEntity
@@ -53,10 +59,12 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
     entities = [
         SavedLinkEntity::class,
         CollectionEntity::class,
+        CollectionRecencyEntity::class,
         com.laterbox.app.data.local.entity.LinkCollectionCrossRef::class,
         NotificationHistoryEntity::class,
         DownloadedAssetEntity::class,
         DownloadTaskEntity::class,
+        DownloadBatchEntity::class,
         MediaInspectionEntity::class,
         ChatConversationEntity::class,
         ChatMessageEntity::class,
@@ -82,9 +90,11 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
         MediaContentProfileEntity::class,
         CachedRecommendationEntity::class,
         SyncCheckpointEntity::class,
-        SyncTombstoneEntity::class
+        SyncTombstoneEntity::class,
+        LocalEvaluationEventEntity::class,
+        LocalExperimentEntity::class
     ],
-    version = 25,
+    version = 26,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -95,12 +105,14 @@ abstract class LaterboxDatabase : RoomDatabase() {
     abstract fun notificationHistoryDao(): NotificationHistoryDao
     abstract fun downloadedAssetDao(): DownloadedAssetDao
     abstract fun downloadTaskDao(): DownloadTaskDao
+    abstract fun downloadBatchDao(): DownloadBatchDao
     abstract fun mediaInspectionDao(): MediaInspectionDao
     abstract fun chatDao(): ChatDao
     abstract fun activityEventDao(): ActivityEventDao
     abstract fun moviesDao(): MoviesDao
     abstract fun downloadPlaybackProgressDao(): DownloadPlaybackProgressDao
     abstract fun intelligenceDao(): IntelligenceDao
+    abstract fun experienceEvaluationDao(): ExperienceEvaluationDao
 
     companion object {
         private const val DATABASE_NAME = "laterbox.db"
@@ -1282,6 +1294,95 @@ abstract class LaterboxDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `movie_watch_history` ADD COLUMN `progress_state` TEXT NOT NULL DEFAULT 'NOT_STARTED'")
+                db.execSQL("ALTER TABLE `movie_watch_history` ADD COLUMN `story_completed_at` INTEGER")
+                db.execSQL("ALTER TABLE `movie_watch_history` ADD COLUMN `playback_completed_at` INTEGER")
+                db.execSQL("ALTER TABLE `movie_watch_history` ADD COLUMN `cumulative_watched_ms` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE `movie_watch_history` SET `progress_state` = 'PLAYBACK_COMPLETED', `playback_completed_at` = `completed_at` WHERE `is_completed` = 1"
+                )
+                db.execSQL(
+                    "UPDATE `movie_watch_history` SET `progress_state` = 'DISMISSED' WHERE `is_completed` = 0 AND `hidden_from_continue_watching` = 1"
+                )
+                db.execSQL(
+                    "UPDATE `movie_watch_history` SET `progress_state` = 'NEAR_COMPLETION' WHERE `is_completed` = 0 AND `hidden_from_continue_watching` = 0 AND `duration_ms` > 0 AND (CAST(`position_ms` AS REAL) / CAST(`duration_ms` AS REAL)) >= 0.95"
+                )
+                db.execSQL(
+                    "UPDATE `movie_watch_history` SET `progress_state` = 'IN_PROGRESS' WHERE `is_completed` = 0 AND `hidden_from_continue_watching` = 0 AND `position_ms` > 0 AND `progress_state` = 'NOT_STARTED'"
+                )
+
+                db.execSQL("ALTER TABLE `download_task` ADD COLUMN `batchId` TEXT")
+                db.execSQL("ALTER TABLE `download_task` ADD COLUMN `deferredMetaJson` TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_task_batchId` ON `download_task` (`batchId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `download_batches` (
+                        `batch_id` TEXT NOT NULL,
+                        `provider_id` TEXT NOT NULL,
+                        `title_id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `group_key` TEXT NOT NULL,
+                        `group_label` TEXT NOT NULL,
+                        `season_number` INTEGER NOT NULL,
+                        `selected_quality_height` INTEGER,
+                        `eligible_count` INTEGER NOT NULL,
+                        `skipped_count` INTEGER NOT NULL,
+                        `state` TEXT NOT NULL,
+                        `created_at_ms` INTEGER NOT NULL,
+                        `updated_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`batch_id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_batches_title_id` ON `download_batches` (`title_id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_batches_state` ON `download_batches` (`state`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_batches_created_at_ms` ON `download_batches` (`created_at_ms`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `collection_recency` (
+                        `collection_id` INTEGER NOT NULL,
+                        `last_selected_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`collection_id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_recency_last_selected_at_ms` ON `collection_recency` (`last_selected_at_ms`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_experience_metrics` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `metric_type` TEXT NOT NULL,
+                        `surface` TEXT NOT NULL,
+                        `target_key` TEXT NOT NULL,
+                        `experiment_key` TEXT,
+                        `experiment_variant` TEXT,
+                        `value_num` REAL NOT NULL,
+                        `created_at_ms` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_experience_metrics_metric_type` ON `local_experience_metrics` (`metric_type`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_experience_metrics_created_at_ms` ON `local_experience_metrics` (`created_at_ms`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_experience_metrics_surface` ON `local_experience_metrics` (`surface`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_experiment_assignments` (
+                        `experiment_key` TEXT NOT NULL,
+                        `variant` TEXT NOT NULL,
+                        `assigned_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`experiment_key`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: LaterboxDatabase? = null
 
@@ -1316,7 +1417,8 @@ abstract class LaterboxDatabase : RoomDatabase() {
                         MIGRATION_21_22,
                         MIGRATION_22_23,
                         MIGRATION_23_24,
-                        MIGRATION_24_25
+                        MIGRATION_24_25,
+                        MIGRATION_25_26
                     )
                     .build()
                     .also { INSTANCE = it }

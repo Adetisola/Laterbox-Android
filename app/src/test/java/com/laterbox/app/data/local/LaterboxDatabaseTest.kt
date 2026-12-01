@@ -2433,4 +2433,61 @@ class LaterboxDatabaseTest {
             context.deleteDatabase(dbName)
         }
     }
+
+    @Test
+    fun migrate_25_to_26_addsNewTablesAndBackfillsWatchHistoryProgressState() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val helper = androidx.room.testing.MigrationTestHelper(
+            instrumentation,
+            LaterboxDatabase::class.java
+        )
+        val dbName = "migration_25_26_test.db"
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(dbName)
+
+        helper.createDatabase(dbName, 25).use { db ->
+            db.execSQL(
+                "INSERT INTO `movie_watch_history` " +
+                    "(`history_key`, `composite_id`, `provider_id`, `title_id`, `kind`, `title`, `position_ms`, `duration_ms`, `last_watched_at`, `is_completed`, `completed_at`, `hidden_from_continue_watching`) " +
+                    "VALUES " +
+                    "('k_done', 'moviebox:1', 'moviebox', '1', 'movie', 'Done Movie', 6000, 6000, 1000, 1, 900, 0)," +
+                    "('k_near', 'moviebox:2', 'moviebox', '2', 'movie', 'Near Movie', 960, 1000, 1000, 0, NULL, 0)," +
+                    "('k_prog', 'moviebox:3', 'moviebox', '3', 'movie', 'In Progress', 300, 1000, 1000, 0, NULL, 0)," +
+                    "('k_hide', 'moviebox:4', 'moviebox', '4', 'movie', 'Dismissed', 200, 1000, 1000, 0, NULL, 1)"
+            )
+        }
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            dbName,
+            26,
+            true,
+            LaterboxDatabase.MIGRATION_25_26
+        )
+        try {
+            val tableNames = mutableSetOf<String>()
+            migratedDb.query("SELECT `name` FROM `sqlite_master` WHERE `type` = 'table'").use { c ->
+                while (c.moveToNext()) {
+                    tableNames += c.getString(0)
+                }
+            }
+            assertTrue(tableNames.contains("download_batches"))
+            assertTrue(tableNames.contains("collection_recency"))
+            assertTrue(tableNames.contains("local_experience_metrics"))
+            assertTrue(tableNames.contains("local_experiment_assignments"))
+
+            val states = mutableMapOf<String, String>()
+            migratedDb.query("SELECT `history_key`, `progress_state` FROM `movie_watch_history`").use { c ->
+                while (c.moveToNext()) {
+                    states[c.getString(0)] = c.getString(1)
+                }
+            }
+            assertEquals("PLAYBACK_COMPLETED", states["k_done"])
+            assertEquals("NEAR_COMPLETION", states["k_near"])
+            assertEquals("IN_PROGRESS", states["k_prog"])
+            assertEquals("DISMISSED", states["k_hide"])
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
 }

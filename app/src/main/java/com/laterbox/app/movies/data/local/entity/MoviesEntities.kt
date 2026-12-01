@@ -125,7 +125,15 @@ data class MovieWatchHistoryEntity(
     @ColumnInfo(name = "hidden_from_continue_watching", defaultValue = "0")
     val hiddenFromContinueWatching: Boolean = false,
     @ColumnInfo(name = "is_hidden_title", defaultValue = "0")
-    val isHiddenTitle: Boolean = false
+    val isHiddenTitle: Boolean = false,
+    @ColumnInfo(name = "progress_state", defaultValue = "NOT_STARTED")
+    val progressState: String = "NOT_STARTED",
+    @ColumnInfo(name = "story_completed_at")
+    val storyCompletedAt: Long? = null,
+    @ColumnInfo(name = "playback_completed_at")
+    val playbackCompletedAt: Long? = null,
+    @ColumnInfo(name = "cumulative_watched_ms", defaultValue = "0")
+    val cumulativeWatchedMs: Long = 0L
 )
 
 @Entity(
