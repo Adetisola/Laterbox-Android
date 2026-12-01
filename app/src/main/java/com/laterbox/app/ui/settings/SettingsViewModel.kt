@@ -43,6 +43,7 @@ data class ViewingHistoryUiState(
     val historyItems: List<WatchHistoryItem> = emptyList(),
     val recentlyViewed: List<MovieTitleSummary> = emptyList(),
     val hiddenTitles: List<WatchHistoryItem> = emptyList(),
+    val offlineMatches: List<com.laterbox.app.movies.domain.model.OfflineMediaMatch> = emptyList(),
     val actionFeedbackMessage: String? = null,
     val actionErrorMessage: String? = null
 )
@@ -821,8 +822,9 @@ class SettingsViewModel(
             moviesRepository.observeViewingHistory(5_000),
             moviesRepository.observeRecentlyViewed(200),
             moviesRepository.observeHiddenHistory(500),
+            moviesRepository.observeOfflineAvailability(),
             _viewingHistoryOverrides
-        ) { history, recent, hidden, overrides ->
+        ) { history, recent, hidden, offlineMatches, overrides ->
             val visibleHistory = when {
                 overrides.clearAllHistoryPending -> emptyList()
                 overrides.clearTrailersPending -> history.filterNot { it.isTrailer }
@@ -853,6 +855,7 @@ class SettingsViewModel(
                 historyItems = visibleHistory,
                 recentlyViewed = visibleRecent,
                 hiddenTitles = visibleHidden,
+                offlineMatches = offlineMatches,
                 actionFeedbackMessage = overrides.actionFeedbackMessage,
                 actionErrorMessage = overrides.actionErrorMessage
             )

@@ -71,6 +71,7 @@ import com.laterbox.app.movies.domain.model.CatalogueSort
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut
+import com.laterbox.app.movies.domain.model.OfflineMediaLookup
 import com.laterbox.app.movies.domain.model.RuntimeBucket
 import com.laterbox.app.movies.domain.model.SearchSuggestion
 import com.laterbox.app.ui.components.LaterboxIcons
@@ -722,13 +723,13 @@ fun MoviesCatalogueScreen(
                                 }
                             }
                         }
-                        val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                        val offlineAvail = offlineLookup.availabilityForTitle(item)
                         val catContext = androidx.compose.ui.platform.LocalContext.current
                         MoviePosterCard(
                             item = item,
                             onClick = { onOpenDetail(item.providerId, item.id) },
                             modifier = Modifier.fillMaxWidth(),
-                            isOfflineDownloaded = isOffline,
+                            offlineAvailability = offlineAvail,
                             isInWatchlist = item.compositeId in uiState.watchlistIds,
                             onToggleWatchlist = onToggleWatchlist,
                             onAddToCollection = { collectionPickerTarget = it },
@@ -784,13 +785,13 @@ fun MoviesCatalogueScreen(
                                     onLoadNextPage()
                                 }
                             }
-                            val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                            val offlineAvail = offlineLookup.availabilityForTitle(item)
                             val suppContext = androidx.compose.ui.platform.LocalContext.current
                             MoviePosterCard(
                                 item = item,
                                 onClick = { onOpenDetail(item.providerId, item.id) },
                                 modifier = Modifier.fillMaxWidth(),
-                                isOfflineDownloaded = isOffline,
+                                offlineAvailability = offlineAvail,
                                 isInWatchlist = item.compositeId in uiState.watchlistIds,
                                 onToggleWatchlist = onToggleWatchlist,
                                 onAddToCollection = { collectionPickerTarget = it },
@@ -851,6 +852,9 @@ fun MoviesCatalogueScreen(
                         )
                         .testTag("catalogue_search_scrim")
                 )
+                val dropdownOfflineLookup = remember(uiState.offlineMatches) {
+                    OfflineMediaLookup.from(uiState.offlineMatches)
+                }
                 MoviesSearchSuggestionsDropdown(
                     query = uiState.query,
                     suggestions = uiState.suggestions,
@@ -875,6 +879,7 @@ fun MoviesCatalogueScreen(
                     },
                     onClearRecent = onClearSearchHistory,
                     librarySuggestions = uiState.librarySuggestions,
+                    offlineLookup = dropdownOfflineLookup,
                     onLibrarySuggestionClick = { entry ->
                         dismissSearch()
                         keyboardController?.hide()

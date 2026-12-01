@@ -927,20 +927,9 @@ class MoviesRepositoryImpl(
             }
         }
 
-        val offlineKeys = buildSet {
-            val assets = downloadedAssetDao?.observeAvailableOfflineMovieAssets()?.firstOrNull().orEmpty()
-            assets.forEach { asset ->
-                val isReachable = localMediaUriResolver == null ||
-                    localMediaUriResolver.invoke(asset.localPath) != null
-                if (!isReachable) return@forEach
-                val parts = asset.sourceRef?.split("|") ?: return@forEach
-                val pId = parts.getOrNull(0)?.trim().orEmpty()
-                val tId = parts.getOrNull(1)?.trim().orEmpty()
-                if (pId.isNotBlank() && tId.isNotBlank()) {
-                    add("$pId:$tId")
-                }
-            }
-        }
+        val offlineIndex = com.laterbox.app.movies.domain.model.OfflineAvailabilityIndex.from(
+            observeOfflineAvailability().firstOrNull().orEmpty()
+        )
 
         data class Candidate(
             val summary: MovieTitleSummary,
@@ -1064,11 +1053,12 @@ class MoviesRepositoryImpl(
             .take(limit)
             .map { candidate ->
                 val summary = candidate.summary
-                val isDownloaded = summary.compositeId in offlineKeys
+                val availability = offlineIndex.availabilityForTitle(summary)
                 LibrarySearchSuggestion(
                     summary = summary,
                     sourceLabel = candidate.sourceLabel,
-                    isDownloaded = isDownloaded
+                    isDownloaded = availability.isAnyReady,
+                    offlineAvailability = availability
                 )
             }
     }
@@ -3089,14 +3079,32 @@ class MoviesRepositoryImpl(
     override fun observeOfflineAvailability(): Flow<List<OfflineMediaMatch>> {
         val dao = downloadedAssetDao ?: return flowOf(emptyList())
         return dao.observeAvailableOfflineMovieAssets().map { assets ->
+            val identityCache = HashMap<Pair<String, String>, Pair<String?, Set<String>>>()
             assets.mapNotNull { asset ->
                 val isReachable = localMediaUriResolver == null ||
                     localMediaUriResolver.invoke(asset.localPath) != null
                 if (!isReachable) return@mapNotNull null
                 val ref = asset.sourceRef?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val parts = ref.split("|")
+                val pId = parts.getOrNull(0)?.trim().orEmpty()
+                val tId = parts.getOrNull(1)?.trim().orEmpty()
                 val se = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it > 0 }
                 val ep = parts.getOrNull(3)?.toIntOrNull()?.takeIf { it > 0 }
+                val (cid, aliases) = if (pId.isNotBlank() && tId.isNotBlank()) {
+                    identityCache.getOrPut(pId to tId) {
+                        val resolvedCid = mediaResolver.resolveCanonicalIdForProvider(pId, tId)
+                        val linked = mediaResolver.getLinksForTitle(pId, tId)
+                        val aliasSet = buildSet {
+                            add("${pId.lowercase(Locale.US)}|${tId.lowercase(Locale.US)}")
+                            linked.forEach { link ->
+                                add("${link.providerId.trim().lowercase(Locale.US)}|${link.providerTitleId.trim().lowercase(Locale.US)}")
+                            }
+                        }
+                        resolvedCid to aliasSet
+                    }
+                } else {
+                    null to emptySet()
+                }
                 OfflineMediaMatch(
                     assetId = asset.id,
                     sourceRef = ref,
@@ -3104,7 +3112,9 @@ class MoviesRepositoryImpl(
                     qualityLabel = asset.qualityLabel ?: parts.getOrNull(4)?.takeIf { it.isNotBlank() },
                     fileSizeBytes = asset.fileSize,
                     seasonNumber = se,
-                    episodeNumber = ep
+                    episodeNumber = ep,
+                    canonicalId = cid,
+                    aliasTitleKeys = aliases
                 )
             }
         }.flowOn(ioDispatcher)

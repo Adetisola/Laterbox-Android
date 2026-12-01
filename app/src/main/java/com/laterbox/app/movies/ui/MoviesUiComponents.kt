@@ -94,6 +94,9 @@ import com.laterbox.app.movies.domain.model.EpisodeItem
 import com.laterbox.app.movies.domain.model.LibrarySearchSuggestion
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.movies.domain.model.OfflineAvailabilityIndex
+import com.laterbox.app.movies.domain.model.OfflineAvailabilityStatus
+import com.laterbox.app.movies.domain.model.OfflineMediaAvailability
 import com.laterbox.app.movies.domain.model.PersonFilmography
 import com.laterbox.app.movies.domain.model.PlaybackSource
 import com.laterbox.app.movies.domain.model.SearchSuggestion
@@ -105,6 +108,42 @@ import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.theme.LaterboxTheme
 import kotlinx.coroutines.delay
 import java.util.Locale
+
+@Composable
+fun OfflineAvailabilityBadge(
+    availability: OfflineMediaAvailability,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val label = availability.badgeText() ?: return
+    val a11y = availability.accessibilityDescription() ?: label
+    val typography = LaterboxTheme.typography
+    val containerColor = if (availability.isFullyReady) {
+        Color(0xFF1B5E20).copy(alpha = 0.90f)
+    } else {
+        Color(0xFF1565C0).copy(alpha = 0.88f)
+    }
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+        modifier = modifier.semantics { contentDescription = a11y }
+    ) {
+        Text(
+            text = label,
+            style = typography.caption.copy(
+                fontSize = if (compact) 8.sp else 10.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 5.dp else 7.dp,
+                vertical = if (compact) 2.dp else 3.dp
+            )
+        )
+    }
+}
 
 @Composable
 fun MovieRatingBadge(
@@ -171,6 +210,7 @@ fun MoviePosterCard(
     width: Dp = 132.dp,
     testTag: String = "movie_card_${item.providerId}_${item.id}",
     isOfflineDownloaded: Boolean = false,
+    offlineAvailability: OfflineMediaAvailability? = null,
     isInWatchlist: Boolean = false,
     onToggleWatchlist: ((MovieTitleSummary) -> Unit)? = null,
     onAddToCollection: ((MovieTitleSummary) -> Unit)? = null,
@@ -183,6 +223,8 @@ fun MoviePosterCard(
     menuButtonTestTag: String = "poster_actions_${item.id}",
     showSourceStatusBadge: Boolean = false
 ) {
+    val resolvedAvailability = offlineAvailability
+        ?: if (isOfflineDownloaded) OfflineMediaAvailability(OfflineAvailabilityStatus.MOVIE_READY) else OfflineMediaAvailability.NONE
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     var menuExpanded by remember { mutableStateOf(false) }
@@ -262,6 +304,17 @@ fun MoviePosterCard(
                         )
                     )
             )
+
+            if (resolvedAvailability.isAnyReady) {
+                OfflineAvailabilityBadge(
+                    availability = resolvedAvailability,
+                    compact = true,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .testTag("poster_offline_badge_${item.id}")
+                )
+            }
 
             // Contextual menu (top-right)
             if (hasContextualActions) {
@@ -606,6 +659,7 @@ fun ContinueWatchingCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isOfflineDownloaded: Boolean = false,
+    offlineAvailability: OfflineMediaAvailability? = null,
     onRestartFromBeginning: (() -> Unit)? = null,
     onMarkWatched: (() -> Unit)? = null,
     onOpenDetail: (() -> Unit)? = null,
@@ -613,6 +667,8 @@ fun ContinueWatchingCard(
     titleReaction: com.laterbox.app.data.local.entity.TitleReaction? = null,
     onSetTitleReaction: ((com.laterbox.app.data.local.entity.TitleReaction?) -> Unit)? = null
 ) {
+    val resolvedAvailability = offlineAvailability
+        ?: if (isOfflineDownloaded) OfflineMediaAvailability(OfflineAvailabilityStatus.MOVIE_READY) else OfflineMediaAvailability.NONE
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     var menuExpanded by remember { mutableStateOf(false) }
@@ -670,22 +726,15 @@ fun ContinueWatchingCard(
                         }
                     }
                 }
-                if (isOfflineDownloaded) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color(0xFF1B5E20).copy(alpha = 0.88f),
+                if (resolvedAvailability.isAnyReady) {
+                    OfflineAvailabilityBadge(
+                        availability = resolvedAvailability,
+                        compact = true,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(6.dp)
                             .testTag("continue_watching_offline_${item.titleId}")
-                    ) {
-                        Text(
-                            text = "OFFLINE",
-                            style = typography.caption.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
+                    )
                 }
                 if (hasMenuActions) {
                     Box(
@@ -948,6 +997,7 @@ fun MoviesHeroCarousel(
     onPlayClick: (MovieTitleSummary) -> Unit,
     onToggleWatchlist: (MovieTitleSummary) -> Unit,
     modifier: Modifier = Modifier,
+    offlineLookup: OfflineAvailabilityIndex = OfflineAvailabilityIndex.EMPTY,
     autoAdvanceIntervalMs: Long = 6_000L,
     customSlides: List<com.laterbox.app.remoteconfig.RemoteHeroSlide> = emptyList(),
     onCustomSlideAction: (String) -> Unit = {},
@@ -1165,22 +1215,34 @@ fun MoviesHeroCarousel(
                                     .padding(12.dp)
                                     .align(Alignment.TopCenter)
                             ) {
-                                item.rating?.takeIf { it > 0.0 && !it.isNaN() }?.let { rating ->
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .background(
-                                                Brush.radialGradient(
-                                                    colors = listOf(
-                                                        Color.Black.copy(alpha = 0.45f),
-                                                        Color.Transparent
+                                val heroOffline = offlineLookup.availabilityForTitle(item)
+                                Row(
+                                    modifier = Modifier.align(Alignment.TopStart),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    item.rating?.takeIf { it > 0.0 && !it.isNaN() }?.let { rating ->
+                                        Box(
+                                            modifier = Modifier
+                                                .background(
+                                                    Brush.radialGradient(
+                                                        colors = listOf(
+                                                            Color.Black.copy(alpha = 0.45f),
+                                                            Color.Transparent
+                                                        )
                                                     )
                                                 )
+                                        ) {
+                                            MovieRatingBadge(
+                                                rating = rating,
+                                                modifier = Modifier.testTag("hero_rating_badge_${item.id}")
                                             )
-                                    ) {
-                                        MovieRatingBadge(
-                                            rating = rating,
-                                            modifier = Modifier.testTag("hero_rating_badge_${item.id}")
+                                        }
+                                    }
+                                    if (heroOffline.isAnyReady) {
+                                        OfflineAvailabilityBadge(
+                                            availability = heroOffline,
+                                            modifier = Modifier.testTag("hero_offline_badge_${item.id}")
                                         )
                                     }
                                 }
@@ -1762,26 +1824,39 @@ fun DownloadOptionsBottomSheet(
         mutableStateOf(availableQualityHeights.firstOrNull())
     }
 
+    val offlineIndex = remember(offlineMatches) {
+        OfflineAvailabilityIndex.from(offlineMatches)
+    }
+
     val downloadedEpisodesForSelectedQuality = remember(
+        offlineIndex,
         offlineMatches,
         seriesSummary?.providerId,
         seriesSummary?.id,
+        seriesSummary?.canonicalId,
         batchSeason,
         batchPreferredQualityHeight
     ) {
         if (offlineMatches.isEmpty()) return@remember emptySet()
-        buildSet {
-            for (match in offlineMatches) {
-                val s = match.seasonNumber ?: continue
-                val e = match.episodeNumber ?: continue
-                if (s != batchSeason) continue
-                if (seriesSummary != null && !match.matchesTitleEpisode(seriesSummary.providerId, seriesSummary.id, batchSeason, e)) {
-                    continue
-                }
-                val matchHeight = Regex("(\\d{3,4})").find(match.qualityLabel.orEmpty())
-                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
-                if (batchPreferredQualityHeight == null || matchHeight == batchPreferredQualityHeight) {
-                    add(e)
+        if (seriesSummary != null) {
+            offlineIndex.downloadedEpisodesForSeason(
+                providerId = seriesSummary.providerId,
+                titleId = seriesSummary.id,
+                seasonNumber = batchSeason,
+                canonicalId = seriesSummary.canonicalId,
+                qualityHeight = batchPreferredQualityHeight
+            )
+        } else {
+            buildSet {
+                for (match in offlineMatches) {
+                    val s = match.seasonNumber ?: continue
+                    val e = match.episodeNumber ?: continue
+                    if (s != batchSeason) continue
+                    val matchHeight = Regex("(\\d{3,4})").find(match.qualityLabel.orEmpty())
+                        ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (batchPreferredQualityHeight == null || matchHeight == batchPreferredQualityHeight) {
+                        add(e)
+                    }
                 }
             }
         }
@@ -2358,6 +2433,14 @@ fun DownloadOptionsBottomSheet(
                             source.format.equals("HLS", ignoreCase = true) ||
                             source.url.contains(".mpd", ignoreCase = true) ||
                             source.url.contains(".m3u8", ignoreCase = true)
+                        val isQualityDownloaded = seriesSummary != null && !isAdaptive &&
+                            offlineIndex.hasMovieQuality(
+                                providerId = seriesSummary.providerId,
+                                titleId = seriesSummary.id,
+                                qualityHeight = source.qualityHeight.takeIf { it > 0 }
+                                    ?: Regex("(\\d{3,4})").find(source.qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull(),
+                                canonicalId = seriesSummary.canonicalId
+                            )
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = colors.surfaceSecondary,
@@ -2374,7 +2457,7 @@ fun DownloadOptionsBottomSheet(
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -2398,7 +2481,13 @@ fun DownloadOptionsBottomSheet(
                                         )
                                     }
                                 }
-                                if (!isAdaptive) {
+                                if (isQualityDownloaded) {
+                                    OfflineAvailabilityBadge(
+                                        availability = OfflineMediaAvailability(OfflineAvailabilityStatus.MOVIE_READY),
+                                        compact = true,
+                                        modifier = Modifier.testTag("download_quality_ready_${source.id}")
+                                    )
+                                } else if (!isAdaptive) {
                                     Icon(
                                         painter = painterResource(LaterboxIcons.Download),
                                         contentDescription = "Download ${source.qualityLabel}",
@@ -2448,6 +2537,7 @@ fun MoviesSearchSuggestionsDropdown(
     onClearRecent: () -> Unit,
     modifier: Modifier = Modifier,
     librarySuggestions: List<LibrarySearchSuggestion> = emptyList(),
+    offlineLookup: OfflineAvailabilityIndex? = null,
     onLibrarySuggestionClick: (LibrarySearchSuggestion) -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
@@ -2601,18 +2691,14 @@ fun MoviesSearchSuggestionsDropdown(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (entry.isDownloaded) {
-                                Surface(
-                                    shape = RoundedCornerShape(5.dp),
-                                    color = Color(0xFF1B5E20).copy(alpha = 0.88f)
-                                ) {
-                                    Text(
-                                        text = "OFFLINE",
-                                        style = typography.caption.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                    )
-                                }
+                            val suggestionAvailability = offlineLookup?.availabilityForTitle(summary)
+                                ?: entry.offlineAvailability
+                            if (suggestionAvailability.isAnyReady) {
+                                OfflineAvailabilityBadge(
+                                    availability = suggestionAvailability,
+                                    compact = true,
+                                    modifier = Modifier.testTag("search_suggestion_offline_badge_${summary.id}")
+                                )
                             }
                             Icon(
                                 painter = painterResource(LaterboxIcons.ArrowUpRight),

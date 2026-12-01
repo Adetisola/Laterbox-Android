@@ -379,7 +379,7 @@ class MovieDetailViewModel(
             var startedPlaybackTarget: Pair<Int?, Int?>? = null
 
             if (cachedFast != null) {
-                _uiState.update {
+                _uiState.update { current ->
                     MovieDetailUiState(
                         isLoading = false,
                         isRefreshingDetails = cachedFast.isStale,
@@ -392,7 +392,8 @@ class MovieDetailViewModel(
                         collections = prev.collections,
                         offlineMatches = prev.offlineMatches,
                         hiddenMediaKeys = prev.hiddenMediaKeys,
-                        episodeDownloads = prev.episodeDownloads
+                        episodeDownloads = prev.episodeDownloads,
+                        movieBoxAvailability = moviesRepository.movieBoxAvailability.value
                     )
                 }
                 com.laterbox.app.diagnostics.NetworkWaterfallLogger.markDetailFirstPaint(traceId)
@@ -403,7 +404,7 @@ class MovieDetailViewModel(
                 startedPlaybackTarget = prefillSeason to prefillEp
                 checkPlayback(cachedFast.details.summary.providerId, cachedFast.details.summary.id, prefillSeason, prefillEp)
             } else if (cachedSummary != null) {
-                _uiState.update {
+                _uiState.update { current ->
                     MovieDetailUiState(
                         isLoading = false,
                         isRefreshingDetails = true,
@@ -416,7 +417,8 @@ class MovieDetailViewModel(
                         collections = prev.collections,
                         offlineMatches = prev.offlineMatches,
                         hiddenMediaKeys = prev.hiddenMediaKeys,
-                        episodeDownloads = prev.episodeDownloads
+                        episodeDownloads = prev.episodeDownloads,
+                        movieBoxAvailability = moviesRepository.movieBoxAvailability.value
                     )
                 }
                 com.laterbox.app.diagnostics.NetworkWaterfallLogger.markDetailFirstPaint(traceId)
@@ -427,7 +429,7 @@ class MovieDetailViewModel(
                 startedPlaybackTarget = prefillSeason to prefillEp
                 checkPlayback(cachedSummary.providerId, cachedSummary.id, prefillSeason, prefillEp)
             } else {
-                _uiState.update {
+                _uiState.update { current ->
                     MovieDetailUiState(
                         isLoading = true,
                         isRefreshingDetails = true,
@@ -438,7 +440,8 @@ class MovieDetailViewModel(
                         collections = prev.collections,
                         offlineMatches = prev.offlineMatches,
                         hiddenMediaKeys = prev.hiddenMediaKeys,
-                        episodeDownloads = prev.episodeDownloads
+                        episodeDownloads = prev.episodeDownloads,
+                        movieBoxAvailability = moviesRepository.movieBoxAvailability.value
                     )
                 }
                 if (!providerId.equals("tvmaze", ignoreCase = true)) {
@@ -484,6 +487,7 @@ class MovieDetailViewModel(
                             details = details,
                             selectedSeasonNumber = effectiveSeason,
                             onePieceRangeState = updatedRanges,
+                            movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
                             errorMessage = null
                         )
                     }
@@ -625,9 +629,9 @@ class MovieDetailViewModel(
                     val errText = error.message?.takeIf { m -> m.isNotBlank() }
                         ?: "Unable to load title details."
                     _uiState.update { current ->
-                        val hasOfflineForTitle = current.offlineMatches.any { match ->
-                            match.sourceRef.startsWith("${providerId.trim()}|${titleId.trim()}|")
-                        }
+                        val hasOfflineForTitle = com.laterbox.app.movies.domain.model.OfflineAvailabilityIndex
+                            .from(current.offlineMatches)
+                            .hasTitle(providerId, titleId, current.details?.summary?.canonicalId)
                         val latestAvailability = moviesRepository.movieBoxAvailability.value
                         val isGlobalOutage = latestAvailability.status == MovieBoxAvailabilityStatus.UNAVAILABLE
                         val keepExistingDetails = current.details != null &&
@@ -1905,7 +1909,8 @@ class MovieDetailViewModel(
                 episodes = current.episodes,
                 tasks = observedEpisodeTasks,
                 offlineMatches = current.offlineMatches,
-                startingKeys = resolvingEpisodes + enqueuingEpisodes
+                startingKeys = resolvingEpisodes + enqueuingEpisodes,
+                canonicalId = summary?.canonicalId
             )
             current.copy(episodeDownloads = nextMap)
         }
@@ -1939,7 +1944,8 @@ internal fun computeEpisodeDownloadStates(
     episodes: List<EpisodeItem>,
     tasks: List<com.laterbox.app.media.domain.model.DownloadTask>,
     offlineMatches: List<OfflineMediaMatch>,
-    startingKeys: Set<Pair<Int, Int>>
+    startingKeys: Set<Pair<Int, Int>>,
+    canonicalId: String? = null
 ): Map<Pair<Int, Int>, EpisodeDownloadUiState> {
     val taskByEpisode = mutableMapOf<Pair<Int, Int>, com.laterbox.app.media.domain.model.DownloadTask>()
     tasks.sortedByDescending { it.updatedAt }.forEach { task ->
@@ -1957,21 +1963,9 @@ internal fun computeEpisodeDownloadStates(
         }
     }
 
-    val offlineEpisodes = buildSet {
-        offlineMatches.forEach { match ->
-            val parts = match.sourceRef.split("|")
-            if (parts.size >= 4 &&
-                parts[0].equals(providerId, ignoreCase = true) &&
-                parts[1] == titleId
-            ) {
-                val s = parts[2].toIntOrNull()
-                val e = parts[3].toIntOrNull()
-                if (s != null && e != null) {
-                    add(s to e)
-                }
-            }
-        }
-    }
+    val offlineEpisodes = com.laterbox.app.movies.domain.model.OfflineAvailabilityIndex
+        .from(offlineMatches)
+        .allDownloadedEpisodes(providerId, titleId, canonicalId)
 
     val allKeys = buildSet {
         episodes.forEach { add(it.seasonNumber to it.episodeNumber) }

@@ -51,6 +51,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.movies.domain.model.OfflineAvailabilityIndex
+import com.laterbox.app.movies.domain.model.OfflineMediaAvailability
+import com.laterbox.app.movies.domain.model.OfflineMediaMatch
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
 import com.laterbox.app.ui.components.LaterboxIconButton
 import com.laterbox.app.ui.components.LaterboxIcons
@@ -77,6 +80,7 @@ fun MoviesViewingHistoryScreen(
     onClearHistory: (trailersOnly: Boolean?) -> Unit,
     recentlyViewed: List<MovieTitleSummary> = emptyList(),
     hiddenTitles: List<WatchHistoryItem> = emptyList(),
+    offlineMatches: List<OfflineMediaMatch> = emptyList(),
     onUnhideTitle: (providerId: String, titleId: String) -> Unit = { _, _ -> },
     onRemoveRecentlyViewed: (providerId: String, titleId: String) -> Unit = { _, _ -> },
     onClearRecentlyViewed: () -> Unit = {},
@@ -86,6 +90,7 @@ fun MoviesViewingHistoryScreen(
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
+    val offlineLookup = remember(offlineMatches) { OfflineAvailabilityIndex.from(offlineMatches) }
     var selectedTab by rememberSaveable { mutableStateOf(ViewingHistoryTab.ALL) }
     var selectedSeriesKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSeasonKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -387,6 +392,7 @@ fun MoviesViewingHistoryScreen(
                         items(recentlyViewed, key = { "recent_${it.compositeId}" }) { summary ->
                             RecentlyViewedRowCard(
                                 item = summary,
+                                offlineAvailability = offlineLookup.availabilityForTitle(summary),
                                 onOpenDetail = { onOpenDetail(summary.providerId, summary.id) },
                                 onRemove = { pendingRemoveViewed = summary }
                             )
@@ -432,8 +438,20 @@ fun MoviesViewingHistoryScreen(
                                 items = activeSeasonGroup.episodes,
                                 key = { ViewingHistoryHierarchyBuilder.individualStableKey(it) }
                             ) { episode ->
+                                val epOffline = if (episode.seasonNumber != null && episode.episodeNumber != null) {
+                                    offlineLookup.availabilityForEpisode(
+                                        episode.providerId,
+                                        episode.titleId,
+                                        episode.seasonNumber,
+                                        episode.episodeNumber,
+                                        episode.canonicalId
+                                    )
+                                } else {
+                                    OfflineMediaAvailability.NONE
+                                }
                                 ViewingHistoryRowCard(
                                     item = episode,
+                                    offlineAvailability = epOffline,
                                     onOpen = {
                                         onOpenPlayer(
                                             episode.providerId,
@@ -465,9 +483,19 @@ fun MoviesViewingHistoryScreen(
                                 items = activeSeriesGroup.seasons,
                                 key = { "season_${activeSeriesGroup.seriesKey}_${it.seasonKey}" }
                             ) { season ->
+                                val seasonOffline = season.seasonNumber?.let { sNum ->
+                                    offlineLookup.seasonAvailability(
+                                        providerId = activeSeriesGroup.providerId,
+                                        titleId = activeSeriesGroup.titleId,
+                                        seasonNumber = sNum,
+                                        seasonEpisodeCount = season.knownTotalEpisodes,
+                                        canonicalId = activeSeriesGroup.latestEpisode.canonicalId
+                                    )
+                                } ?: OfflineMediaAvailability.NONE
                                 ViewingHistorySeasonCard(
                                     seriesKey = activeSeriesGroup.seriesKey,
                                     season = season,
+                                    offlineAvailability = seasonOffline,
                                     onOpenSeason = { selectedSeasonKey = season.seasonKey }
                                 )
                             }
@@ -485,8 +513,20 @@ fun MoviesViewingHistoryScreen(
                                 items = activeSeriesGroup.allEpisodesSorted,
                                 key = { ViewingHistoryHierarchyBuilder.individualStableKey(it) }
                             ) { episode ->
+                                val epOffline = if (episode.seasonNumber != null && episode.episodeNumber != null) {
+                                    offlineLookup.availabilityForEpisode(
+                                        episode.providerId,
+                                        episode.titleId,
+                                        episode.seasonNumber,
+                                        episode.episodeNumber,
+                                        episode.canonicalId
+                                    )
+                                } else {
+                                    OfflineMediaAvailability.NONE
+                                }
                                 ViewingHistoryRowCard(
                                     item = episode,
+                                    offlineAvailability = epOffline,
                                     onOpen = {
                                         onOpenPlayer(
                                             episode.providerId,
@@ -533,8 +573,27 @@ fun MoviesViewingHistoryScreen(
                                 when (entry) {
                                     is ViewingHistoryTopLevelEntry.Individual -> {
                                         val item = entry.item
+                                        val itemOffline = when {
+                                            item.isTrailer -> OfflineMediaAvailability.NONE
+                                            item.seasonNumber != null && item.episodeNumber != null ->
+                                                offlineLookup.availabilityForEpisode(
+                                                    item.providerId,
+                                                    item.titleId,
+                                                    item.seasonNumber,
+                                                    item.episodeNumber,
+                                                    item.canonicalId
+                                                )
+                                            else ->
+                                                offlineLookup.availabilityForTitle(
+                                                    item.providerId,
+                                                    item.titleId,
+                                                    item.canonicalId,
+                                                    item.kind
+                                                )
+                                        }
                                         ViewingHistoryRowCard(
                                             item = item,
+                                            offlineAvailability = itemOffline,
                                             onOpen = {
                                                 if (item.isTrailer) {
                                                     onOpenDetail(item.providerId, item.titleId)
@@ -558,8 +617,16 @@ fun MoviesViewingHistoryScreen(
                                     }
                                     is ViewingHistoryTopLevelEntry.SeriesGroup -> {
                                         val series = entry.series
+                                        val seriesOffline = offlineLookup.availabilityForTitle(
+                                            providerId = series.providerId,
+                                            titleId = series.titleId,
+                                            canonicalId = series.latestEpisode.canonicalId,
+                                            kind = series.kind,
+                                            knownTotalEpisodes = series.knownTotalEpisodes
+                                        )
                                         ViewingHistorySeriesCard(
                                             series = series,
+                                            offlineAvailability = seriesOffline,
                                             onOpenSeries = {
                                                 selectedSeriesKey = series.seriesKey
                                                 selectedSeasonKey = null
@@ -621,6 +688,7 @@ private fun ViewingHistoryEmptyState(
 @Composable
 private fun ViewingHistoryRowCard(
     item: WatchHistoryItem,
+    offlineAvailability: OfflineMediaAvailability = OfflineMediaAvailability.NONE,
     onOpen: () -> Unit,
     onOpenDetail: () -> Unit,
     onDelete: () -> Unit
@@ -741,11 +809,18 @@ private fun ViewingHistoryRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (item.isCompleted || item.rewatchCount > 0) {
+                if (item.isCompleted || item.rewatchCount > 0 || offlineAvailability.isAnyReady) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (offlineAvailability.isAnyReady) {
+                            OfflineAvailabilityBadge(
+                                availability = offlineAvailability,
+                                compact = true,
+                                modifier = Modifier.testTag("viewing_history_offline_${item.historyKey}")
+                            )
+                        }
                         if (item.isCompleted) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
@@ -806,6 +881,7 @@ private fun ViewingHistoryRowCard(
 @Composable
 private fun ViewingHistorySeriesCard(
     series: ViewingHistorySeriesGroup,
+    offlineAvailability: OfflineMediaAvailability = OfflineMediaAvailability.NONE,
     onOpenSeries: () -> Unit,
     onOpenDetail: () -> Unit
 ) {
@@ -925,6 +1001,14 @@ private fun ViewingHistorySeriesCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
+                if (offlineAvailability.isAnyReady) {
+                    OfflineAvailabilityBadge(
+                        availability = offlineAvailability,
+                        compact = true,
+                        modifier = Modifier.testTag("viewing_history_series_offline_${series.seriesKey}")
+                    )
+                }
+
                 Text(
                     text = "View details",
                     style = typography.caption.copy(fontWeight = FontWeight.Medium),
@@ -949,6 +1033,7 @@ private fun ViewingHistorySeriesCard(
 private fun ViewingHistorySeasonCard(
     seriesKey: String,
     season: ViewingHistorySeasonGroup,
+    offlineAvailability: OfflineMediaAvailability = OfflineMediaAvailability.NONE,
     onOpenSeason: () -> Unit
 ) {
     val colors = LaterboxTheme.colors
@@ -1060,6 +1145,14 @@ private fun ViewingHistorySeasonCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                if (offlineAvailability.isAnyReady) {
+                    OfflineAvailabilityBadge(
+                        availability = offlineAvailability,
+                        compact = true,
+                        modifier = Modifier.testTag("viewing_history_season_offline_${seriesKey}_${season.seasonKey}")
+                    )
+                }
             }
 
             Icon(
@@ -1075,6 +1168,7 @@ private fun ViewingHistorySeasonCard(
 @Composable
 private fun RecentlyViewedRowCard(
     item: MovieTitleSummary,
+    offlineAvailability: OfflineMediaAvailability = OfflineMediaAvailability.NONE,
     onOpenDetail: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -1145,6 +1239,13 @@ private fun RecentlyViewedRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (offlineAvailability.isAnyReady) {
+                    OfflineAvailabilityBadge(
+                        availability = offlineAvailability,
+                        compact = true,
+                        modifier = Modifier.testTag("viewing_history_recent_offline_${item.id}")
+                    )
+                }
             }
             IconButton(
                 onClick = onRemove,

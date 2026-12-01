@@ -107,6 +107,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -141,6 +143,10 @@ import com.laterbox.app.movies.domain.model.CastMember
 import com.laterbox.app.movies.domain.model.EpisodeItem
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.movies.domain.model.OfflineAvailabilityIndex
+import com.laterbox.app.movies.domain.model.OfflineAvailabilityStatus
+import com.laterbox.app.movies.domain.model.OfflineMediaAvailability
+import com.laterbox.app.movies.domain.model.OfflineMediaLookup
 import com.laterbox.app.movies.domain.model.OfflineMediaMatch
 import com.laterbox.app.ui.components.EpisodeListSkeleton
 import com.laterbox.app.ui.components.MovieDetailCastRailSkeleton
@@ -1345,8 +1351,12 @@ fun MovieDetailScreen(
                             }
 
                             // Personal Library Quick Actions & Status Pills
-                            val isTitleDownloaded = remember(offlineLookup, summary.providerId, summary.id) {
-                                offlineLookup.hasTitle(summary.providerId, summary.id)
+                            val knownTotalEpisodes = remember(details.seasons, uiState.episodes) {
+                                details.seasons.sumOf { it.episodeCount }.takeIf { it > 0 }
+                                    ?: uiState.episodes.size.takeIf { details.seasons.size <= 1 && it > 0 }
+                            }
+                            val titleOfflineAvailability = remember(offlineLookup, summary, knownTotalEpisodes) {
+                                offlineLookup.availabilityForTitle(summary, knownTotalEpisodes = knownTotalEpisodes)
                             }
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1454,17 +1464,31 @@ fun MovieDetailScreen(
                                     }
                                 }
 
-                                if (isTitleDownloaded) {
+                                if (titleOfflineAvailability.isAnyReady) {
+                                    val pillColor = if (titleOfflineAvailability.isFullyReady) {
+                                        Color(0xFF4CAF50)
+                                    } else {
+                                        Color(0xFF42A5F5)
+                                    }
+                                    val pillBg = if (titleOfflineAvailability.isFullyReady) {
+                                        Color(0xFF1B5E20).copy(alpha = 0.18f)
+                                    } else {
+                                        Color(0xFF1565C0).copy(alpha = 0.18f)
+                                    }
+                                    val pillLabel = titleOfflineAvailability.badgeText().orEmpty()
+                                    val pillA11y = titleOfflineAvailability.accessibilityDescription() ?: pillLabel
                                     Surface(
                                         shape = RoundedCornerShape(18.dp),
-                                        color = Color(0xFF1B5E20).copy(alpha = 0.18f),
-                                        border = BorderStroke(0.75.dp, Color(0xFF4CAF50).copy(alpha = 0.5f)),
-                                        modifier = Modifier.testTag("detail_offline_ready_badge")
+                                        color = pillBg,
+                                        border = BorderStroke(0.75.dp, pillColor.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .semantics { contentDescription = pillA11y }
+                                            .testTag("detail_offline_ready_badge")
                                     ) {
                                         Text(
-                                            text = "Offline Ready",
+                                            text = pillLabel,
                                             style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color(0xFF4CAF50),
+                                            color = pillColor,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }
@@ -1858,11 +1882,11 @@ fun MovieDetailScreen(
                                         key = { index, rel -> "rel_${index}_${rel.compositeId}" },
                                         contentType = { _, _ -> "related_card" }
                                     ) { _, rel ->
-                                        val isRelOffline = offlineLookup.hasTitle(rel.providerId, rel.id)
+                                        val relOffline = offlineLookup.availabilityForTitle(rel)
                                         val relContext = androidx.compose.ui.platform.LocalContext.current
                                         MoviePosterCard(
                                             item = rel,
-                                            isOfflineDownloaded = isRelOffline,
+                                            offlineAvailability = relOffline,
                                             onShareTitle = {
                                                 com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(relContext, it)
                                             },
@@ -1908,6 +1932,21 @@ fun MovieDetailScreen(
                                             contentType = { _, _ -> "season_chip" }
                                         ) { _, season ->
                                             val selected = uiState.selectedSeasonNumber == season.seasonNumber
+                                            val seasonOffline = offlineLookup.seasonAvailability(
+                                                providerId = summary.providerId,
+                                                titleId = summary.id,
+                                                seasonNumber = season.seasonNumber,
+                                                seasonEpisodeCount = season.episodeCount.takeIf { it > 0 },
+                                                canonicalId = summary.canonicalId
+                                            )
+                                            val baseSeasonLabel = if (season.episodeCount > 0) {
+                                                "${season.title} (${season.episodeCount})"
+                                            } else {
+                                                season.title
+                                            }
+                                            val seasonLabel = seasonOffline.badgeText()?.let { badge ->
+                                                "$baseSeasonLabel · $badge"
+                                            } ?: baseSeasonLabel
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = if (selected) colors.accentPrimary else colors.surfacePrimary,
@@ -1921,9 +1960,7 @@ fun MovieDetailScreen(
                                                     .testTag("season_chip_${season.seasonNumber}")
                                             ) {
                                                 Text(
-                                                    text = if (season.episodeCount > 0) {
-                                                        "${season.title} (${season.episodeCount})"
-                                                    } else season.title,
+                                                    text = seasonLabel,
                                                     style = typography.uiLabel.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                                                     color = if (selected) colors.onAccentPrimary else colors.textPrimary,
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -2037,7 +2074,7 @@ fun MovieDetailScreen(
                                         val epProgress = uiState.seriesProgress?.episodeStates
                                             ?.get(ep.seasonNumber to ep.episodeNumber)
                                         val isWatched = epProgress?.isCompleted == true
-                                        val isEpDownloaded = offlineLookup.hasEpisode(summary.providerId, summary.id, ep.seasonNumber, ep.episodeNumber)
+                                        val isEpDownloaded = offlineLookup.hasEpisode(summary.providerId, summary.id, ep.seasonNumber, ep.episodeNumber, summary.canonicalId)
                                         val epDownloadState = uiState.episodeDownloads[ep.seasonNumber to ep.episodeNumber]
                                             ?: if (isEpDownloaded) EpisodeDownloadUiState(status = EpisodeDownloadStatus.COMPLETED, progressPercent = 100) else EpisodeDownloadUiState()
                                         val epPicker = uiState.episodeResolutionPicker
@@ -2092,7 +2129,7 @@ fun MovieDetailScreen(
                                 val epProgress = uiState.seriesProgress?.episodeStates
                                     ?.get(ep.seasonNumber to ep.episodeNumber)
                                 val isWatched = epProgress?.isCompleted == true
-                                val isEpDownloaded = offlineLookup.hasEpisode(summary.providerId, summary.id, ep.seasonNumber, ep.episodeNumber)
+                                val isEpDownloaded = offlineLookup.hasEpisode(summary.providerId, summary.id, ep.seasonNumber, ep.episodeNumber, summary.canonicalId)
                                 val epDownloadState = uiState.episodeDownloads[ep.seasonNumber to ep.episodeNumber]
                                     ?: if (isEpDownloaded) EpisodeDownloadUiState(status = EpisodeDownloadStatus.COMPLETED, progressPercent = 100) else EpisodeDownloadUiState()
                                 val epPicker = uiState.episodeResolutionPicker
@@ -2327,21 +2364,14 @@ private fun EpisodeRowCard(
                     }
                 }
                 if (isDownloaded) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color(0xFF1B5E20).copy(alpha = 0.88f),
+                    OfflineAvailabilityBadge(
+                        availability = OfflineMediaAvailability(OfflineAvailabilityStatus.EPISODE_READY),
+                        compact = true,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(4.dp)
                             .testTag("episode_offline_badge_${episode.seasonNumber}_${episode.episodeNumber}")
-                    ) {
-                        Text(
-                            text = "OFFLINE",
-                            style = typography.caption.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
+                    )
                 }
                 if (partialProgress != null) {
                     LinearProgressIndicator(
@@ -2744,55 +2774,6 @@ private fun EpisodeResolutionPopover(
                     }
                 }
             }
-        }
-    }
-}
-
-internal fun OfflineMediaMatch.matchesTitleComposite(providerId: String, titleId: String): Boolean {
-    val parts = sourceRef.split("|")
-    return parts.size >= 2 &&
-        parts[0].equals(providerId, ignoreCase = true) &&
-        parts[1].equals(titleId, ignoreCase = true)
-}
-
-internal fun OfflineMediaMatch.matchesTitleEpisode(
-    providerId: String,
-    titleId: String,
-    seasonNum: Int,
-    episodeNum: Int
-): Boolean {
-    if (!matchesTitleComposite(providerId, titleId)) return false
-    return seasonNumber == seasonNum && episodeNumber == episodeNum
-}
-
-internal class OfflineMediaLookup(
-    private val titleKeys: Set<String>,
-    private val episodeKeys: Set<String>
-) {
-    fun hasTitle(providerId: String, titleId: String): Boolean =
-        titleKeys.contains("${providerId.lowercase(java.util.Locale.US)}|${titleId.lowercase(java.util.Locale.US)}")
-
-    fun hasEpisode(providerId: String, titleId: String, seasonNum: Int, episodeNum: Int): Boolean =
-        episodeKeys.contains("${providerId.lowercase(java.util.Locale.US)}|${titleId.lowercase(java.util.Locale.US)}|$seasonNum|$episodeNum")
-
-    companion object {
-        fun from(matches: List<OfflineMediaMatch>): OfflineMediaLookup {
-            if (matches.isEmpty()) return OfflineMediaLookup(emptySet(), emptySet())
-            val titles = HashSet<String>(matches.size * 2)
-            val episodes = HashSet<String>(matches.size * 2)
-            for (match in matches) {
-                val parts = match.sourceRef.split("|")
-                if (parts.size >= 2) {
-                    val baseKey = "${parts[0].lowercase(java.util.Locale.US)}|${parts[1].lowercase(java.util.Locale.US)}"
-                    titles.add(baseKey)
-                    val s = match.seasonNumber
-                    val e = match.episodeNumber
-                    if (s != null && e != null) {
-                        episodes.add("$baseKey|$s|$e")
-                    }
-                }
-            }
-            return OfflineMediaLookup(titles, episodes)
         }
     }
 }

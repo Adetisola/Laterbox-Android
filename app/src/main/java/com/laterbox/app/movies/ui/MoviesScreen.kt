@@ -71,6 +71,7 @@ import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut
 import com.laterbox.app.movies.domain.model.MoviesHomeFeed
+import com.laterbox.app.movies.domain.model.OfflineMediaLookup
 import com.laterbox.app.movies.domain.model.RuntimeBucket
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
 import com.laterbox.app.ui.components.LaterboxIconButton
@@ -864,12 +865,12 @@ fun MoviesScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 rowItems.forEach { item ->
-                                                    val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                                                    val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                     MoviePosterCard(
                                                         item = item,
                                                         onClick = { onOpenDetail(item.providerId, item.id) },
                                                         modifier = Modifier.weight(1f),
-                                                        isOfflineDownloaded = isOffline,
+                                                        offlineAvailability = offlineAvail,
                                                         isInWatchlist = item.compositeId in watchlistIds,
                                                         onToggleWatchlist = onToggleWatchlist,
                                                         onAddToCollection = { collectionPickerTarget = it },
@@ -1029,6 +1030,7 @@ fun MoviesScreen(
                                                         fallbackState = heroState,
                                                         hiddenMediaKeys = uiState.hiddenMediaKeys,
                                                         watchlistIds = watchlistIds,
+                                                        offlineLookup = offlineLookup,
                                                         heroSlides = heroSlides,
                                                         maxItems = slot.maxItems,
                                                         autoAdvanceIntervalMs = (slot.component?.autoAdvanceMs?.toLong() ?: 6_000L),
@@ -1077,11 +1079,11 @@ fun MoviesScreen(
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
                                                             items(uiState.watchlist.distinctBy { it.compositeId }.take(slot.maxItems), key = { "wl_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
-                                                                val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                                                                val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
                                                                     onClick = { onOpenDetail(item.providerId, item.id) },
-                                                                    isOfflineDownloaded = isOffline,
+                                                                    offlineAvailability = offlineAvail,
                                                                     isInWatchlist = true,
                                                                     onToggleWatchlist = onToggleWatchlist,
                                                                     onAddToCollection = { collectionPickerTarget = it },
@@ -1135,11 +1137,11 @@ fun MoviesScreen(
                                                                     androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
                                                                         onRecordCardExposure(item.stableMediaKey)
                                                                     }
-                                                                    val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                                                                    val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                     MoviePosterCard(
                                                                         item = item,
                                                                         onClick = { onOpenDetail(item.providerId, item.id) },
-                                                                        isOfflineDownloaded = isOffline,
+                                                                        offlineAvailability = offlineAvail,
                                                                         isInWatchlist = item.compositeId in watchlistIds,
                                                                         onToggleWatchlist = onToggleWatchlist,
                                                                         onAddToCollection = { collectionPickerTarget = it },
@@ -1180,11 +1182,11 @@ fun MoviesScreen(
                                                                         androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
                                                                             onRecordCardExposure(item.stableMediaKey)
                                                                         }
-                                                                        val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                                                                        val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                         MoviePosterCard(
                                                                             item = item,
                                                                             onClick = { onOpenDetail(item.providerId, item.id) },
-                                                                            isOfflineDownloaded = isOffline,
+                                                                            offlineAvailability = offlineAvail,
                                                                             isInWatchlist = item.compositeId in watchlistIds,
                                                                             onToggleWatchlist = onToggleWatchlist,
                                                                             onAddToCollection = { collectionPickerTarget = it },
@@ -1239,6 +1241,17 @@ fun MoviesScreen(
                                                                             painter = painterResource(LaterboxIcons.Sparkles),
                                                                             contentDescription = null,
                                                                             tint = colors.accentPrimary
+                                                                        )
+                                                                    }
+                                                                    val surpriseOffline = offlineLookup.availabilityForTitle(surprise.pick)
+                                                                    if (surpriseOffline.isAnyReady) {
+                                                                        OfflineAvailabilityBadge(
+                                                                            availability = surpriseOffline,
+                                                                            compact = true,
+                                                                            modifier = Modifier
+                                                                                .align(Alignment.TopStart)
+                                                                                .padding(4.dp)
+                                                                                .testTag("surprise_offline_badge_${surprise.pick.id}")
                                                                         )
                                                                     }
                                                                 }
@@ -1327,11 +1340,11 @@ fun MoviesScreen(
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
                                                             items(visibleRecentlyAdded.distinctBy { it.compositeId }.take(slot.maxItems), key = { "ra_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
-                                                                val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                                                                val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
                                                                     onClick = { onOpenDetail(item.providerId, item.id) },
-                                                                    isOfflineDownloaded = isOffline,
+                                                                    offlineAvailability = offlineAvail,
                                                                     isInWatchlist = item.compositeId in watchlistIds,
                                                                     onToggleWatchlist = onToggleWatchlist,
                                                                     onAddToCollection = { collectionPickerTarget = it },
@@ -1373,11 +1386,11 @@ fun MoviesScreen(
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
                                                             items(visibleTopRated.distinctBy { it.compositeId }.take(slot.maxItems), key = { "tr_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
-                                                                val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                                                                val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
                                                                     onClick = { onOpenDetail(item.providerId, item.id) },
-                                                                    isOfflineDownloaded = isOffline,
+                                                                    offlineAvailability = offlineAvail,
                                                                     isInWatchlist = item.compositeId in watchlistIds,
                                                                     onToggleWatchlist = onToggleWatchlist,
                                                                     onAddToCollection = { collectionPickerTarget = it },
@@ -1418,11 +1431,11 @@ fun MoviesScreen(
                                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                             ) {
                                                                 items(sectionItems.distinctBy { it.compositeId }.take(slot.maxItems), key = { "${section.id}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
-                                                                    val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                                                                    val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                     MoviePosterCard(
                                                                         item = item,
                                                                         onClick = { onOpenDetail(item.providerId, item.id) },
-                                                                        isOfflineDownloaded = isOffline,
+                                                                        offlineAvailability = offlineAvail,
                                                                         isInWatchlist = item.compositeId in watchlistIds,
                                                                         onToggleWatchlist = onToggleWatchlist,
                                                                         onAddToCollection = { collectionPickerTarget = it },
@@ -1513,6 +1526,7 @@ private fun MoviesHeroCarouselSection(
     fallbackState: HeroCarouselSectionState,
     hiddenMediaKeys: Set<String>,
     watchlistIds: Set<String>,
+    offlineLookup: OfflineMediaLookup,
     heroSlides: List<com.laterbox.app.remoteconfig.RemoteHeroSlide>,
     maxItems: Int,
     autoAdvanceIntervalMs: Long,
@@ -1542,6 +1556,7 @@ private fun MoviesHeroCarouselSection(
                     onOpenPlayer(item.providerId, item.id, defaultSeason, defaultEpisode)
                 },
                 onToggleWatchlist = onToggleWatchlist,
+                offlineLookup = offlineLookup,
                 autoAdvanceIntervalMs = autoAdvanceIntervalMs,
                 customSlides = heroSlides,
                 onCustomSlideAction = onRemoteAction,
@@ -1590,15 +1605,21 @@ private fun MoviesContinueWatchingSection(
                         key = { it.compositeId + (it.episodeLabel ?: "") },
                         contentType = { "continue_watching" }
                     ) { entry ->
-                        val isOffline = if (entry.seasonNumber != null && entry.episodeNumber != null) {
-                            offlineLookup.hasEpisode(
+                        val offlineAvail = if (entry.seasonNumber != null && entry.episodeNumber != null) {
+                            offlineLookup.availabilityForEpisode(
                                 entry.providerId,
                                 entry.titleId,
                                 entry.seasonNumber,
-                                entry.episodeNumber
+                                entry.episodeNumber,
+                                entry.canonicalId
                             )
                         } else {
-                            offlineLookup.hasTitle(entry.providerId, entry.titleId)
+                            offlineLookup.availabilityForTitle(
+                                entry.providerId,
+                                entry.titleId,
+                                entry.canonicalId,
+                                entry.kind
+                            )
                         }
                         ContinueWatchingCard(
                             item = entry,
@@ -1610,7 +1631,7 @@ private fun MoviesContinueWatchingSection(
                                     entry.episodeNumber
                                 )
                             },
-                            isOfflineDownloaded = isOffline,
+                            offlineAvailability = offlineAvail,
                             onOpenDetail = { onOpenDetail(entry.providerId, entry.titleId) },
                             onRestartFromBeginning = { onRestartContinueWatching(entry) },
                             onMarkWatched = { onMarkContinueWatchingWatched(entry) },

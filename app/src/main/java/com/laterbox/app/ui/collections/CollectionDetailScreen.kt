@@ -26,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +41,8 @@ import coil.compose.AsyncImage
 import com.laterbox.app.data.preferences.InboxViewMode
 import com.laterbox.app.domain.model.SavedLink
 import com.laterbox.app.movies.domain.model.CollectionMediaItem
+import com.laterbox.app.movies.domain.model.OfflineAvailabilityIndex
+import com.laterbox.app.movies.ui.OfflineAvailabilityBadge
 import com.laterbox.app.ui.components.EmptyStateView
 import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.SavedLinkCard
@@ -64,6 +67,9 @@ fun CollectionDetailScreen(
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+    val offlineLookup = remember(uiState.offlineMatches) {
+        OfflineAvailabilityIndex.from(uiState.offlineMatches)
+    }
 
     Box(
         modifier = modifier
@@ -222,6 +228,14 @@ fun CollectionDetailScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            val mediaOffline = offlineLookup.availabilityForTitle(summary)
+                                            if (mediaOffline.isAnyReady) {
+                                                OfflineAvailabilityBadge(
+                                                    availability = mediaOffline,
+                                                    compact = true,
+                                                    modifier = Modifier.testTag("collection_media_offline_${summary.id}")
+                                                )
+                                            }
                                         }
                                         IconButton(
                                             onClick = { onRemoveMediaItem(media) },

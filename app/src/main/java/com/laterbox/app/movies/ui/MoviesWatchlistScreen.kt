@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.laterbox.app.domain.model.Collection
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.movies.domain.model.OfflineMediaLookup
 import com.laterbox.app.movies.domain.model.OfflineMediaMatch
 import com.laterbox.app.ui.components.LaterboxIconButton
 import com.laterbox.app.ui.components.LaterboxIcons
@@ -241,13 +242,13 @@ fun MoviesWatchlistScreen(
                         .testTag("movies_watchlist_grid")
                 ) {
                     items(filteredItems, key = { "wl_grid_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
-                        val isOffline = offlineLookup.hasTitle(item.providerId, item.id)
+                        val offlineAvail = offlineLookup.availabilityForTitle(item)
                         val watchlistContext = androidx.compose.ui.platform.LocalContext.current
                         MoviePosterCard(
                             item = item,
                             onClick = { onOpenDetail(item.providerId, item.id) },
                             modifier = Modifier.fillMaxWidth(),
-                            isOfflineDownloaded = isOffline,
+                            offlineAvailability = offlineAvail,
                             isInWatchlist = true,
                             onToggleWatchlist = onToggleWatchlist,
                             onAddToCollection = { collectionPickerTarget = it },

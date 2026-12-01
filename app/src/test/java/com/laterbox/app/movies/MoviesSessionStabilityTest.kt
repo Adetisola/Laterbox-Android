@@ -8,6 +8,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.laterbox.app.data.local.LaterboxDatabase
@@ -189,6 +192,16 @@ class MoviesSessionStabilityTest {
         )
     )
 
+    private fun registerVm(store: ViewModelStore, vm: MoviesHomeViewModel): MoviesHomeViewModel {
+        @Suppress("UNCHECKED_CAST")
+        return ViewModelProvider(
+            store,
+            object : ViewModelProvider.Factory {
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = vm as T
+            }
+        )["test_vm_${System.nanoTime()}", MoviesHomeViewModel::class.java]
+    }
+
     private fun stubRepo(
         base: MoviesRepositoryImpl,
         feed: MoviesHomeFeed,
@@ -219,6 +232,7 @@ class MoviesSessionStabilityTest {
         val db = createInMemoryDb(context)
         val prefs = createIsolatedPrefs(context)
         val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "SessionFacetWorker") }
+        val vmStore = ViewModelStore()
         try {
             val userRepo = UserUnderstandingRepository(db.intelligenceDao(), prefs)
             val movies = sampleMovies()
@@ -247,11 +261,14 @@ class MoviesSessionStabilityTest {
                 )
             )
             val baseRepo = createBaseRepo(db)
-            val vm = MoviesHomeViewModel(
-                moviesRepository = stubRepo(baseRepo, feed, topRated = movies, newest = movies),
-                userPreferencesRepository = prefs,
-                computeDispatcher = executor.asCoroutineDispatcher(),
-                userUnderstandingRepository = userRepo
+            val vm = registerVm(
+                vmStore,
+                MoviesHomeViewModel(
+                    moviesRepository = stubRepo(baseRepo, feed, topRated = movies, newest = movies),
+                    userPreferencesRepository = prefs,
+                    computeDispatcher = executor.asCoroutineDispatcher(),
+                    userUnderstandingRepository = userRepo
+                )
             )
             awaitCondition(executor) {
                 val state = vm.uiState.value
@@ -306,7 +323,10 @@ class MoviesSessionStabilityTest {
             val promotedIds = vm.uiState.value.personalizedForYouRail.map { it.item.id }
             assertEquals("comedy_3", promotedIds.first())
         } finally {
+            vmStore.clear()
+            advanceUntilIdle()
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()
         }
     }
@@ -317,6 +337,7 @@ class MoviesSessionStabilityTest {
         val db = createInMemoryDb(context)
         val prefs = createIsolatedPrefs(context)
         val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "SessionHistoryWorker") }
+        val vmStore = ViewModelStore()
         try {
             val movies = sampleMovies()
             val comedyExtra = MovieTitleSummary(
@@ -340,10 +361,13 @@ class MoviesSessionStabilityTest {
             // Initial history: Sci-Fi anchor
             baseRepo.markWatched(allMovies[0], durationMs = 100_000L)
 
-            val vm = MoviesHomeViewModel(
-                moviesRepository = stubRepo(baseRepo, feed, topRated = allMovies, newest = allMovies),
-                userPreferencesRepository = prefs,
-                computeDispatcher = executor.asCoroutineDispatcher()
+            val vm = registerVm(
+                vmStore,
+                MoviesHomeViewModel(
+                    moviesRepository = stubRepo(baseRepo, feed, topRated = allMovies, newest = allMovies),
+                    userPreferencesRepository = prefs,
+                    computeDispatcher = executor.asCoroutineDispatcher()
+                )
             )
             awaitCondition(executor) {
                 val state = vm.uiState.value
@@ -371,7 +395,10 @@ class MoviesSessionStabilityTest {
             assertFalse(vm.hasPendingSessionRefresh.value)
             assertTrue(vm.uiState.value.becauseYouWatchedGroups.any { it.anchorTitle == "Midnight Brunch" })
         } finally {
+            vmStore.clear()
+            advanceUntilIdle()
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()
         }
     }
@@ -406,6 +433,7 @@ class MoviesSessionStabilityTest {
             }
         }
         server.start()
+        val vmStore = ViewModelStore()
         try {
             val baseUrl = server.url("").toString().trimEnd('/')
             val eiClient = LaterboxEiClient(
@@ -429,12 +457,15 @@ class MoviesSessionStabilityTest {
             val baseRepo = createBaseRepo(db)
             baseRepo.toggleWatchlist(movies[0])
             baseRepo.toggleWatchlist(movies[1])
-            val vm = MoviesHomeViewModel(
-                moviesRepository = stubRepo(baseRepo, feed, topRated = movies, newest = movies),
-                userPreferencesRepository = prefs,
-                computeDispatcher = executor.asCoroutineDispatcher(),
-                userUnderstandingRepository = userRepo,
-                hybridRecommendationCoordinator = coordinator
+            val vm = registerVm(
+                vmStore,
+                MoviesHomeViewModel(
+                    moviesRepository = stubRepo(baseRepo, feed, topRated = movies, newest = movies),
+                    userPreferencesRepository = prefs,
+                    computeDispatcher = executor.asCoroutineDispatcher(),
+                    userUnderstandingRepository = userRepo,
+                    hybridRecommendationCoordinator = coordinator
+                )
             )
             awaitCondition(executor) {
                 val state = vm.uiState.value
@@ -458,8 +489,11 @@ class MoviesSessionStabilityTest {
             assertFalse(vm.hasPendingSessionRefresh.value)
             assertEquals(listOf("drama_4"), vm.uiState.value.personalizedForYouRail.map { it.item.id })
         } finally {
+            vmStore.clear()
+            advanceUntilIdle()
             server.shutdown()
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()
         }
     }
@@ -470,6 +504,7 @@ class MoviesSessionStabilityTest {
         val db = createInMemoryDb(context)
         val prefs = createIsolatedPrefs(context)
         val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "SessionActionsWorker") }
+        val vmStore = ViewModelStore()
         try {
             val userRepo = UserUnderstandingRepository(db.intelligenceDao(), prefs)
             val now = System.currentTimeMillis()
@@ -498,11 +533,14 @@ class MoviesSessionStabilityTest {
                 genres = listOf("All", "Sci-Fi", "Action", "Comedy", "Drama")
             )
             val baseRepo = createBaseRepo(db)
-            val vm = MoviesHomeViewModel(
-                moviesRepository = stubRepo(baseRepo, feed, topRated = movies, newest = movies),
-                userPreferencesRepository = prefs,
-                computeDispatcher = executor.asCoroutineDispatcher(),
-                userUnderstandingRepository = userRepo
+            val vm = registerVm(
+                vmStore,
+                MoviesHomeViewModel(
+                    moviesRepository = stubRepo(baseRepo, feed, topRated = movies, newest = movies),
+                    userPreferencesRepository = prefs,
+                    computeDispatcher = executor.asCoroutineDispatcher(),
+                    userUnderstandingRepository = userRepo
+                )
             )
             vm.uiState.first {
                 it.feed != null && !it.isLoading &&
@@ -552,13 +590,18 @@ class MoviesSessionStabilityTest {
             // 3. Dislike another item -> removed immediately in-place, reaction updated, remaining order preserved
             val toDislike = movies[2] // comedy_3
             vm.setTitleReaction(toDislike, TitleReaction.DISLIKE)
+            advanceUntilIdle()
+            executor.submit {}.get()
             assertEquals(TitleReaction.DISLIKE, vm.uiState.value.reactionFor(toDislike))
             assertEquals(
                 initialForYou.filterNot { it == "action_2" || it == "comedy_3" },
                 vm.uiState.value.personalizedForYouRail.map { it.item.id }
             )
         } finally {
+            vmStore.clear()
+            advanceUntilIdle()
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()
         }
     }
@@ -664,6 +707,7 @@ class MoviesSessionStabilityTest {
         val db = createInMemoryDb(context)
         val prefs = createIsolatedPrefs(context)
         val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "SessionSwrStageWorker") }
+        val vmStore = ViewModelStore()
         try {
             val userRepo = UserUnderstandingRepository(db.intelligenceDao(), prefs)
             val now = System.currentTimeMillis()
@@ -728,11 +772,14 @@ class MoviesSessionStabilityTest {
                 )
             }
 
-            val vm = MoviesHomeViewModel(
-                moviesRepository = repo,
-                userPreferencesRepository = prefs,
-                computeDispatcher = executor.asCoroutineDispatcher(),
-                userUnderstandingRepository = userRepo
+            val vm = registerVm(
+                vmStore,
+                MoviesHomeViewModel(
+                    moviesRepository = repo,
+                    userPreferencesRepository = prefs,
+                    computeDispatcher = executor.asCoroutineDispatcher(),
+                    userUnderstandingRepository = userRepo
+                )
             )
             awaitCondition(executor) {
                 val state = vm.uiState.value
@@ -792,7 +839,10 @@ class MoviesSessionStabilityTest {
             assertEquals("comedy_3", vm.uiState.value.personalizedForYouRail.first().item.id)
             assertEquals(listOf("comedy_3", "drama_4"), vm.uiState.value.topRatedRail.map { it.id })
         } finally {
+            vmStore.clear()
+            advanceUntilIdle()
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()
         }
     }

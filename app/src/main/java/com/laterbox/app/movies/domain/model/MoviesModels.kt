@@ -168,7 +168,12 @@ data class SearchSuggestion(
 data class LibrarySearchSuggestion(
     val summary: MovieTitleSummary,
     val sourceLabel: String,
-    val isDownloaded: Boolean = false
+    val isDownloaded: Boolean = false,
+    val offlineAvailability: OfflineMediaAvailability = if (isDownloaded) {
+        OfflineMediaAvailability(OfflineAvailabilityStatus.MOVIE_READY)
+    } else {
+        OfflineMediaAvailability.NONE
+    }
 )
 
 data class CastMember(
@@ -373,7 +378,9 @@ data class OfflineMediaMatch(
     val qualityLabel: String?,
     val fileSizeBytes: Long,
     val seasonNumber: Int? = null,
-    val episodeNumber: Int? = null
+    val episodeNumber: Int? = null,
+    val canonicalId: String? = null,
+    val aliasTitleKeys: Set<String> = emptySet()
 )
 
 data class CollectionMediaItem(

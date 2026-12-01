@@ -99,6 +99,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -128,6 +130,7 @@ import com.laterbox.app.movies.domain.model.AudioDubInfo
 import com.laterbox.app.movies.domain.model.DataSourceBadge
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.movies.domain.model.OfflineMediaAvailability
 import com.laterbox.app.movies.domain.model.PlaybackMarkerWindow
 import com.laterbox.app.movies.domain.model.PlaybackResolution
 import com.laterbox.app.movies.domain.model.PlaybackSource
@@ -1606,10 +1609,11 @@ private fun ActiveVideoPlayerContent(
                                 border = BorderStroke(0.75.dp, Color(0xFF81C784).copy(alpha = 0.7f)),
                                 modifier = Modifier
                                     .padding(end = 6.dp)
+                                    .semantics { contentDescription = "Ready to watch offline" }
                                     .testTag("player_offline_badge")
                             ) {
                                 Text(
-                                    text = "OFFLINE",
+                                    text = OfflineMediaAvailability.READY_LABEL,
                                     style = typography.caption.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -2595,7 +2599,7 @@ private fun ActiveVideoPlayerContent(
                         ) {
                             RadioButton(selected = isSelected, onClick = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "${source.qualityLabel} · ${source.format}",
                                     style = typography.uiLabel,
@@ -2608,6 +2612,16 @@ private fun ActiveVideoPlayerContent(
                                         color = colors.textSecondary
                                     )
                                 }
+                            }
+                            if ((isPlayingOffline || isLocalFile) && isSelected) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                OfflineAvailabilityBadge(
+                                    availability = OfflineMediaAvailability(
+                                        com.laterbox.app.movies.domain.model.OfflineAvailabilityStatus.MOVIE_READY
+                                    ),
+                                    compact = true,
+                                    modifier = Modifier.testTag("player_quality_offline_badge")
+                                )
                             }
                         }
                     }
@@ -2810,10 +2824,11 @@ private fun ActiveVideoPlayerContent(
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = Color(0xFF1B5E20).copy(alpha = 0.16f),
-                                        border = BorderStroke(0.75.dp, Color(0xFF4CAF50).copy(alpha = 0.55f))
+                                        border = BorderStroke(0.75.dp, Color(0xFF4CAF50).copy(alpha = 0.55f)),
+                                        modifier = Modifier.semantics { contentDescription = "Ready to watch offline" }
                                     ) {
                                         Text(
-                                            text = "OFFLINE",
+                                            text = OfflineMediaAvailability.READY_LABEL,
                                             style = typography.caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                                             color = Color(0xFF4CAF50),
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

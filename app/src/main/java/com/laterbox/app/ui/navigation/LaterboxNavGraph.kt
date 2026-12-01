@@ -2055,6 +2055,7 @@ fun LaterboxApp(
                             com.laterbox.app.movies.ui.MoviesViewingHistoryScreen(
                                 items = historyState.historyItems,
                                 isLoading = historyState.isLoading,
+                                offlineMatches = historyState.offlineMatches,
                                 onBackClick = { navController.popBackStack() },
                                 onOpenDetail = { histProviderId, histTitleId ->
                                     navController.navigate(

@@ -50,7 +50,7 @@ class SubtitleDownloadManagerTest {
 
     @Test
     fun downloadAllSubtitles_persistsSrtAndVttWithHeadersAndResolvesZeroNetworkOffline() = runTest {
-        val observedReferers = mutableListOf<String?>()
+        val observedReferers = java.util.Collections.synchronizedList(mutableListOf<String?>())
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 observedReferers.add(request.getHeader("Referer"))

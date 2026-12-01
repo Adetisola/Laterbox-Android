@@ -21,6 +21,7 @@ data class CollectionDetailUiState(
     val collectionName: String = "",
     val links: List<SavedLink> = emptyList(),
     val mediaItems: List<CollectionMediaItem> = emptyList(),
+    val offlineMatches: List<com.laterbox.app.movies.domain.model.OfflineMediaMatch> = emptyList(),
     val isLoading: Boolean = true
 )
 
@@ -38,15 +39,18 @@ class CollectionDetailViewModel(
         } else {
             val (id, name) = info
             val mediaFlow = moviesRepository?.observeMediaInCollection(id) ?: flowOf(emptyList())
+            val offlineFlow = moviesRepository?.observeOfflineAvailability() ?: flowOf(emptyList())
             combine(
                 linkRepository.getLinksByCollection(id),
-                mediaFlow
-            ) { links, mediaItems ->
+                mediaFlow,
+                offlineFlow
+            ) { links, mediaItems, offlineMatches ->
                 CollectionDetailUiState(
                     collectionId = id,
                     collectionName = name,
                     links = links,
                     mediaItems = mediaItems,
+                    offlineMatches = offlineMatches,
                     isLoading = false
                 )
             }
