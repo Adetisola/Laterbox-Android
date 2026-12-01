@@ -161,6 +161,9 @@ class PlayerActivity : ComponentActivity() {
                                 onSelectSubtitle = moviePlayerViewModel::selectSubtitle,
                                 onSaveProgress = moviePlayerViewModel::saveProgress,
                                 onSaveProgressForEpisode = moviePlayerViewModel::saveProgressForEpisode,
+                                onSaveProgressWithState = moviePlayerViewModel::saveProgressWithPlaybackState,
+                                onFetchSegmentsIfNeeded = moviePlayerViewModel::fetchSegmentMarkersIfNeeded,
+                                onLogPlaybackMilestone = moviePlayerViewModel::logPlaybackMilestone,
                                 onOpenExternalUrl = { url ->
                                     BrowserLauncher.openUrl(this@PlayerActivity, url, colors)
                                 },

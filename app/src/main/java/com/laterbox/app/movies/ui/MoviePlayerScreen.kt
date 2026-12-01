@@ -183,6 +183,9 @@ fun MoviePlayerScreen(
     onToggleAmbientMode: (Boolean) -> Unit = {},
     onOpenRelatedTitle: (providerId: String, titleId: String) -> Unit = { _, _ -> },
     onSaveProgressForEpisode: ((positionMs: Long, durationMs: Long, expectedEpisodeKey: String) -> Unit)? = null,
+    onSaveProgressWithState: ((positionMs: Long, durationMs: Long, expectedEpisodeKey: String, isPlaybackEnded: Boolean, isGenuineTick: Boolean) -> Unit)? = null,
+    onFetchSegmentsIfNeeded: (durationMs: Long) -> Unit = {},
+    onLogPlaybackMilestone: ((type: com.laterbox.app.intelligence.model.ExperienceSignalType, positionMs: Long, durationMs: Long) -> Unit)? = null,
     onTryEnterPipOnBack: () -> Boolean = { false },
     introSkipEnabled: Boolean = true,
     modifier: Modifier = Modifier,
@@ -289,6 +292,7 @@ fun MoviePlayerScreen(
                     isPlayingOffline = uiState.isPlayingOffline || uiState.selectedSource.isOfflineLocal,
                     introWindow = uiState.introWindow,
                     recapWindow = uiState.recapWindow,
+                    segmentMarkers = uiState.segmentMarkers,
                     seasonNumber = uiState.seasonNumber,
                     episodeNumber = uiState.episodeNumber,
                     isEnqueuingDownload = uiState.isEnqueuingDownload,
@@ -312,6 +316,9 @@ fun MoviePlayerScreen(
                             onSaveProgress(pos, dur)
                         }
                     },
+                    onSaveProgressWithState = onSaveProgressWithState,
+                    onFetchSegmentsIfNeeded = onFetchSegmentsIfNeeded,
+                    onLogPlaybackMilestone = onLogPlaybackMilestone,
                     onOpenExternalUrl = onOpenExternalUrl,
                     onDownloadSource = onDownloadSource,
                     onDismissDownloadStatus = onDismissDownloadStatus,
@@ -597,6 +604,7 @@ private fun ActiveVideoPlayerContent(
     isPlayingOffline: Boolean,
     introWindow: PlaybackMarkerWindow?,
     recapWindow: PlaybackMarkerWindow?,
+    segmentMarkers: com.laterbox.app.intelligence.model.TitleSegmentMarkers? = null,
     seasonNumber: Int?,
     episodeNumber: Int?,
     isEnqueuingDownload: Boolean,
@@ -616,6 +624,9 @@ private fun ActiveVideoPlayerContent(
     onSelectInStreamAudio: (String?, String?) -> Unit,
     onNextEpisode: () -> Unit,
     onSaveProgressForEpisode: (Long, Long, String) -> Unit,
+    onSaveProgressWithState: ((Long, Long, String, Boolean, Boolean) -> Unit)? = null,
+    onFetchSegmentsIfNeeded: (Long) -> Unit = {},
+    onLogPlaybackMilestone: ((com.laterbox.app.intelligence.model.ExperienceSignalType, Long, Long) -> Unit)? = null,
     onOpenExternalUrl: (String) -> Unit,
     onDownloadSource: (PlaybackSource) -> Unit,
     onDismissDownloadStatus: () -> Unit,
@@ -1033,6 +1044,10 @@ private fun ActiveVideoPlayerContent(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 isPlaybackEnded = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_READY) {
+                    val readyDur = exoPlayer.duration.coerceAtLeast(0L)
+                    if (!isLocalFile && readyDur > 0L) {
+                        onFetchSegmentsIfNeeded(readyDur)
+                    }
                     if (!hasTrackedFirstFrame) {
                         hasTrackedFirstFrame = true
                         val elapsedMs = (System.currentTimeMillis() - prepareStartedMs)
@@ -1045,7 +1060,6 @@ private fun ActiveVideoPlayerContent(
                         )
                     }
                     if (!hasSavedEpisodeStart) {
-                        val readyDur = exoPlayer.duration.coerceAtLeast(0L)
                         if (readyDur > 0L) {
                             hasSavedEpisodeStart = true
                             latestSaveEpisodeProgress(
@@ -1060,11 +1074,14 @@ private fun ActiveVideoPlayerContent(
                     audioBoostController.resetBoost(exoPlayer)
                     currentVolumePercent = audioBoostController.currentVolumePercent
                     volumeFloatPercent = currentVolumePercent.toFloat()
-                    latestSaveEpisodeProgress(
-                        exoPlayer.currentPosition.coerceAtLeast(0L),
-                        exoPlayer.duration.coerceAtLeast(0L),
-                        snapshotEpisodeKey
-                    )
+                    val posNow = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val durNow = exoPlayer.duration.coerceAtLeast(0L)
+                    val saveWithState = onSaveProgressWithState
+                    if (saveWithState != null) {
+                        saveWithState(posNow, durNow, snapshotEpisodeKey, true, true)
+                    } else {
+                        latestSaveEpisodeProgress(posNow, durNow, snapshotEpisodeKey)
+                    }
                 }
             }
 
@@ -1108,6 +1125,16 @@ private fun ActiveVideoPlayerContent(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                val posNow = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val durNow = exoPlayer.duration.coerceAtLeast(0L)
+                if (durNow > 0L) {
+                    onLogPlaybackMilestone?.invoke(
+                        if (playing) com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_RESUMED
+                        else com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_PAUSED,
+                        posNow,
+                        durNow
+                    )
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -1224,13 +1251,31 @@ private fun ActiveVideoPlayerContent(
 
     val effectivePlaybackEnded = isPlaybackEnded || simulatePlaybackEndedForTest
     val hasNextEpisode = !isLocalFile && (nextEpisodePreview != null || nextEpisodeTarget != null)
-    val nearEndWindow by remember(clockState) {
+    val shouldTriggerAutoplayOverlay by remember(
+        clockState,
+        isLocalFile,
+        hasNextEpisode,
+        nextEpisodeCancelled,
+        playerErrorText,
+        effectivePlaybackEnded,
+        segmentMarkers
+    ) {
         derivedStateOf {
-            clockState.durationMs > 25_000L && (clockState.durationMs - clockState.positionMs) in 1L..10_000L
+            com.laterbox.app.movies.domain.engine.SmartAutoplayController.shouldTriggerNextEpisodeOverlay(
+                isLocalFile = isLocalFile,
+                hasNextEpisode = hasNextEpisode,
+                nextEpisodeCancelled = nextEpisodeCancelled,
+                hasError = playerErrorText != null,
+                positionMs = clockState.positionMs,
+                durationMs = clockState.durationMs,
+                isPlaybackEnded = effectivePlaybackEnded,
+                segmentMarkers = segmentMarkers
+            )
         }
     }
-    val showNextEpisodeCard = hasNextEpisode && !nextEpisodeCancelled && (nearEndWindow || effectivePlaybackEnded) && playerErrorText == null
+    val showNextEpisodeCard = shouldTriggerAutoplayOverlay
     val showMovieEndCard = !isLocalFile && !hasNextEpisode && effectivePlaybackEnded && !endCardDismissed && playerErrorText == null
+    var hasTriggeredNextEpisode by remember(playbackEpisodeKey) { mutableStateOf(false) }
 
     LaunchedEffect(
         showNextEpisodeCard,
@@ -1240,21 +1285,41 @@ private fun ActiveVideoPlayerContent(
         playbackEpisodeKey
     ) {
         val snapshotEpisodeKey = playbackEpisodeKey
-        if (showNextEpisodeCard && playbackPreferences.autoplayNextEpisode && !nextEpisodeCancelled && !countdownStarted) {
+        if (showNextEpisodeCard &&
+            playbackPreferences.autoplayNextEpisode &&
+            !nextEpisodeCancelled &&
+            !countdownStarted &&
+            !hasTriggeredNextEpisode
+        ) {
             countdownStarted = true
             var remaining = playbackPreferences.autoplayCountdownSeconds.coerceIn(3, 30)
             countdownSecondsLeft = remaining
-            while (remaining > 0 && !nextEpisodeCancelled) {
+            while (remaining > 0 && !nextEpisodeCancelled && !hasTriggeredNextEpisode) {
                 delay(1_000L)
-                remaining--
-                countdownSecondsLeft = remaining
-            }
-            if (!nextEpisodeCancelled && remaining <= 0) {
-                latestSaveEpisodeProgress(
-                    exoPlayer.currentPosition.coerceAtLeast(0L),
-                    exoPlayer.duration.coerceAtLeast(0L),
-                    snapshotEpisodeKey
+                val canTick = com.laterbox.app.movies.domain.engine.SmartAutoplayController.shouldTickCountdown(
+                    showNextEpisodeCard = showNextEpisodeCard,
+                    autoplayNextEpisode = playbackPreferences.autoplayNextEpisode,
+                    nextEpisodeCancelled = nextEpisodeCancelled,
+                    isInPip = isInPip,
+                    isPlaying = isPlaying,
+                    isBuffering = isBuffering,
+                    isPlaybackEnded = effectivePlaybackEnded
                 )
+                if (canTick) {
+                    remaining--
+                    countdownSecondsLeft = remaining
+                }
+            }
+            if (!nextEpisodeCancelled && remaining <= 0 && !hasTriggeredNextEpisode) {
+                hasTriggeredNextEpisode = true
+                val posNow = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val durNow = exoPlayer.duration.coerceAtLeast(0L)
+                val saveWithState = onSaveProgressWithState
+                if (saveWithState != null) {
+                    saveWithState(posNow, durNow, snapshotEpisodeKey, true, true)
+                } else {
+                    latestSaveEpisodeProgress(posNow, durNow, snapshotEpisodeKey)
+                }
                 latestOnNextEpisode()
             }
         }
@@ -2211,12 +2276,14 @@ private fun ActiveVideoPlayerContent(
                 .padding(bottom = if (showControls && !isLocked) 120.dp else 0.dp)
         )
 
-        // Metadata-gated Skip Intro / Skip Recap floating pills (derivedStateOf avoids 400ms recompositions)
-        val activeSkipWindow by remember(
+        // Metadata & timestamp-gated Skip Intro / Skip Recap / Skip Credits floating pills
+        val activeSkipTarget by remember(
             introSkipEnabled,
             introWindow,
             recapWindow,
+            segmentMarkers,
             isLocked,
+            isInPip,
             playerErrorText,
             isHorizontalScrubbing,
             showNextEpisodeCard,
@@ -2224,19 +2291,24 @@ private fun ActiveVideoPlayerContent(
             clockState
         ) {
             derivedStateOf {
-                val pos = clockState.positionMs
-                when {
-                    !introSkipEnabled || isLocked || playerErrorText != null || isHorizontalScrubbing || showNextEpisodeCard || showMovieEndCard -> null
-                    introWindow != null && pos >= introWindow.startMs && pos < introWindow.endMs ->
-                        Triple(introWindow, "Skip Intro", "player_skip_intro_button")
-                    recapWindow != null && pos >= recapWindow.startMs && pos < recapWindow.endMs ->
-                        Triple(recapWindow, "Skip Recap", "player_skip_recap_button")
-                    else -> null
-                }
+                com.laterbox.app.movies.domain.engine.SmartAutoplayController.evaluateActiveSkipPill(
+                    positionMs = clockState.positionMs,
+                    durationMs = clockState.durationMs,
+                    segmentMarkers = segmentMarkers,
+                    legacyIntro = introWindow,
+                    legacyRecap = recapWindow,
+                    introSkipEnabled = introSkipEnabled,
+                    isLocked = isLocked,
+                    isInPip = isInPip,
+                    hasError = playerErrorText != null,
+                    isScrubbing = isHorizontalScrubbing,
+                    showNextEpisodeCard = showNextEpisodeCard,
+                    showMovieEndCard = showMovieEndCard
+                )
             }
         }
         AnimatedVisibility(
-            visible = !isInPip && activeSkipWindow != null,
+            visible = !isInPip && activeSkipTarget != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -2244,7 +2316,7 @@ private fun ActiveVideoPlayerContent(
                 .navigationBarsPadding()
                 .padding(end = 20.dp, bottom = if (showControls) 96.dp else 28.dp)
         ) {
-            activeSkipWindow?.let { (window, label, tag) ->
+            activeSkipTarget?.let { skipTarget ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = Color.Black.copy(alpha = 0.84f),
@@ -2252,16 +2324,23 @@ private fun ActiveVideoPlayerContent(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            val target = window.endMs.coerceAtLeast(0L)
+                            val target = skipTarget.targetSeekMs.coerceAtLeast(0L)
+                            val dur = exoPlayer.duration.coerceAtLeast(0L)
                             exoPlayer.seekTo(target)
                             clockState.positionMs = target
-                            latestSaveEpisodeProgress(
+                            onLogPlaybackMilestone?.invoke(
+                                com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_SEEKED,
                                 target,
-                                exoPlayer.duration.coerceAtLeast(0L),
-                                playbackEpisodeKey
+                                dur
                             )
+                            val saveWithState = onSaveProgressWithState
+                            if (saveWithState != null) {
+                                saveWithState(target, dur, playbackEpisodeKey, false, false)
+                            } else {
+                                latestSaveEpisodeProgress(target, dur, playbackEpisodeKey)
+                            }
                         }
-                        .testTag(tag)
+                        .testTag(skipTarget.testTag)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -2269,13 +2348,13 @@ private fun ActiveVideoPlayerContent(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = label,
+                            text = skipTarget.label,
                             style = typography.uiLabel.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )
                         Icon(
                             painter = painterResource(LaterboxIcons.ChevronRight),
-                            contentDescription = label,
+                            contentDescription = skipTarget.label,
                             tint = colors.accentPrimary,
                             modifier = Modifier.size(16.dp)
                         )

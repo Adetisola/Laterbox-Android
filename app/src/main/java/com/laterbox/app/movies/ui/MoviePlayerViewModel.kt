@@ -77,7 +77,8 @@ data class MoviePlayerUiState(
     val failedSourceUrls: Set<String> = emptySet(),
     val hasAttemptedStreamRefresh: Boolean = false,
     val fallbackDubLabel: String? = null,
-    val playbackNoticeMessage: String? = null
+    val playbackNoticeMessage: String? = null,
+    val segmentMarkers: com.laterbox.app.intelligence.model.TitleSegmentMarkers? = null
 ) {
     val episodeKey: String
         get() = "${activeTitleId}:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
@@ -107,19 +108,23 @@ class MoviePlayerViewModel(
     private val moviesRepository: MoviesRepository,
     private val moviesDownloadBridge: MoviesDownloadBridge? = null,
     private val userPreferencesRepository: UserPreferencesRepository? = null,
-    private val clockMs: () -> Long = System::currentTimeMillis
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MoviePlayerUiState())
     val uiState: StateFlow<MoviePlayerUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
+    private var segmentsJob: Job? = null
     private var loadedKey: String? = null
+    private var loadedSegmentsKey: String? = null
     private var activeProviderId: String = ""
     private val rateLimitedDomainsUntilMs = ConcurrentHashMap<String, Long>()
     private val failedSourceAuthFingerprints = ConcurrentHashMap<String, String>()
     private val loggedStartKeys = mutableSetOf<String>()
     private val loggedEarlyExitKeys = mutableSetOf<String>()
+    private val lastSavedPositionByEpisode = ConcurrentHashMap<String, Pair<Long, Long>>()
 
     init {
         userPreferencesRepository?.let { prefsRepo ->
@@ -198,6 +203,8 @@ class MoviePlayerViewModel(
         failedSourceAuthFingerprints.clear()
 
         loadJob?.cancel()
+        segmentsJob?.cancel()
+        loadedSegmentsKey = null
         _uiState.update {
             MoviePlayerUiState(
                 isLoading = true,
@@ -895,11 +902,69 @@ class MoviePlayerViewModel(
         _uiState.update { it.copy(startPositionMs = clamped) }
     }
 
+    fun fetchSegmentMarkersIfNeeded(durationMs: Long) {
+        if (durationMs <= 0L) return
+        val state = _uiState.value
+        val providerId = state.summary?.providerId ?: activeProviderId
+        val titleId = state.activeTitleId.ifBlank { state.summary?.id.orEmpty() }
+        if (providerId.isBlank() || titleId.isBlank()) return
+        val durBucketSec = (durationMs / 5000L) * 5L
+        val key = "${state.episodeKey}:$durBucketSec"
+        if (loadedSegmentsKey == key) return
+        loadedSegmentsKey = key
+        val snapshotEpisodeKey = state.episodeKey
+        val season = state.seasonNumber
+        val episode = state.episodeNumber
+        val imdbId = state.summary?.imdbId
+        segmentsJob?.cancel()
+        segmentsJob = viewModelScope.launch {
+            val markers = runCatching {
+                moviesRepository.fetchSegmentMarkers(
+                    providerId = providerId,
+                    titleId = titleId,
+                    seasonNumber = season,
+                    episodeNumber = episode,
+                    durationMs = durationMs,
+                    imdbId = imdbId
+                )
+            }.getOrNull() ?: return@launch
+            _uiState.update { current ->
+                if (current.episodeKey == snapshotEpisodeKey) {
+                    current.copy(segmentMarkers = markers)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun logPlaybackMilestone(
+        type: com.laterbox.app.intelligence.model.ExperienceSignalType,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        val state = _uiState.value
+        val summary = state.summary ?: return
+        val logger = intelligenceSignalLogger ?: return
+        viewModelScope.launch {
+            logger.logPlaybackMilestoneLocal(
+                summary = summary,
+                signalType = type,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                seasonNumber = state.seasonNumber,
+                episodeNumber = state.episodeNumber
+            )
+        }
+    }
+
     fun saveProgress(positionMs: Long, durationMs: Long) {
         saveProgressInternal(
             positionMs = positionMs,
             durationMs = durationMs,
-            expectedEpisodeKey = null
+            expectedEpisodeKey = null,
+            isPlaybackEnded = false,
+            isGenuineTick = true
         )
     }
 
@@ -911,14 +976,34 @@ class MoviePlayerViewModel(
         saveProgressInternal(
             positionMs = positionMs,
             durationMs = durationMs,
-            expectedEpisodeKey = expectedEpisodeKey
+            expectedEpisodeKey = expectedEpisodeKey,
+            isPlaybackEnded = false,
+            isGenuineTick = true
+        )
+    }
+
+    fun saveProgressWithPlaybackState(
+        positionMs: Long,
+        durationMs: Long,
+        expectedEpisodeKey: String,
+        isPlaybackEnded: Boolean,
+        isGenuineTick: Boolean
+    ) {
+        saveProgressInternal(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            expectedEpisodeKey = expectedEpisodeKey,
+            isPlaybackEnded = isPlaybackEnded,
+            isGenuineTick = isGenuineTick
         )
     }
 
     private fun saveProgressInternal(
         positionMs: Long,
         durationMs: Long,
-        expectedEpisodeKey: String?
+        expectedEpisodeKey: String?,
+        isPlaybackEnded: Boolean,
+        isGenuineTick: Boolean
     ) {
         val state = _uiState.value
         if (expectedEpisodeKey != null && state.episodeKey != expectedEpisodeKey) return
@@ -937,18 +1022,50 @@ class MoviePlayerViewModel(
             }
         }
         if (clamped < 1_000L && durationMs <= 0L) return
+
+        val epKey = state.episodeKey
+        val now = clockMs()
+        val prevSample = lastSavedPositionByEpisode[epKey]
+        val deltaMs = if (isGenuineTick && prevSample != null) {
+            val posAdvance = (clamped - prevSample.first).coerceIn(0L, 60_000L)
+            val wallAdvance = (now - prevSample.second).coerceIn(0L, 60_000L)
+            minOf(posAdvance, wallAdvance + 1_500L)
+        } else 0L
+        lastSavedPositionByEpisode[epKey] = clamped to now
+
+        val outroStartMs = state.segmentMarkers?.outroMarker?.startMs
+        val hasPostCredits = com.laterbox.app.movies.domain.engine.SmartAutoplayController
+            .hasPostCreditsOrPreviewAfterOutro(state.segmentMarkers)
+
         viewModelScope.launch {
             if (clamped >= 3_000L && loggedStartKeys.add(summary.stableMediaKey)) {
                 runCatching { moviesRepository.logPlaybackStarted(summary) }
             }
-            moviesRepository.saveWatchProgress(
-                item = summary,
-                positionMs = clamped,
-                durationMs = durationMs,
-                seasonNumber = seasonNumber,
-                episodeNumber = episodeNumber,
-                episodeLabel = episodeLabel
-            )
+            val telemetryRepo = moviesRepository as? com.laterbox.app.movies.domain.repository.WatchProgressTelemetryRepository
+            if (telemetryRepo != null) {
+                telemetryRepo.saveWatchProgressDetailed(
+                    item = summary,
+                    positionMs = clamped,
+                    durationMs = durationMs,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    episodeLabel = episodeLabel,
+                    isPlaybackEnded = isPlaybackEnded,
+                    cumulativeWatchedDeltaMs = deltaMs,
+                    outroStartMs = outroStartMs,
+                    hasPostCreditsOrPreview = hasPostCredits,
+                    isGenuineTick = isGenuineTick
+                )
+            } else {
+                moviesRepository.saveWatchProgress(
+                    item = summary,
+                    positionMs = clamped,
+                    durationMs = durationMs,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    episodeLabel = episodeLabel
+                )
+            }
         }
     }
 

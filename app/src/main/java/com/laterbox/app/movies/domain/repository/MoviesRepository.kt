@@ -49,6 +49,22 @@ object SuppressGlobalOutageReporting :
     object Key : kotlin.coroutines.CoroutineContext.Key<SuppressGlobalOutageReporting>
 }
 
+interface WatchProgressTelemetryRepository {
+    suspend fun saveWatchProgressDetailed(
+        item: MovieTitleSummary,
+        positionMs: Long,
+        durationMs: Long,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        episodeLabel: String? = null,
+        isPlaybackEnded: Boolean = false,
+        cumulativeWatchedDeltaMs: Long = 0L,
+        outroStartMs: Long? = null,
+        hasPostCreditsOrPreview: Boolean = false,
+        isGenuineTick: Boolean = true
+    )
+}
+
 interface MoviesRepository {
     val movieBoxAvailability: StateFlow<MovieBoxAvailabilityState>
         get() = DEFAULT_UNSET_AVAILABILITY
@@ -141,27 +157,6 @@ interface MoviesRepository {
         seasonNumber: Int? = null,
         episodeNumber: Int? = null,
         episodeLabel: String? = null
-    )
-
-    suspend fun saveWatchProgressDetailed(
-        item: MovieTitleSummary,
-        positionMs: Long,
-        durationMs: Long,
-        seasonNumber: Int? = null,
-        episodeNumber: Int? = null,
-        episodeLabel: String? = null,
-        isPlaybackEnded: Boolean = false,
-        cumulativeWatchedDeltaMs: Long = 0L,
-        outroStartMs: Long? = null,
-        hasPostCreditsOrPreview: Boolean = false,
-        isGenuineTick: Boolean = true
-    ) = saveWatchProgress(
-        item = item,
-        positionMs = positionMs,
-        durationMs = durationMs,
-        seasonNumber = seasonNumber,
-        episodeNumber = episodeNumber,
-        episodeLabel = episodeLabel
     )
     suspend fun getSavedPositionMs(
         providerId: String,

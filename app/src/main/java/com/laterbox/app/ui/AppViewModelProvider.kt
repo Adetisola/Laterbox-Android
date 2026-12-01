@@ -189,7 +189,8 @@ object AppViewModelProvider {
             com.laterbox.app.movies.ui.MoviePlayerViewModel(
                 moviesRepository = app.container.moviesRepository,
                 moviesDownloadBridge = app.container.moviesDownloadBridge,
-                userPreferencesRepository = app.container.userPreferencesRepository
+                userPreferencesRepository = app.container.userPreferencesRepository,
+                intelligenceSignalLogger = app.container.intelligenceSignalLogger
             )
         }
     }

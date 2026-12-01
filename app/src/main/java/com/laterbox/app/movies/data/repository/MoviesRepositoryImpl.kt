@@ -105,7 +105,7 @@ class MoviesRepositoryImpl(
     private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null,
     private val userUnderstandingRepository: com.laterbox.app.intelligence.UserUnderstandingRepository? = null,
     private val intelligenceDao: com.laterbox.app.data.local.dao.IntelligenceDao? = null,
-) : MoviesRepository {
+) : MoviesRepository, com.laterbox.app.movies.domain.repository.WatchProgressTelemetryRepository {
 
     @Volatile
     var lastPrimaryFailureCategory: MovieBoxFailureCategory? = null
