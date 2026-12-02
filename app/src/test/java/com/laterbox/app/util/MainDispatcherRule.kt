@@ -14,7 +14,19 @@ class MainDispatcherRule(
     val testDispatcher: TestDispatcher = UnconfinedTestDispatcher()
 ) : TestWatcher() {
     override fun starting(description: Description) {
-        Dispatchers.setMain(testDispatcher)
+        var lastError: IllegalStateException? = null
+        repeat(6) { attempt ->
+            try {
+                Dispatchers.setMain(testDispatcher)
+                return
+            } catch (e: IllegalStateException) {
+                lastError = e
+                if (attempt < 5) {
+                    Thread.sleep(25L)
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("Unable to set Main dispatcher")
     }
 
     override fun finished(description: Description) {

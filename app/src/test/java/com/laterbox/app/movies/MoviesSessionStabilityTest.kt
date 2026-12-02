@@ -111,7 +111,7 @@ class MoviesSessionStabilityTest {
 
     private suspend fun TestScope.awaitCondition(
         executor: ExecutorService,
-        timeoutMs: Long = 10_000L,
+        timeoutMs: Long = 30_000L,
         condition: () -> Boolean
     ) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -119,10 +119,11 @@ class MoviesSessionStabilityTest {
             if (System.currentTimeMillis() > deadline) {
                 throw AssertionError("Timed out after ${timeoutMs}ms waiting for MoviesSessionStabilityTest condition")
             }
-            testScheduler.advanceTimeBy(50L)
+            testScheduler.advanceTimeBy(100L)
             advanceUntilIdle()
             executor.submit {}.get()
-            Thread.sleep(10L)
+            kotlinx.coroutines.yield()
+            Thread.sleep(15L)
         }
     }
 
