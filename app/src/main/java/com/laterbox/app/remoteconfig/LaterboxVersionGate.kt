@@ -83,6 +83,7 @@ class LaterboxVersionGate(
             "/config/v1/",
             "/updates/",
             "/analytics/v1/",
+            "/notifications/v1/",
             "/share/v1/",
             "/ai/v1/capabilities/manifest",
         )

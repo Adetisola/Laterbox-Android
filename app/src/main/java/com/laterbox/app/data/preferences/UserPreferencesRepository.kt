@@ -212,6 +212,9 @@ data class UserPreferences(
     val lastTier3NotificationAt: Long = 0L,
     val tier3CategoryBackoffUntil: Set<String> = emptySet(),
     val tier3SwipeStreak: Set<String> = emptySet(),
+    val tier3HourlyPostedCounts: List<Int> = List(24) { 0 },
+    val tier3HourlyOpenedCounts: List<Int> = List(24) { 0 },
+    val tier3CategoryEngagement: Set<String> = emptySet(),
     val assistantPersonalContextEnabled: Boolean = false,
     val cloudPersonalizationConsent: Boolean = true,
     val cloudPersonalizationExplicitlySet: Boolean = false,
@@ -244,6 +247,29 @@ data class UserPreferences(
             val count = entry.substring(sep + 1).toIntOrNull() ?: return@mapNotNull null
             key to count
         }.toMap()
+
+    fun toHourlyEngagementProfile(): com.laterbox.app.reminders.intelligence.HourlyEngagementProfile =
+        com.laterbox.app.reminders.intelligence.HourlyEngagementProfile(
+            posted = IntArray(24) { idx -> tier3HourlyPostedCounts.getOrElse(idx) { 0 }.coerceAtLeast(0) },
+            opened = IntArray(24) { idx -> tier3HourlyOpenedCounts.getOrElse(idx) { 0 }.coerceAtLeast(0) }
+        )
+
+    fun categoryEngagementCounts(categoryName: String): Pair<Int, Int> {
+        val prefix = "$categoryName:"
+        val entry = tier3CategoryEngagement.firstOrNull { it.startsWith(prefix) } ?: return 0 to 0
+        val parts = entry.removePrefix(prefix).split(':')
+        if (parts.size != 2) return 0 to 0
+        val posted = parts[0].toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val opened = parts[1].toIntOrNull()?.coerceAtLeast(0) ?: 0
+        return posted to opened
+    }
+
+    /** Laplace-smoothed category open rate, or null when no deliveries have been recorded yet. */
+    fun categoryOpenRate(categoryName: String): Double? {
+        val (posted, opened) = categoryEngagementCounts(categoryName)
+        if (posted <= 0) return null
+        return (opened.coerceAtMost(posted) + 1.0) / (posted + 2.0)
+    }
 
     fun toSubtitleStyleConfig(): SubtitleStyleConfig = SubtitleStyleConfig(
         useSystemCaptions = subtitleUseSystemCaptions,
@@ -411,6 +437,11 @@ class UserPreferencesRepository(
         val LAST_TIER3_NOTIFICATION_AT = longPreferencesKey("last_tier3_notif_at")
         val TIER3_CATEGORY_BACKOFF_UNTIL = stringSetPreferencesKey("tier3_cat_backoff_until")
         val TIER3_SWIPE_STREAK = stringSetPreferencesKey("tier3_swipe_streak")
+        val TIER3_HOURLY_POSTED_COUNTS = stringPreferencesKey("tier3_hourly_posted_counts")
+        val TIER3_HOURLY_OPENED_COUNTS = stringPreferencesKey("tier3_hourly_opened_counts")
+        val TIER3_CATEGORY_ENGAGEMENT = stringSetPreferencesKey("tier3_category_engagement")
+        val TIER3_RECENT_POST_TOKENS = stringPreferencesKey("tier3_recent_post_tokens")
+        val TIER3_RECENT_OPEN_TOKENS = stringPreferencesKey("tier3_recent_open_tokens")
         val ASSISTANT_PERSONAL_CONTEXT_ENABLED = booleanPreferencesKey("assistant_personal_context_enabled")
         val CLOUD_PERSONALIZATION_CONSENT = booleanPreferencesKey("cloud_personalization_consent")
         val CLOUD_PERSONALIZATION_EXPLICITLY_SET = booleanPreferencesKey("cloud_personalization_explicitly_set")
@@ -652,6 +683,9 @@ class UserPreferencesRepository(
             lastTier3NotificationAt = preferences[PreferencesKeys.LAST_TIER3_NOTIFICATION_AT] ?: 0L,
             tier3CategoryBackoffUntil = preferences[PreferencesKeys.TIER3_CATEGORY_BACKOFF_UNTIL] ?: emptySet(),
             tier3SwipeStreak = preferences[PreferencesKeys.TIER3_SWIPE_STREAK] ?: emptySet(),
+            tier3HourlyPostedCounts = parseHourlyCounts(preferences[PreferencesKeys.TIER3_HOURLY_POSTED_COUNTS]),
+            tier3HourlyOpenedCounts = parseHourlyCounts(preferences[PreferencesKeys.TIER3_HOURLY_OPENED_COUNTS]),
+            tier3CategoryEngagement = preferences[PreferencesKeys.TIER3_CATEGORY_ENGAGEMENT] ?: emptySet(),
             assistantPersonalContextEnabled = preferences[PreferencesKeys.ASSISTANT_PERSONAL_CONTEXT_ENABLED] ?: false,
             cloudPersonalizationConsent = preferences[PreferencesKeys.CLOUD_PERSONALIZATION_CONSENT] ?: true,
             cloudPersonalizationExplicitlySet = preferences[PreferencesKeys.CLOUD_PERSONALIZATION_EXPLICITLY_SET] ?: false,
@@ -1314,14 +1348,132 @@ class UserPreferencesRepository(
         }
     }
 
-    suspend fun recordTier3NotificationPosted(dayEpoch: Long, timestampMs: Long) {
+    suspend fun recordTier3NotificationPosted(
+        dayEpoch: Long,
+        timestampMs: Long,
+        categoryName: String? = null,
+        localHour: Int? = null,
+        dedupToken: String? = null
+    ) {
         dataStore.edit { preferences ->
+            val cleanToken = dedupToken?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanToken != null) {
+                val recent = parseTokenList(preferences[PreferencesKeys.TIER3_RECENT_POST_TOKENS])
+                if (cleanToken in recent) {
+                    return@edit
+                }
+                preferences[PreferencesKeys.TIER3_RECENT_POST_TOKENS] = appendTokenList(recent, cleanToken)
+            }
             val currentDay = preferences[PreferencesKeys.TIER3_BUDGET_DAY_EPOCH] ?: 0L
             val currentCount = (preferences[PreferencesKeys.TIER3_DAILY_COUNT] ?: 0).coerceAtLeast(0)
             preferences[PreferencesKeys.TIER3_BUDGET_DAY_EPOCH] = dayEpoch
             preferences[PreferencesKeys.TIER3_DAILY_COUNT] = if (currentDay == dayEpoch) currentCount + 1 else 1
             preferences[PreferencesKeys.LAST_TIER3_NOTIFICATION_AT] = timestampMs
+
+            if (localHour != null && localHour in 0..23) {
+                val hourly = parseHourlyCounts(preferences[PreferencesKeys.TIER3_HOURLY_POSTED_COUNTS]).toMutableList()
+                hourly[localHour] = (hourly[localHour] + 1).coerceAtLeast(1)
+                // Gentle halving decay if cumulative samples grow large so recent behaviour adapts smoothly.
+                if (hourly.sum() > 500) {
+                    for (h in 0 until 24) {
+                        hourly[h] = hourly[h] / 2
+                    }
+                    val opened = parseHourlyCounts(preferences[PreferencesKeys.TIER3_HOURLY_OPENED_COUNTS]).toMutableList()
+                    for (h in 0 until 24) {
+                        opened[h] = (opened[h] / 2).coerceAtMost(hourly[h])
+                    }
+                    preferences[PreferencesKeys.TIER3_HOURLY_OPENED_COUNTS] = encodeHourlyCounts(opened)
+                }
+                preferences[PreferencesKeys.TIER3_HOURLY_POSTED_COUNTS] = encodeHourlyCounts(hourly)
+            }
+            val cleanCat = categoryName?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanCat != null) {
+                preferences[PreferencesKeys.TIER3_CATEGORY_ENGAGEMENT] = updateCategoryEngagementSet(
+                    existing = preferences[PreferencesKeys.TIER3_CATEGORY_ENGAGEMENT] ?: emptySet(),
+                    categoryName = cleanCat,
+                    deltaPosted = 1,
+                    deltaOpened = 0
+                )
+            }
         }
+    }
+
+    suspend fun recordTier3NotificationOpened(
+        categoryName: String,
+        localHour: Int,
+        dedupToken: String? = null
+    ) {
+        dataStore.edit { preferences ->
+            val backoffs = (preferences[PreferencesKeys.TIER3_CATEGORY_BACKOFF_UNTIL] ?: emptySet())
+                .filterNot { it.startsWith("$categoryName:") }
+                .toSet()
+            preferences[PreferencesKeys.TIER3_CATEGORY_BACKOFF_UNTIL] = backoffs
+
+            val streaks = (preferences[PreferencesKeys.TIER3_SWIPE_STREAK] ?: emptySet())
+                .filterNot { it.startsWith("$categoryName:") }
+                .toSet()
+            preferences[PreferencesKeys.TIER3_SWIPE_STREAK] = streaks
+
+            val cleanToken = dedupToken?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanToken != null) {
+                val recent = parseTokenList(preferences[PreferencesKeys.TIER3_RECENT_OPEN_TOKENS])
+                if (cleanToken in recent) {
+                    return@edit
+                }
+                preferences[PreferencesKeys.TIER3_RECENT_OPEN_TOKENS] = appendTokenList(recent, cleanToken)
+            }
+
+            if (localHour in 0..23) {
+                val opened = parseHourlyCounts(preferences[PreferencesKeys.TIER3_HOURLY_OPENED_COUNTS]).toMutableList()
+                opened[localHour] = (opened[localHour] + 1).coerceAtLeast(1)
+                preferences[PreferencesKeys.TIER3_HOURLY_OPENED_COUNTS] = encodeHourlyCounts(opened)
+            }
+
+            val cleanCat = categoryName.trim()
+            if (cleanCat.isNotEmpty()) {
+                preferences[PreferencesKeys.TIER3_CATEGORY_ENGAGEMENT] = updateCategoryEngagementSet(
+                    existing = preferences[PreferencesKeys.TIER3_CATEGORY_ENGAGEMENT] ?: emptySet(),
+                    categoryName = cleanCat,
+                    deltaPosted = 0,
+                    deltaOpened = 1
+                )
+            }
+        }
+    }
+
+    private fun parseHourlyCounts(raw: String?): List<Int> {
+        if (raw.isNullOrBlank()) return List(24) { 0 }
+        val parts = raw.split(',')
+        return List(24) { idx ->
+            parts.getOrNull(idx)?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        }
+    }
+
+    private fun encodeHourlyCounts(counts: List<Int>): String =
+        (0 until 24).joinToString(",") { idx -> counts.getOrElse(idx) { 0 }.coerceAtLeast(0).toString() }
+
+    private fun parseTokenList(raw: String?): List<String> =
+        raw?.split('|')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+
+    private fun appendTokenList(existing: List<String>, token: String): String =
+        (existing + token.replace("|", "_")).takeLast(24).joinToString("|")
+
+    private fun updateCategoryEngagementSet(
+        existing: Set<String>,
+        categoryName: String,
+        deltaPosted: Int,
+        deltaOpened: Int
+    ): Set<String> {
+        val prefix = "$categoryName:"
+        val prev = existing.firstOrNull { it.startsWith(prefix) }
+        val parts = prev?.removePrefix(prefix)?.split(':')
+        val curPosted = parts?.getOrNull(0)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val curOpened = parts?.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val nextPosted = (curPosted + deltaPosted).coerceAtLeast(0)
+        val nextOpened = (curOpened + deltaOpened).coerceAtLeast(0)
+        val filtered = existing.filterNot { it.startsWith(prefix) }.toMutableSet()
+        filtered.add("$categoryName:$nextPosted:$nextOpened")
+        return filtered
     }
 
     suspend fun applyTier3SwipeBackoff(
@@ -1365,6 +1517,11 @@ class UserPreferencesRepository(
             preferences.remove(PreferencesKeys.LAST_TIER3_NOTIFICATION_AT)
             preferences.remove(PreferencesKeys.TIER3_CATEGORY_BACKOFF_UNTIL)
             preferences.remove(PreferencesKeys.TIER3_SWIPE_STREAK)
+            preferences.remove(PreferencesKeys.TIER3_HOURLY_POSTED_COUNTS)
+            preferences.remove(PreferencesKeys.TIER3_HOURLY_OPENED_COUNTS)
+            preferences.remove(PreferencesKeys.TIER3_CATEGORY_ENGAGEMENT)
+            preferences.remove(PreferencesKeys.TIER3_RECENT_POST_TOKENS)
+            preferences.remove(PreferencesKeys.TIER3_RECENT_OPEN_TOKENS)
             preferences.remove(PreferencesKeys.LAST_APP_HEALTH_ALERT_AT)
             preferences.remove(PreferencesKeys.LAST_TIP_NOTIFICATION_AT)
             preferences.remove(PreferencesKeys.LAST_SUMMARY_NOTIFICATION_AT)

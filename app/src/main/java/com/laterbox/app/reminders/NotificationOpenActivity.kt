@@ -55,10 +55,23 @@ class NotificationOpenActivity : Activity() {
                         container.userPreferencesRepository.incrementRemindersOpened()
                     }
                     if (notificationCategory != null) {
-                        container.notificationGovernor.recordNotificationOpened(notificationCategory)
+                        val instanceKey = when {
+                            notifRecordId > 0L -> "rec:$notifRecordId"
+                            notificationId != -1 -> "nid:$notificationId:${notificationCategory.name}"
+                            else -> null
+                        }
+                        container.notificationGovernor.recordNotificationOpened(
+                            category = notificationCategory,
+                            notificationInstanceKey = instanceKey
+                        )
                         container.intelligenceSignalLogger.logNotificationOpened(
                             category = notificationCategory,
                             targetKey = if (linkId > 0) "link:$linkId" else null
+                        )
+                        container.notificationTelemetryClient.recordAsync(
+                            category = notificationCategory,
+                            outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.OPENED,
+                            explanation = "user_tapped_notification"
                         )
                     }
                     if (notifRecordId > 0) {

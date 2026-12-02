@@ -20,6 +20,7 @@ import com.laterbox.app.movies.domain.provider.MoviesCatalogueProvider
 import com.laterbox.app.movies.domain.provider.MoviesSearchProvider
 import com.laterbox.app.movies.domain.provider.PlaybackSourceProvider
 import com.laterbox.app.movies.domain.provider.SeriesEpisodeProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -35,12 +36,45 @@ import java.util.Locale
 
 class TvMazeSeriesProvider(
     private val okHttpClient: OkHttpClient,
-    private val baseUrl: String = "https://api.tvmaze.com"
+    private val baseUrl: String = "https://api.tvmaze.com",
+    private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
+    private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
+    private val maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES
 ) : MoviesCatalogueProvider,
     MoviesSearchProvider,
     MovieDetailsProvider,
     SeriesEpisodeProvider,
     PlaybackSourceProvider {
+
+    private data class CacheEntry<T>(
+        val value: T,
+        val expiresAtMs: Long
+    )
+
+    private val cacheLock = Any()
+    private val seasonsCache = object : LinkedHashMap<String, CacheEntry<List<SeasonSummary>>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry<List<SeasonSummary>>>?): Boolean =
+            size > maxCacheEntries.coerceAtLeast(1)
+    }
+    private val episodesCache = object : LinkedHashMap<String, CacheEntry<List<EpisodeItem>>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry<List<EpisodeItem>>>?): Boolean =
+            size > maxCacheEntries.coerceAtLeast(1)
+    }
+    private val inFlightSeasons = mutableMapOf<String, CompletableDeferred<Result<List<SeasonSummary>>>>()
+    private val inFlightEpisodes = mutableMapOf<String, CompletableDeferred<Result<List<EpisodeItem>>>>()
+
+    fun invalidateSeriesCache(seriesId: String? = null) {
+        synchronized(cacheLock) {
+            if (seriesId == null) {
+                seasonsCache.clear()
+                episodesCache.clear()
+            } else {
+                val clean = seriesId.trim()
+                seasonsCache.remove(clean)
+                episodesCache.remove(clean)
+            }
+        }
+    }
 
     override val providerId: String = PROVIDER_ID
     override val displayName: String = "TV Series Guide"
@@ -293,18 +327,89 @@ class TvMazeSeriesProvider(
     }
 
     override suspend fun getSeasons(seriesId: String): Result<List<SeasonSummary>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val rawSeasons = executeGet("$normalizedBaseUrl/shows/$seriesId/seasons")
+        val cleanId = seriesId.trim()
+        val nowMs = nowMsProvider()
+        var ownerDeferred: CompletableDeferred<Result<List<SeasonSummary>>>? = null
+        val waitDeferred: CompletableDeferred<Result<List<SeasonSummary>>> = synchronized(cacheLock) {
+            val cached = seasonsCache[cleanId]
+            if (cached != null) {
+                if (cached.expiresAtMs > nowMs) {
+                    return@withContext Result.success(cached.value)
+                } else {
+                    seasonsCache.remove(cleanId)
+                }
+            }
+            val existing = inFlightSeasons[cleanId]
+            if (existing != null) {
+                existing
+            } else {
+                val created = CompletableDeferred<Result<List<SeasonSummary>>>()
+                inFlightSeasons[cleanId] = created
+                ownerDeferred = created
+                created
+            }
+        }
+        val owned = ownerDeferred ?: return@withContext waitDeferred.await()
+        val fetched = runCatching {
+            val rawSeasons = executeGet("$normalizedBaseUrl/shows/$cleanId/seasons")
             parseSeasons(JSONArray(rawSeasons), emptyList())
         }
+        synchronized(cacheLock) {
+            inFlightSeasons.remove(cleanId)
+            fetched.getOrNull()?.let { list ->
+                seasonsCache[cleanId] = CacheEntry(list, nowMsProvider() + cacheTtlMs)
+            }
+        }
+        owned.complete(fetched)
+        fetched
     }
 
     override suspend fun getEpisodes(seriesId: String, seasonNumber: Int): Result<List<EpisodeItem>> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val rawEpisodes = executeGet("$normalizedBaseUrl/shows/$seriesId/episodes")
-                parseAllEpisodes(JSONArray(rawEpisodes))
-                    .filter { it.seasonNumber == seasonNumber }
+            val cleanId = seriesId.trim()
+            val nowMs = nowMsProvider()
+            var ownerDeferred: CompletableDeferred<Result<List<EpisodeItem>>>? = null
+            val waitDeferred: CompletableDeferred<Result<List<EpisodeItem>>> = synchronized(cacheLock) {
+                val cached = episodesCache[cleanId]
+                if (cached != null) {
+                    if (cached.expiresAtMs > nowMs) {
+                        return@withContext Result.success(
+                            cached.value
+                                .filter { it.seasonNumber == seasonNumber }
+                                .sortedBy { it.episodeNumber }
+                        )
+                    } else {
+                        episodesCache.remove(cleanId)
+                    }
+                }
+                val existing = inFlightEpisodes[cleanId]
+                if (existing != null) {
+                    existing
+                } else {
+                    val created = CompletableDeferred<Result<List<EpisodeItem>>>()
+                    inFlightEpisodes[cleanId] = created
+                    ownerDeferred = created
+                    created
+                }
+            }
+            val result = if (ownerDeferred != null) {
+                val fetched = runCatching {
+                    val rawEpisodes = executeGet("$normalizedBaseUrl/shows/$cleanId/episodes")
+                    parseAllEpisodes(JSONArray(rawEpisodes))
+                }
+                synchronized(cacheLock) {
+                    inFlightEpisodes.remove(cleanId)
+                    fetched.getOrNull()?.let { list ->
+                        episodesCache[cleanId] = CacheEntry(list, nowMsProvider() + cacheTtlMs)
+                    }
+                }
+                ownerDeferred!!.complete(fetched)
+                fetched
+            } else {
+                waitDeferred.await()
+            }
+            result.map { all ->
+                all.filter { it.seasonNumber == seasonNumber }
                     .sortedBy { it.episodeNumber }
             }
         }
@@ -568,6 +673,8 @@ class TvMazeSeriesProvider(
 
     companion object {
         const val PROVIDER_ID = "tvmaze"
+        const val DEFAULT_CACHE_TTL_MS = 15L * 60L * 1000L
+        const val DEFAULT_MAX_CACHE_ENTRIES = 32
 
         val SUPPORTED_GENRES = listOf(
             "All",

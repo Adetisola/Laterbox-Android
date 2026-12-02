@@ -218,9 +218,10 @@ class NotificationGovernor(
             return GovernorDecision.Suppress("low_relevance")
         }
 
+        val effectiveProfile = engagementProfile ?: effectivePrefs.toHourlyEngagementProfile()
         if (policy.timingPersonalizationEnabled &&
             !NotificationTimingEngine.isGoodTimeNow(
-                engagementProfile,
+                effectiveProfile,
                 currentHour,
                 effectivePrefs.quietHoursEnabled,
                 effectivePrefs.quietHoursStartHour,
@@ -235,16 +236,33 @@ class NotificationGovernor(
 
     suspend fun recordTier3Posted(
         category: NotificationCategory,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        dedupToken: String? = null
     ) {
         if (category.tier != NotificationTier.SUGGESTION) return
-        val dayEpoch = epochDayFor(nowMs)
-        userPreferencesRepository.recordTier3NotificationPosted(dayEpoch, nowMs)
+        val zoned = Instant.ofEpochMilli(nowMs).atZone(zoneIdProvider())
+        val dayEpoch = zoned.toLocalDate().toEpochDay()
+        userPreferencesRepository.recordTier3NotificationPosted(
+            dayEpoch = dayEpoch,
+            timestampMs = nowMs,
+            categoryName = category.name,
+            localHour = zoned.hour,
+            dedupToken = dedupToken
+        )
     }
 
-    suspend fun recordNotificationOpened(category: NotificationCategory) {
+    suspend fun recordNotificationOpened(
+        category: NotificationCategory,
+        nowMs: Long = System.currentTimeMillis(),
+        notificationInstanceKey: String? = null
+    ) {
         if (category.tier == NotificationTier.SUGGESTION) {
-            userPreferencesRepository.clearTier3SwipeBackoff(category.name)
+            val localHour = Instant.ofEpochMilli(nowMs).atZone(zoneIdProvider()).hour
+            userPreferencesRepository.recordTier3NotificationOpened(
+                categoryName = category.name,
+                localHour = localHour,
+                dedupToken = notificationInstanceKey
+            )
         }
     }
 

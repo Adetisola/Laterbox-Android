@@ -109,4 +109,29 @@ class NotificationIntelligenceTest {
         assertEquals(com.laterbox.app.reminders.NotificationGovernor.MIN_TIER3_SPACING_MS, d.minTier3SpacingMs)
         assertFalse(d.globalPaused)
     }
+
+    @Test
+    fun remoteConfig_parsesAndClampsCategoryWeights() {
+        val json = """
+        {"schemaVersion":1,"revision":4,"publishedAt":"2026-12-02T00:00:00Z",
+         "general":{"minRefreshIntervalSeconds":60,"staleCacheMaxAgeSeconds":604800},
+         "versionPolicy":{},"maintenance":{},"announcements":[],"features":{},"ui":{"components":[]},
+         "notifications":{"maxPendingDeferredPerCategory":5,
+           "categoryWeights":{"movies_tv":1.6,"inbox_digest":0.4,"collections":9.0,"downloads":-1.0,"reminders":1.2,"system":0.8}}}
+        """.trimIndent()
+        val result = RemoteConfigValidator.parseAndValidate(
+            rawJson = json,
+            clientVersionCode = 228,
+            source = com.laterbox.app.remoteconfig.RemoteConfigSource.NETWORK,
+            enforceExpiry = false,
+        )
+        val p = (result as RemoteConfigParseResult.Valid).snapshot.notificationPolicy
+        assertEquals(5, p.maxPendingDeferredPerCategory)
+        assertEquals(1.6, p.categoryWeights.moviesTv, 1e-9)
+        assertEquals(0.4, p.categoryWeights.inboxDigest, 1e-9)
+        assertEquals(2.0, p.categoryWeights.collections, 1e-9)
+        assertEquals(0.0, p.categoryWeights.downloads, 1e-9)
+        assertEquals(1.2, p.categoryWeights.reminders, 1e-9)
+        assertEquals(0.8, p.categoryWeights.system, 1e-9)
+    }
 }

@@ -137,7 +137,15 @@ class ReminderReceiver : BroadcastReceiver() {
                                     nowMs = nowMillis,
                                     postedTier3InCurrentWakeup = tier3PostedThisWakeup
                                 )
-                                if (digestDecision is GovernorDecision.Allow) {
+                                if (digestDecision is GovernorDecision.Suppress) {
+                                    appContainer.notificationTelemetryClient.recordAsync(
+                                        category = NotificationCategory.SMART_DIGEST,
+                                        outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.SUPPRESSED,
+                                        suppressionReason = digestDecision.reason,
+                                        explanation = digestDecision.reason,
+                                        timestampMs = nowMillis
+                                    )
+                                } else if (digestDecision is GovernorDecision.Allow) {
                                     val candidate = linkRepository.getSmartDigestCandidate(
                                         maxNudgeCount = settings.persistence.maxNudges
                                     )
@@ -178,7 +186,17 @@ class ReminderReceiver : BroadcastReceiver() {
                                         if (posted) {
                                             linkRepository.recordNudge(currentLink.id)
                                             userPreferencesRepository.recordDeliveredSlot(slotKey)
-                                            governor.recordTier3Posted(NotificationCategory.SMART_DIGEST, nowMillis)
+                                            governor.recordTier3Posted(
+                                                category = NotificationCategory.SMART_DIGEST,
+                                                nowMs = nowMillis,
+                                                dedupToken = "digest:$slotKey"
+                                            )
+                                            appContainer.notificationTelemetryClient.recordAsync(
+                                                category = NotificationCategory.SMART_DIGEST,
+                                                outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.POSTED,
+                                                explanation = if (copy.isAiGenerated) "ai_digest" else "plain_digest",
+                                                timestampMs = nowMillis
+                                            )
                                             tier3PostedThisWakeup = true
                                             Log.d(TAG, "Delivered smart reminder for slot $slotKey (isAi=${copy.isAiGenerated})")
                                         }
@@ -333,8 +351,15 @@ class ReminderReceiver : BroadcastReceiver() {
                             val category = categoryName?.let { raw ->
                                 runCatching { NotificationCategory.valueOf(raw) }.getOrNull()
                             } ?: return@withTimeoutOrNull
-                            governor.onTier3NotificationSwiped(category, System.currentTimeMillis())
+                            val swipeMs = System.currentTimeMillis()
+                            governor.onTier3NotificationSwiped(category, swipeMs)
                             appContainer.intelligenceSignalLogger.logNotificationDismissed(category = category)
+                            appContainer.notificationTelemetryClient.recordAsync(
+                                category = category,
+                                outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.DISMISSED,
+                                explanation = "user_swiped_dismiss",
+                                timestampMs = swipeMs
+                            )
                         }
                     }
                 }

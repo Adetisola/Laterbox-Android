@@ -1,6 +1,35 @@
 package com.laterbox.app.reminders.intelligence
 
+import com.laterbox.app.reminders.NotificationCategory
 import com.laterbox.app.reminders.NotificationGovernor
+
+data class NotificationCategoryWeights(
+    val moviesTv: Double = 1.0,
+    val inboxDigest: Double = 1.0,
+    val collections: Double = 1.0,
+    val downloads: Double = 1.0,
+    val reminders: Double = 1.0,
+    val system: Double = 1.0,
+) {
+    fun weightFor(category: NotificationCategory): Double = when (category) {
+        NotificationCategory.MOVIES_CONTINUE_WATCHING,
+        NotificationCategory.MOVIES_NEW_SEASON,
+        NotificationCategory.MOVIES_WATCHLIST -> moviesTv
+        NotificationCategory.SMART_DIGEST,
+        NotificationCategory.CONTEXTUAL_SUMMARY,
+        NotificationCategory.HELPFUL_TIP -> inboxDigest
+        NotificationCategory.MANUAL_LINK_REMINDER,
+        NotificationCategory.MOVIE_VIEWING_REMINDER -> reminders
+        NotificationCategory.EXTRACTION_FAILURE,
+        NotificationCategory.DOWNLOAD_FAILURE,
+        NotificationCategory.FOREGROUND_PROGRESS -> downloads
+        NotificationCategory.APP_HEALTH -> system
+    }.coerceIn(0.0, 2.0)
+
+    companion object {
+        val DEFAULT = NotificationCategoryWeights()
+    }
+}
 
 /**
  * Remote-tunable policy for proactive (Tier-3) notifications. Defaults reproduce the
@@ -17,6 +46,8 @@ data class NotificationIntelligencePolicy(
     val moviesNudgeCooldownMs: Long = NotificationGovernor.MOVIES_NUDGE_COOLDOWN_MS,
     val fatigueCooldownMultiplier: Double = 1.5,
     val minRelevanceThreshold: Double = 0.45,
+    val maxPendingDeferredPerCategory: Int = 2,
+    val categoryWeights: NotificationCategoryWeights = NotificationCategoryWeights.DEFAULT,
 ) {
     companion object {
         val DEFAULT = NotificationIntelligencePolicy()

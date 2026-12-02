@@ -431,4 +431,134 @@ class ContextualNotificationEngineTest {
             rcServer.shutdown()
         }
     }
+
+    @Test
+    fun maybeNotifyMoviesAndTv_skipsDislikedCandidates_andEnforcesRelevanceThresholdWithCategoryWeights() = runTest {
+        prefsRepo.recordMoviesNotificationPosted(0L)
+        val now = 5_000_000_000_000L
+        val dao = db.moviesDao()
+        // Disliked recent candidate should be skipped in favor of second eligible candidate
+        dao.upsertWatchHistory(
+            MovieWatchHistoryEntity(
+                historyKey = "moviebox:cw_disliked:0:0",
+                compositeId = "moviebox:cw_disliked",
+                providerId = "moviebox",
+                titleId = "cw_disliked",
+                kind = "movie",
+                title = "Disliked Film",
+                episodeLabel = null,
+                seasonNumber = null,
+                episodeNumber = null,
+                posterUrl = null,
+                positionMs = 1_000_000L,
+                durationMs = 5_000_000L,
+                lastWatchedAt = now - ContextualNotificationEngine.CONTINUE_WATCHING_STALE_MS - 60_000L,
+                isTrailer = false,
+                isCompleted = false
+            )
+        )
+        db.intelligenceDao().upsertTitleFeedback(
+            com.laterbox.app.data.local.entity.TitleFeedbackEntity(
+                mediaKey = "moviebox:cw_disliked",
+                compositeId = "moviebox:cw_disliked",
+                providerId = "moviebox",
+                titleId = "cw_disliked",
+                kind = "MOVIE",
+                title = "Disliked Film",
+                reaction = com.laterbox.app.data.local.entity.TitleReaction.DISLIKE.name,
+                updatedAtMs = now
+            )
+        )
+        dao.upsertWatchHistory(
+            MovieWatchHistoryEntity(
+                historyKey = "moviebox:cw_good:0:0",
+                compositeId = "moviebox:cw_good",
+                providerId = "moviebox",
+                titleId = "cw_good",
+                kind = "movie",
+                title = "Good Film",
+                episodeLabel = null,
+                seasonNumber = null,
+                episodeNumber = null,
+                posterUrl = null,
+                positionMs = 2_000_000L,
+                durationMs = 5_000_000L,
+                lastWatchedAt = now - ContextualNotificationEngine.CONTINUE_WATCHING_STALE_MS - 120_000L,
+                isTrailer = false,
+                isCompleted = false
+            )
+        )
+
+        prefsRepo.setSmartRemindersEnabled(true)
+        prefsRepo.setSmartNotificationsMoviesTv(true)
+        prefsRepo.setQuietHoursEnabled(false)
+
+        // With very low movies_tv category weight (0.1) and minRelevanceThreshold 0.45, candidate is suppressed as low_relevance
+        val rcServer = okhttp3.mockwebserver.MockWebServer()
+        rcServer.enqueue(
+            okhttp3.mockwebserver.MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {
+                      "schemaVersion": 1,
+                      "revision": 4,
+                      "publishedAt": "2026-12-02T00:00:00Z",
+                      "maintenance": { "enabled": false, "mode": "none" },
+                      "notifications": {
+                        "minRelevanceThreshold": 0.45,
+                        "categoryWeights": { "movies_tv": 0.1 }
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        rcServer.start()
+        try {
+            val baseUrl = rcServer.url("/").toString().trimEnd('/')
+            val ds = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(
+                produceFile = { java.io.File(context.cacheDir, "rc_rel_test_${System.nanoTime()}.preferences_pb") }
+            )
+            val rcManager = com.laterbox.app.remoteconfig.RemoteConfigManager(
+                repository = com.laterbox.app.remoteconfig.RemoteConfigRepository(
+                    cache = com.laterbox.app.remoteconfig.RemoteConfigCache(ds) { baseUrl },
+                    client = com.laterbox.app.remoteconfig.RemoteConfigClient(
+                        okHttpClient = okhttp3.OkHttpClient(),
+                        baseUrlProvider = { baseUrl },
+                        appCheckTokenProvider = { null },
+                        clientVersionCode = 228,
+                        clientVersionName = "1.0.92"
+                    ),
+                    clientVersionCode = 228
+                )
+            )
+            rcManager.refreshNow()
+
+            val weightedGovernor = NotificationGovernor(
+                userPreferencesRepository = prefsRepo,
+                policyProvider = { rcManager.currentConfig.notificationPolicy }
+            )
+            val weightedEngine = ContextualNotificationEngine(
+                appContext = context,
+                database = db,
+                userPreferencesRepository = prefsRepo,
+                activityEventRepository = activityRepo,
+                appHealthChecker = healthChecker,
+                remoteConfigManager = rcManager,
+                notificationGovernor = weightedGovernor
+            )
+
+            // Suppressed due to movies_tv weight 0.1 * score < 0.45
+            assertFalse(weightedEngine.maybeNotifyMoviesAndTv(nowMs = now, currentHour = 14))
+
+            // Default engine (weight 1.0) posts Good Film while skipping Disliked Film
+            assertTrue(engine.maybeNotifyMoviesAndTv(nowMs = now, currentHour = 14))
+            val events = activityRepo.getRecentEvents(10)
+            assertTrue(events.any { it.title.contains("Good Film") })
+            assertFalse(events.any { it.title.contains("Disliked Film") })
+        } finally {
+            rcServer.shutdown()
+        }
+    }
 }

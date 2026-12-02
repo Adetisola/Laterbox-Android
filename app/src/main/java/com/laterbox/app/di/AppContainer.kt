@@ -40,6 +40,7 @@ interface AppContainer {
     val appHealthChecker: AppHealthChecker
     val laterboxContextEngine: LaterboxContextEngine
     val notificationGovernor: com.laterbox.app.reminders.NotificationGovernor
+    val notificationTelemetryClient: com.laterbox.app.reminders.intelligence.NotificationTelemetryClient
     val contextualNotificationEngine: ContextualNotificationEngine
     val speechCoordinator: com.laterbox.app.ai.speech.SpeechTranscriptionCoordinator
     val youTubeTranscriptDataSource: com.laterbox.app.transcript.data.YouTubeTranscriptDataSource
@@ -324,8 +325,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             userPreferencesRepository = userPreferencesRepository,
             activityEventRepository = activityEventRepository,
             appHealthChecker = appHealthChecker,
+            remoteConfigManager = remoteConfigManager,
             notificationGovernor = notificationGovernor,
-            remoteConfigManager = remoteConfigManager
+            telemetryClient = notificationTelemetryClient
         )
     }
 
@@ -730,6 +732,31 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         ).also { tracker ->
             remoteConfigManager.attachAnalyticsTracker(tracker)
         }
+    }
+
+    override val notificationTelemetryClient: com.laterbox.app.reminders.intelligence.NotificationTelemetryClient by lazy {
+        val notifOkHttp = sharedOkHttpClient.newBuilder()
+            .addInterceptor(clientHeadersInterceptor)
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val remoteAnalyticsEnabledFlow = remoteConfigManager.state
+            .map { it.activeConfig.analyticsCollectionEnabled }
+            .stateIn(
+                scope = containerScope,
+                started = kotlinx.coroutines.flow.SharingStarted.Eagerly,
+                initialValue = remoteConfigManager.currentConfig.analyticsCollectionEnabled,
+            )
+        com.laterbox.app.reminders.intelligence.NotificationTelemetryClient(
+            appContext = context.applicationContext,
+            okHttpClient = notifOkHttp,
+            baseUrlProvider = { resolveBackendBaseUrl() },
+            authHeaderProvider = { forceRefresh -> getBackendAuthHeader(forceRefresh) },
+            installIdProvider = { userPreferencesRepository.getOrCreateInstallId() },
+            remoteCollectionEnabledProvider = { remoteConfigManager.currentConfig.analyticsCollectionEnabled },
+            remoteCollectionFlow = remoteAnalyticsEnabledFlow,
+        )
     }
 
     override suspend fun resolveBackendBaseUrl(): String {

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.core.app.NotificationManagerCompat
 import com.laterbox.app.ai.RemoteCapabilities
 import com.laterbox.app.data.local.LaterboxDatabase
+import com.laterbox.app.data.local.entity.TitleReaction
+import com.laterbox.app.data.preferences.UserPreferences
 import com.laterbox.app.data.preferences.UserPreferencesRepository
 import com.laterbox.app.data.repository.ActivityEventRepository
 import com.laterbox.app.data.repository.ActivityEventType
@@ -12,6 +14,11 @@ import com.laterbox.app.diagnostics.AppHealthReport
 import com.laterbox.app.diagnostics.IssueSeverity
 import com.laterbox.app.domain.model.ContentType
 import com.laterbox.app.movies.domain.repository.MoviesRepository
+import com.laterbox.app.reminders.intelligence.MovieNudgeSignals
+import com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy
+import com.laterbox.app.reminders.intelligence.NotificationRelevanceEngine
+import com.laterbox.app.reminders.intelligence.NotificationTelemetryClient
+import com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome
 import com.laterbox.app.remoteconfig.RemoteConfigManager
 import kotlinx.coroutines.flow.first
 import java.util.Calendar
@@ -34,10 +41,25 @@ class ContextualNotificationEngine(
         userPreferencesRepository,
         policyProvider = {
             remoteConfigManager?.currentConfig?.notificationPolicy
-                ?: com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy.DEFAULT
+                ?: NotificationIntelligencePolicy.DEFAULT
         }
-    )
+    ),
+    private val telemetryClient: NotificationTelemetryClient? = null
 ) {
+
+    private fun currentPolicy(): NotificationIntelligencePolicy =
+        remoteConfigManager?.currentConfig?.notificationPolicy ?: NotificationIntelligencePolicy.DEFAULT
+
+    private fun fatigueScoreFor(
+        prefs: UserPreferences,
+        policy: NotificationIntelligencePolicy,
+        nowMs: Long
+    ): Double {
+        val dailyRatio = (prefs.tier3DailyCount.toDouble() / policy.dailyTier3Cap.coerceAtLeast(1).toDouble())
+            .coerceIn(0.0, 1.0)
+        val hasBackoff = prefs.tier3BackoffUntilMap().values.any { it > nowMs }
+        return if (hasBackoff) maxOf(dailyRatio, 0.85) else dailyRatio
+    }
 
     private fun isTier3RemoteGovernorEnabled(): Boolean {
         return remoteConfigManager?.currentConfig?.isFeatureEnabled(
@@ -62,7 +84,19 @@ class ContextualNotificationEngine(
             nowMs = nowMs,
             currentHour = currentHour
         )
-        if (decision !is GovernorDecision.Allow) return false
+        if (decision !is GovernorDecision.Allow) {
+            if (decision is GovernorDecision.Suppress) {
+                telemetryClient?.recordAsync(
+                    category = NotificationCategory.EXTRACTION_FAILURE,
+                    outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                    suppressionReason = decision.reason,
+                    localHour = currentHour,
+                    explanation = decision.reason,
+                    timestampMs = nowMs
+                )
+            }
+            return false
+        }
 
         val cleanTitle = linkTitle?.takeIf { it.isNotBlank() } ?: "Saved link"
         val cleanError = ActivityEventRepository.sanitizeText(errorMessage, 140)
@@ -82,6 +116,13 @@ class ContextualNotificationEngine(
                 title = "Notified: media inspection failed for $cleanTitle",
                 detail = cleanError,
                 linkId = savedLinkId
+            )
+            telemetryClient?.recordAsync(
+                category = NotificationCategory.EXTRACTION_FAILURE,
+                outcome = NotificationTelemetryOutcome.POSTED,
+                localHour = currentHour,
+                explanation = "extraction_failed",
+                timestampMs = nowMs
             )
         }
         return posted
@@ -103,7 +144,19 @@ class ContextualNotificationEngine(
             nowMs = nowMs,
             currentHour = currentHour
         )
-        if (decision !is GovernorDecision.Allow) return false
+        if (decision !is GovernorDecision.Allow) {
+            if (decision is GovernorDecision.Suppress) {
+                telemetryClient?.recordAsync(
+                    category = NotificationCategory.DOWNLOAD_FAILURE,
+                    outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                    suppressionReason = decision.reason,
+                    localHour = currentHour,
+                    explanation = decision.reason,
+                    timestampMs = nowMs
+                )
+            }
+            return false
+        }
 
         val cleanTitle = title?.takeIf { it.isNotBlank() } ?: "Media download"
         val cleanError = ActivityEventRepository.sanitizeText(errorMessage, 140)
@@ -123,6 +176,13 @@ class ContextualNotificationEngine(
                 title = "Notified: download failed for $cleanTitle",
                 detail = cleanError,
                 linkId = savedLinkId
+            )
+            telemetryClient?.recordAsync(
+                category = NotificationCategory.DOWNLOAD_FAILURE,
+                outcome = NotificationTelemetryOutcome.POSTED,
+                localHour = currentHour,
+                explanation = "download_failed",
+                timestampMs = nowMs
             )
         }
         return posted
@@ -166,6 +226,13 @@ class ContextualNotificationEngine(
                 title = "App health alert: ${leadIssue.title}",
                 detail = leadIssue.summary
             )
+            telemetryClient?.recordAsync(
+                category = NotificationCategory.APP_HEALTH,
+                outcome = NotificationTelemetryOutcome.POSTED,
+                localHour = currentHour,
+                explanation = leadIssue.id,
+                timestampMs = nowMs
+            )
         }
         return report
     }
@@ -179,15 +246,34 @@ class ContextualNotificationEngine(
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
         if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
 
+        val policy = currentPolicy()
+        val engagementProfile = prefs.toHourlyEngagementProfile()
+        val fatigue = fatigueScoreFor(prefs, policy, nowMs)
+        val inboxWeight = policy.categoryWeights.inboxDigest
+
         // 1. Contextual library/activity summary
+        val summaryScore = (0.75 * inboxWeight).coerceIn(0.0, 1.0)
         val summaryDecision = notificationGovernor.evaluate(
             category = NotificationCategory.CONTEXTUAL_SUMMARY,
             prefs = prefs,
             nowMs = nowMs,
             currentHour = currentHour,
-            postedTier3InCurrentWakeup = postedTier3InCurrentWakeup
+            postedTier3InCurrentWakeup = postedTier3InCurrentWakeup,
+            relevanceScore = if (inboxWeight == 1.0) null else summaryScore,
+            engagementProfile = engagementProfile
         )
-        if (summaryDecision is GovernorDecision.Allow) {
+        if (summaryDecision is GovernorDecision.Suppress) {
+            telemetryClient?.recordAsync(
+                category = NotificationCategory.CONTEXTUAL_SUMMARY,
+                outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                suppressionReason = summaryDecision.reason,
+                relevanceScore = summaryScore,
+                fatigueScore = fatigue,
+                localHour = currentHour,
+                explanation = summaryDecision.reason,
+                timestampMs = nowMs
+            )
+        } else if (summaryDecision is GovernorDecision.Allow) {
             val inbox = database.savedLinkDao().getInboxLinks().first()
             val unread = inbox.filter { !it.link.isRead }
             val failedInspections = database.mediaInspectionDao().countFailedOrNeedsAuth()
@@ -218,11 +304,24 @@ class ContextualNotificationEngine(
                 )
                 if (posted) {
                     userPreferencesRepository.recordSummaryNotificationPosted(nowMs)
-                    notificationGovernor.recordTier3Posted(NotificationCategory.CONTEXTUAL_SUMMARY, nowMs)
+                    notificationGovernor.recordTier3Posted(
+                        category = NotificationCategory.CONTEXTUAL_SUMMARY,
+                        nowMs = nowMs,
+                        dedupToken = "summary:${nowMs / 60_000L}"
+                    )
                     activityEventRepository.recordEvent(
                         type = ActivityEventType.NOTIFICATION_POSTED,
                         title = title,
                         detail = body
+                    )
+                    telemetryClient?.recordAsync(
+                        category = NotificationCategory.CONTEXTUAL_SUMMARY,
+                        outcome = NotificationTelemetryOutcome.POSTED,
+                        relevanceScore = summaryScore,
+                        fatigueScore = fatigue,
+                        localHour = currentHour,
+                        explanation = "inbox_summary",
+                        timestampMs = nowMs
                     )
                     return true
                 }
@@ -230,14 +329,28 @@ class ContextualNotificationEngine(
         }
 
         // 2. Non-repeating contextual tips
+        val tipScore = (0.65 * inboxWeight).coerceIn(0.0, 1.0)
         val tipDecision = notificationGovernor.evaluate(
             category = NotificationCategory.HELPFUL_TIP,
             prefs = prefs,
             nowMs = nowMs,
             currentHour = currentHour,
-            postedTier3InCurrentWakeup = postedTier3InCurrentWakeup
+            postedTier3InCurrentWakeup = postedTier3InCurrentWakeup,
+            relevanceScore = if (inboxWeight == 1.0) null else tipScore,
+            engagementProfile = engagementProfile
         )
-        if (tipDecision is GovernorDecision.Allow) {
+        if (tipDecision is GovernorDecision.Suppress) {
+            telemetryClient?.recordAsync(
+                category = NotificationCategory.HELPFUL_TIP,
+                outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                suppressionReason = tipDecision.reason,
+                relevanceScore = tipScore,
+                fatigueScore = fatigue,
+                localHour = currentHour,
+                explanation = tipDecision.reason,
+                timestampMs = nowMs
+            )
+        } else if (tipDecision is GovernorDecision.Allow) {
             val nextTip = selectNextUnshownTip(prefs.shownTipIds) ?: return false
             val posted = NotificationHelper.showContextualSummaryOrTipNotification(
                 context = appContext,
@@ -250,11 +363,24 @@ class ContextualNotificationEngine(
             )
             if (posted) {
                 userPreferencesRepository.recordShownTip(nextTip.id, nowMs)
-                notificationGovernor.recordTier3Posted(NotificationCategory.HELPFUL_TIP, nowMs)
+                notificationGovernor.recordTier3Posted(
+                    category = NotificationCategory.HELPFUL_TIP,
+                    nowMs = nowMs,
+                    dedupToken = "tip:${nextTip.id}"
+                )
                 activityEventRepository.recordEvent(
                     type = ActivityEventType.NOTIFICATION_POSTED,
                     title = "Tip: ${nextTip.title}",
                     detail = nextTip.body
+                )
+                telemetryClient?.recordAsync(
+                    category = NotificationCategory.HELPFUL_TIP,
+                    outcome = NotificationTelemetryOutcome.POSTED,
+                    relevanceScore = tipScore,
+                    fatigueScore = fatigue,
+                    localHour = currentHour,
+                    explanation = nextTip.id,
+                    timestampMs = nowMs
                 )
                 return true
             }
@@ -273,6 +399,11 @@ class ContextualNotificationEngine(
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
         if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
 
+        val policy = currentPolicy()
+        val engagementProfile = prefs.toHourlyEngagementProfile()
+        val fatigue = fatigueScoreFor(prefs, policy, nowMs)
+        val moviesWeight = policy.categoryWeights.moviesTv
+
         val dao = database.moviesDao()
         val rawMutedKeys = dao.getAllSeriesPreferencesSnapshot()
             .filter { it.remindersMuted }
@@ -290,26 +421,106 @@ class ContextualNotificationEngine(
             }
         }
 
+        val feedbackSnapshot = runCatching {
+            database.intelligenceDao().getAllTitleFeedbackSnapshot()
+        }.getOrDefault(emptyList())
+        val dislikedKeys = buildSet {
+            feedbackSnapshot
+                .filter { it.reaction.equals(TitleReaction.DISLIKE.name, ignoreCase = true) }
+                .forEach { fb ->
+                    add(fb.mediaKey)
+                    add(fb.compositeId)
+                    fb.canonicalId?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+        }
+        val likedKeys = buildSet {
+            feedbackSnapshot
+                .filter { it.reaction.equals(TitleReaction.LIKE.name, ignoreCase = true) }
+                .forEach { fb ->
+                    add(fb.mediaKey)
+                    add(fb.compositeId)
+                    fb.canonicalId?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+        }
+
+        val watchlistSnapshot = dao.getWatchlistSnapshot()
+        val watchlistByComposite = watchlistSnapshot.associateBy { it.compositeId }
+        val watchlistByCanonical = watchlistSnapshot
+            .filter { !it.canonicalId.isNullOrBlank() }
+            .associateBy { it.canonicalId!! }
+
         fun isMuted(canonicalId: String?, compositeId: String): Boolean =
             (canonicalId != null && canonicalId in mutedKeys) || compositeId in mutedKeys
 
+        fun isDisliked(canonicalId: String?, compositeId: String): Boolean =
+            (canonicalId != null && canonicalId in dislikedKeys) || compositeId in dislikedKeys
+
+        fun isLiked(canonicalId: String?, compositeId: String): Boolean =
+            (canonicalId != null && canonicalId in likedKeys) || compositeId in likedKeys
+
+        fun findWatchlistItem(canonicalId: String?, compositeId: String) =
+            watchlistByComposite[compositeId] ?: canonicalId?.let { watchlistByCanonical[it] }
+
         // 1. Continue Watching / Next Episode Nudge
-        val cwDecision = notificationGovernor.evaluate(
-            category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
-            prefs = prefs,
-            nowMs = nowMs,
-            currentHour = currentHour,
-            postedTier3InCurrentWakeup = postedTier3InCurrentWakeup
-        )
-        if (cwDecision is GovernorDecision.Allow) {
-            val continueWatching = dao.observeContinueWatching(5).first()
-            val cwCandidate = continueWatching.firstOrNull { entry ->
+        val continueWatching = dao.observeContinueWatching(10).first()
+        val cwOpenRate = prefs.categoryOpenRate(NotificationCategory.MOVIES_CONTINUE_WATCHING.name)
+        val scoredCw = continueWatching
+            .asSequence()
+            .filter { entry ->
                 !entry.isTrailer &&
                     !entry.isHiddenTitle &&
                     !isMuted(entry.canonicalId, entry.compositeId) &&
                     (nowMs - entry.lastWatchedAt) >= CONTINUE_WATCHING_STALE_MS
             }
-            if (cwCandidate != null) {
+            .map { entry ->
+                val wlItem = findWatchlistItem(entry.canonicalId, entry.compositeId)
+                val progressFrac = if (entry.durationMs > 0L) {
+                    (entry.positionMs.toDouble() / entry.durationMs.toDouble()).coerceIn(0.0, 1.0)
+                } else {
+                    0.0
+                }
+                val rel = NotificationRelevanceEngine.score(
+                    MovieNudgeSignals(
+                        isCompleted = entry.isCompleted,
+                        isMutedOrHidden = entry.isHiddenTitle || isMuted(entry.canonicalId, entry.compositeId),
+                        isDisliked = isDisliked(entry.canonicalId, entry.compositeId),
+                        progressFraction = progressFrac,
+                        daysSinceLastActivity = ((nowMs - entry.lastWatchedAt).coerceAtLeast(0L)) / 86_400_000.0,
+                        onWatchlist = wlItem != null,
+                        watchlistAgeDays = wlItem?.let { ((nowMs - it.addedAt).coerceAtLeast(0L)) / 86_400_000.0 } ?: 0.0,
+                        tasteAffinity = if (isLiked(entry.canonicalId, entry.compositeId)) 0.85 else 0.5,
+                        categoryOpenRate = cwOpenRate,
+                        newEpisodeAvailable = false,
+                        categoryWeight = moviesWeight,
+                    )
+                )
+                entry to rel
+            }
+            .toList()
+        val bestEligibleCw = scoredCw.filter { it.second.eligible }.maxByOrNull { it.second.score }
+        if (bestEligibleCw != null) {
+            val (cwCandidate, cwRel) = bestEligibleCw
+            val cwDecision = notificationGovernor.evaluate(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                prefs = prefs,
+                nowMs = nowMs,
+                currentHour = currentHour,
+                postedTier3InCurrentWakeup = postedTier3InCurrentWakeup,
+                relevanceScore = cwRel.score,
+                engagementProfile = engagementProfile
+            )
+            if (cwDecision is GovernorDecision.Suppress) {
+                telemetryClient?.recordAsync(
+                    category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                    outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                    suppressionReason = cwDecision.reason,
+                    relevanceScore = cwRel.score,
+                    fatigueScore = fatigue,
+                    localHour = currentHour,
+                    explanation = cwRel.reasons.joinToString(",").ifBlank { cwDecision.reason },
+                    timestampMs = nowMs
+                )
+            } else if (cwDecision is GovernorDecision.Allow) {
                 val title = "Continue \"${cwCandidate.title}\""
                 val body = if (cwCandidate.kind == "tv_series" &&
                     cwCandidate.seasonNumber != null &&
@@ -319,9 +530,10 @@ class ContextualNotificationEngine(
                 } else {
                     "Pick up where you left off in Movies & TV."
                 }
+                val dedupKey = "movies_cw:${cwCandidate.historyKey}:${cwCandidate.lastWatchedAt}"
                 val posted = NotificationHelper.showMoviesSmartNudgeNotification(
                     context = appContext,
-                    dedupKey = "movies_cw:${cwCandidate.historyKey}:${cwCandidate.lastWatchedAt}",
+                    dedupKey = dedupKey,
                     notificationId = NotificationIds.moviesContinueWatchingNotificationId(cwCandidate.compositeId),
                     providerId = cwCandidate.providerId,
                     titleId = cwCandidate.titleId,
@@ -333,11 +545,24 @@ class ContextualNotificationEngine(
                 )
                 if (posted) {
                     userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
-                    notificationGovernor.recordTier3Posted(NotificationCategory.MOVIES_CONTINUE_WATCHING, nowMs)
+                    notificationGovernor.recordTier3Posted(
+                        category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                        nowMs = nowMs,
+                        dedupToken = dedupKey
+                    )
                     activityEventRepository.recordEvent(
                         type = ActivityEventType.NOTIFICATION_POSTED,
                         title = title,
                         detail = body
+                    )
+                    telemetryClient?.recordAsync(
+                        category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                        outcome = NotificationTelemetryOutcome.POSTED,
+                        relevanceScore = cwRel.score,
+                        fatigueScore = fatigue,
+                        localHour = currentHour,
+                        explanation = cwRel.reasons.joinToString(","),
+                        timestampMs = nowMs
                     )
                     return true
                 }
@@ -347,32 +572,68 @@ class ContextualNotificationEngine(
         // 2. Verified New Season Alert (TVMaze only)
         // NOTE: "Airing Soon" / next-episode reminders are blocked on upstream episode air dates;
         // implementing them requires TVMaze `/shows/{id}/episodes` or TMDB `next_episode_to_air`.
-        val seasonDecision = notificationGovernor.evaluate(
+        val seasonPrecheck = notificationGovernor.evaluate(
             category = NotificationCategory.MOVIES_NEW_SEASON,
             prefs = prefs,
             nowMs = nowMs,
             currentHour = currentHour,
-            postedTier3InCurrentWakeup = postedTier3InCurrentWakeup
+            postedTier3InCurrentWakeup = postedTier3InCurrentWakeup,
+            relevanceScore = null,
+            engagementProfile = engagementProfile
         )
-        if (moviesRepository != null && seasonDecision is GovernorDecision.Allow) {
+        if (seasonPrecheck is GovernorDecision.Suppress) {
+            telemetryClient?.recordAsync(
+                category = NotificationCategory.MOVIES_NEW_SEASON,
+                outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                suppressionReason = seasonPrecheck.reason,
+                fatigueScore = fatigue,
+                localHour = currentHour,
+                explanation = seasonPrecheck.reason,
+                timestampMs = nowMs
+            )
+        } else if (moviesRepository != null && seasonPrecheck is GovernorDecision.Allow) {
             data class SeriesCandidate(
                 val titleId: String,
                 val compositeId: String,
                 val canonicalId: String?,
                 val title: String,
-                val posterUrl: String?
+                val posterUrl: String?,
+                val lastActivityAtMs: Long,
+                val watchlistAddedAtMs: Long?
             )
-            val watchlistSeries = dao.getWatchlistSnapshot()
+            val watchlistSeries = watchlistSnapshot
                 .filter { it.providerId == "tvmaze" && it.kind == "tv_series" }
-                .map { SeriesCandidate(it.titleId, it.compositeId, it.canonicalId, it.title, it.posterUrl) }
+                .map {
+                    SeriesCandidate(
+                        titleId = it.titleId,
+                        compositeId = it.compositeId,
+                        canonicalId = it.canonicalId,
+                        title = it.title,
+                        posterUrl = it.posterUrl,
+                        lastActivityAtMs = it.addedAt,
+                        watchlistAddedAtMs = it.addedAt
+                    )
+                }
             val historySeries = dao.getWatchHistorySnapshot(30)
                 .filter { it.providerId == "tvmaze" && it.kind == "tv_series" && !it.isTrailer && !it.isHiddenTitle }
-                .map { SeriesCandidate(it.titleId, it.compositeId, it.canonicalId, it.title, it.posterUrl) }
+                .map {
+                    val wl = findWatchlistItem(it.canonicalId, it.compositeId)
+                    SeriesCandidate(
+                        titleId = it.titleId,
+                        compositeId = it.compositeId,
+                        canonicalId = it.canonicalId,
+                        title = it.title,
+                        posterUrl = it.posterUrl,
+                        lastActivityAtMs = it.lastWatchedAt,
+                        watchlistAddedAtMs = wl?.addedAt
+                    )
+                }
             val candidates = (historySeries + watchlistSeries)
                 .distinctBy { it.titleId }
-                .filter { !isMuted(it.canonicalId, it.compositeId) }
+                .filter { !isMuted(it.canonicalId, it.compositeId) && !isDisliked(it.canonicalId, it.compositeId) }
                 .take(4)
 
+            val seasonOpenRate = prefs.categoryOpenRate(NotificationCategory.MOVIES_NEW_SEASON.name)
             for (candidate in candidates) {
                 val seriesHistory = dao.getHistoryListForTitle(candidate.compositeId, candidate.canonicalId)
                 if (seriesHistory.any { it.isHiddenTitle }) continue
@@ -384,11 +645,53 @@ class ContextualNotificationEngine(
                     .orEmpty()
                 val verifiedMaxSeason = verifiedSeasons.maxOfOrNull { it.seasonNumber } ?: 0
                 if (verifiedMaxSeason > knownMaxSeason) {
+                    val latestHistoryMs = seriesHistory.maxOfOrNull { it.lastWatchedAt } ?: candidate.lastActivityAtMs
+                    val seasonRel = NotificationRelevanceEngine.score(
+                        MovieNudgeSignals(
+                            // Season 1 may be completed, which is why Season 2 is an unwatched new release.
+                            isCompleted = false,
+                            isMutedOrHidden = isMuted(candidate.canonicalId, candidate.compositeId),
+                            isDisliked = isDisliked(candidate.canonicalId, candidate.compositeId),
+                            progressFraction = 0.0,
+                            daysSinceLastActivity = ((nowMs - latestHistoryMs).coerceAtLeast(0L)) / 86_400_000.0,
+                            onWatchlist = candidate.watchlistAddedAtMs != null,
+                            watchlistAgeDays = candidate.watchlistAddedAtMs?.let { ((nowMs - it).coerceAtLeast(0L)) / 86_400_000.0 } ?: 0.0,
+                            tasteAffinity = if (isLiked(candidate.canonicalId, candidate.compositeId)) 0.85 else 0.5,
+                            categoryOpenRate = seasonOpenRate,
+                            newEpisodeAvailable = true,
+                            categoryWeight = moviesWeight,
+                        )
+                    )
+                    if (!seasonRel.eligible) continue
+                    val seasonDecision = notificationGovernor.evaluate(
+                        category = NotificationCategory.MOVIES_NEW_SEASON,
+                        prefs = prefs,
+                        nowMs = nowMs,
+                        currentHour = currentHour,
+                        postedTier3InCurrentWakeup = postedTier3InCurrentWakeup,
+                        relevanceScore = seasonRel.score,
+                        engagementProfile = engagementProfile
+                    )
+                    if (seasonDecision is GovernorDecision.Suppress) {
+                        telemetryClient?.recordAsync(
+                            category = NotificationCategory.MOVIES_NEW_SEASON,
+                            outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                            suppressionReason = seasonDecision.reason,
+                            relevanceScore = seasonRel.score,
+                            fatigueScore = fatigue,
+                            localHour = currentHour,
+                            explanation = seasonRel.reasons.joinToString(",").ifBlank { seasonDecision.reason },
+                            timestampMs = nowMs
+                        )
+                        continue
+                    }
+
                     val title = "New season of ${candidate.title}"
                     val body = "Season $verifiedMaxSeason is now listed for ${candidate.title}."
+                    val dedupKey = "tvmaze_new_season:${candidate.titleId}:s${verifiedMaxSeason}"
                     val posted = NotificationHelper.showMoviesSmartNudgeNotification(
                         context = appContext,
-                        dedupKey = "tvmaze_new_season:${candidate.titleId}:s${verifiedMaxSeason}",
+                        dedupKey = dedupKey,
                         notificationId = NotificationIds.moviesNewSeasonNotificationId(candidate.titleId),
                         providerId = "tvmaze",
                         titleId = candidate.titleId,
@@ -400,11 +703,24 @@ class ContextualNotificationEngine(
                     )
                     if (posted) {
                         userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
-                        notificationGovernor.recordTier3Posted(NotificationCategory.MOVIES_NEW_SEASON, nowMs)
+                        notificationGovernor.recordTier3Posted(
+                            category = NotificationCategory.MOVIES_NEW_SEASON,
+                            nowMs = nowMs,
+                            dedupToken = dedupKey
+                        )
                         activityEventRepository.recordEvent(
                             type = ActivityEventType.NOTIFICATION_POSTED,
                             title = title,
                             detail = body
+                        )
+                        telemetryClient?.recordAsync(
+                            category = NotificationCategory.MOVIES_NEW_SEASON,
+                            outcome = NotificationTelemetryOutcome.POSTED,
+                            relevanceScore = seasonRel.score,
+                            fatigueScore = fatigue,
+                            localHour = currentHour,
+                            explanation = seasonRel.reasons.joinToString(","),
+                            timestampMs = nowMs
                         )
                         return true
                     }
@@ -413,29 +729,68 @@ class ContextualNotificationEngine(
         }
 
         // 3. Unwatched Watchlist Nudge
-        val watchlistDecision = notificationGovernor.evaluate(
-            category = NotificationCategory.MOVIES_WATCHLIST,
-            prefs = prefs,
-            nowMs = nowMs,
-            currentHour = currentHour,
-            postedTier3InCurrentWakeup = postedTier3InCurrentWakeup
-        )
-        if (watchlistDecision is GovernorDecision.Allow) {
-            val historySnapshot = dao.getWatchHistorySnapshot(50).filter { !it.isTrailer }
-            val touchedCompositeIds = historySnapshot.map { it.compositeId }.toSet()
-            val touchedCanonicalIds = historySnapshot.mapNotNull { it.canonicalId }.toSet()
-            val wlCandidate = dao.getWatchlistSnapshot().firstOrNull { item ->
+        val historySnapshot = dao.getWatchHistorySnapshot(50).filter { !it.isTrailer }
+        val touchedCompositeIds = historySnapshot.map { it.compositeId }.toSet()
+        val touchedCanonicalIds = historySnapshot.mapNotNull { it.canonicalId }.toSet()
+        val wlOpenRate = prefs.categoryOpenRate(NotificationCategory.MOVIES_WATCHLIST.name)
+        val scoredWl = watchlistSnapshot
+            .asSequence()
+            .filter { item ->
                 (nowMs - item.addedAt) >= WATCHLIST_NUDGE_AGE_MS &&
                     !isMuted(item.canonicalId, item.compositeId) &&
                     item.compositeId !in touchedCompositeIds &&
                     (item.canonicalId == null || item.canonicalId !in touchedCanonicalIds)
             }
-            if (wlCandidate != null) {
+            .map { item ->
+                val ageDays = ((nowMs - item.addedAt).coerceAtLeast(0L)) / 86_400_000.0
+                val rel = NotificationRelevanceEngine.score(
+                    MovieNudgeSignals(
+                        isCompleted = false,
+                        isMutedOrHidden = isMuted(item.canonicalId, item.compositeId),
+                        isDisliked = isDisliked(item.canonicalId, item.compositeId),
+                        progressFraction = 0.0,
+                        daysSinceLastActivity = ageDays,
+                        onWatchlist = true,
+                        watchlistAgeDays = ageDays,
+                        tasteAffinity = if (isLiked(item.canonicalId, item.compositeId)) 0.85 else 0.5,
+                        categoryOpenRate = wlOpenRate,
+                        newEpisodeAvailable = false,
+                        categoryWeight = moviesWeight,
+                    )
+                )
+                item to rel
+            }
+            .toList()
+        val bestEligibleWl = scoredWl.filter { it.second.eligible }.maxByOrNull { it.second.score }
+        if (bestEligibleWl != null) {
+            val (wlCandidate, wlRel) = bestEligibleWl
+            val watchlistDecision = notificationGovernor.evaluate(
+                category = NotificationCategory.MOVIES_WATCHLIST,
+                prefs = prefs,
+                nowMs = nowMs,
+                currentHour = currentHour,
+                postedTier3InCurrentWakeup = postedTier3InCurrentWakeup,
+                relevanceScore = wlRel.score,
+                engagementProfile = engagementProfile
+            )
+            if (watchlistDecision is GovernorDecision.Suppress) {
+                telemetryClient?.recordAsync(
+                    category = NotificationCategory.MOVIES_WATCHLIST,
+                    outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                    suppressionReason = watchlistDecision.reason,
+                    relevanceScore = wlRel.score,
+                    fatigueScore = fatigue,
+                    localHour = currentHour,
+                    explanation = wlRel.reasons.joinToString(",").ifBlank { watchlistDecision.reason },
+                    timestampMs = nowMs
+                )
+            } else if (watchlistDecision is GovernorDecision.Allow) {
                 val title = "From your watchlist: ${wlCandidate.title}"
                 val body = "You saved \"${wlCandidate.title}\" to watch later in Movies & TV."
+                val dedupKey = "movies_wl:${wlCandidate.compositeId}"
                 val posted = NotificationHelper.showMoviesSmartNudgeNotification(
                     context = appContext,
-                    dedupKey = "movies_wl:${wlCandidate.compositeId}",
+                    dedupKey = dedupKey,
                     notificationId = NotificationIds.moviesWatchlistNotificationId(wlCandidate.compositeId),
                     providerId = wlCandidate.providerId,
                     titleId = wlCandidate.titleId,
@@ -447,11 +802,24 @@ class ContextualNotificationEngine(
                 )
                 if (posted) {
                     userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
-                    notificationGovernor.recordTier3Posted(NotificationCategory.MOVIES_WATCHLIST, nowMs)
+                    notificationGovernor.recordTier3Posted(
+                        category = NotificationCategory.MOVIES_WATCHLIST,
+                        nowMs = nowMs,
+                        dedupToken = dedupKey
+                    )
                     activityEventRepository.recordEvent(
                         type = ActivityEventType.NOTIFICATION_POSTED,
                         title = title,
                         detail = body
+                    )
+                    telemetryClient?.recordAsync(
+                        category = NotificationCategory.MOVIES_WATCHLIST,
+                        outcome = NotificationTelemetryOutcome.POSTED,
+                        relevanceScore = wlRel.score,
+                        fatigueScore = fatigue,
+                        localHour = currentHour,
+                        explanation = wlRel.reasons.joinToString(","),
+                        timestampMs = nowMs
                     )
                     return true
                 }

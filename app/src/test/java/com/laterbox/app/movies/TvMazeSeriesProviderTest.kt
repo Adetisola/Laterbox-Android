@@ -4,6 +4,8 @@ import com.laterbox.app.movies.data.provider.TvMazeSeriesProvider
 import com.laterbox.app.movies.domain.model.DataSourceBadge
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.PlaybackResolution
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -237,5 +239,75 @@ class TvMazeSeriesProviderTest {
         val filmography = provider.getPersonFilmography("142", member.name).getOrThrow()
         assertEquals("142", filmography.personId)
         assertEquals(listOf("Breaking Bad", "Malcolm in the Middle"), filmography.credits.map { it.title })
+    }
+
+    @Test
+    fun ttlCache_hitsWithinTtl_expiresAfterTtl_evictsLru_dedupsConcurrent_andNeverCachesFailures() = runTest {
+        var fakeNowMs = 1_000_000L
+        val ttlMs = 15L * 60L * 1000L
+        var failShow2 = false
+        val requestCounts = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                requestCounts.computeIfAbsent(path) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
+                if (path == "/shows/2/episodes" && failShow2) {
+                    return MockResponse().setResponseCode(500)
+                }
+                return when {
+                    path.endsWith("/seasons") -> MockResponse().setResponseCode(200).setBody(
+                        """[{"id":1,"number":1,"name":"S1","episodeOrder":10}]"""
+                    )
+                    path.endsWith("/episodes") -> MockResponse().setResponseCode(200).setBody(
+                        """[{"id":101,"season":1,"number":1,"name":"Pilot"},{"id":201,"season":2,"number":1,"name":"S2E1"}]"""
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val cachedProvider = TvMazeSeriesProvider(
+            okHttpClient = OkHttpClient(),
+            baseUrl = server.url("").toString().trimEnd('/'),
+            nowMsProvider = { fakeNowMs },
+            cacheTtlMs = ttlMs,
+            maxCacheEntries = 2
+        )
+
+        // 1. Concurrent episode fetches for show 1 coalesce into 1 HTTP call, and season 2 reuses the cached all-episodes response
+        val (s1ConcurrentA, s1ConcurrentB) = coroutineScope {
+            val a = async { cachedProvider.getEpisodes("1", 1).getOrThrow() }
+            val b = async { cachedProvider.getEpisodes("1", 1).getOrThrow() }
+            a.await() to b.await()
+        }
+        assertEquals(1, s1ConcurrentA.size)
+        assertEquals(1, s1ConcurrentB.size)
+        assertEquals(1, cachedProvider.getEpisodes("1", 2).getOrThrow().size)
+        assertEquals(1, requestCounts["/shows/1/episodes"]?.get() ?: 0)
+
+        // Seasons cache hit within TTL
+        assertEquals(1, cachedProvider.getSeasons("1").getOrThrow().size)
+        assertEquals(1, cachedProvider.getSeasons("1").getOrThrow().size)
+        assertEquals(1, requestCounts["/shows/1/seasons"]?.get() ?: 0)
+
+        // 2. Failed response is never cached; subsequent recovery succeeds
+        failShow2 = true
+        assertTrue(cachedProvider.getEpisodes("2", 1).isFailure)
+        failShow2 = false
+        assertEquals(1, cachedProvider.getEpisodes("2", 1).getOrThrow().size)
+        assertEquals(2, requestCounts["/shows/2/episodes"]?.get() ?: 0)
+
+        // 3. LRU eviction with maxCacheEntries = 2: accessing show 1 makes show 2 LRU, so fetching show 3 evicts show 2
+        assertEquals(1, cachedProvider.getEpisodes("1", 1).getOrThrow().size)
+        assertEquals(1, cachedProvider.getEpisodes("3", 1).getOrThrow().size)
+        assertEquals(1, requestCounts["/shows/1/episodes"]?.get() ?: 0) // still cached
+        assertEquals(1, cachedProvider.getEpisodes("2", 1).getOrThrow().size) // evicted -> re-fetched
+        assertEquals(3, requestCounts["/shows/2/episodes"]?.get() ?: 0)
+
+        // 4. Expiry after TTL triggers fresh fetch
+        fakeNowMs += ttlMs + 1L
+        assertEquals(1, cachedProvider.getSeasons("1").getOrThrow().size)
+        assertEquals(2, requestCounts["/shows/1/seasons"]?.get() ?: 0)
     }
 }

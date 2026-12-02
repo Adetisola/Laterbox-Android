@@ -216,6 +216,21 @@ object RemoteConfigValidator {
             val v = obj.optLong(key, fallbackMs / 1000L)
             return v.coerceIn(minS, maxS) * 1000L
         }
+        fun boundedDouble(source: org.json.JSONObject?, key: String, fallback: Double, min: Double, max: Double): Double {
+            if (source == null || !source.has(key)) return fallback
+            val v = source.optDouble(key, fallback)
+            return if (v.isFinite()) v.coerceIn(min, max) else fallback
+        }
+        val weightsObj = obj.optJSONObject("categoryWeights")
+        val dw = d.categoryWeights
+        val weights = com.laterbox.app.reminders.intelligence.NotificationCategoryWeights(
+            moviesTv = boundedDouble(weightsObj, "movies_tv", dw.moviesTv, 0.0, 2.0),
+            inboxDigest = boundedDouble(weightsObj, "inbox_digest", dw.inboxDigest, 0.0, 2.0),
+            collections = boundedDouble(weightsObj, "collections", dw.collections, 0.0, 2.0),
+            downloads = boundedDouble(weightsObj, "downloads", dw.downloads, 0.0, 2.0),
+            reminders = boundedDouble(weightsObj, "reminders", dw.reminders, 0.0, 2.0),
+            system = boundedDouble(weightsObj, "system", dw.system, 0.0, 2.0),
+        )
         return NotificationIntelligencePolicy(
             globalPaused = obj.optBoolean("globalPaused", d.globalPaused),
             pausedReason = sanitizePlainText(obj.optString("pausedReason", ""), 240),
@@ -226,10 +241,16 @@ object RemoteConfigValidator {
             dailyTier3Cap = obj.optInt("defaultDailyTier3Cap", d.dailyTier3Cap).coerceIn(0, 10),
             minTier3SpacingMs = secs("minTier3SpacingSeconds", d.minTier3SpacingMs, 300L, 604800L),
             moviesNudgeCooldownMs = secs("moviesNudgeCooldownSeconds", d.moviesNudgeCooldownMs, 3600L, 2592000L),
-            fatigueCooldownMultiplier = obj.optDouble("fatigueCooldownMultiplier", d.fatigueCooldownMultiplier)
-                .coerceIn(1.0, 5.0),
-            minRelevanceThreshold = obj.optDouble("minRelevanceThreshold", d.minRelevanceThreshold)
-                .coerceIn(0.0, 1.0),
+            fatigueCooldownMultiplier = boundedDouble(
+                obj, "fatigueCooldownMultiplier", d.fatigueCooldownMultiplier, 1.0, 5.0
+            ),
+            minRelevanceThreshold = boundedDouble(
+                obj, "minRelevanceThreshold", d.minRelevanceThreshold, 0.0, 1.0
+            ),
+            maxPendingDeferredPerCategory = obj.optInt(
+                "maxPendingDeferredPerCategory", d.maxPendingDeferredPerCategory
+            ).coerceIn(1, 10),
+            categoryWeights = weights,
         )
     }
 

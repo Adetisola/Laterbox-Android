@@ -151,5 +151,10 @@ class LaterboxVersionGateTest {
         gate.onHttp426("""{"detail":{"code":"UNSUPPORTED_APP_VERSION","minimumSupportedVersionCode":199}}""")
         assertNull(gate.serverBlockState.value)
         assertEquals(0, refreshCount)
+
+        // Notification intelligence telemetry endpoint is allowlisted like analytics/v1
+        assertEquals(false, LaterboxVersionGate.isPolicyEnforcedPath("/notifications/v1/events"))
+        assertEquals(false, LaterboxVersionGate.isPolicyEnforcedPath("/analytics/v1/ingest"))
+        assertEquals(true, LaterboxVersionGate.isPolicyEnforcedPath("/ei/v3/compose"))
     }
 }

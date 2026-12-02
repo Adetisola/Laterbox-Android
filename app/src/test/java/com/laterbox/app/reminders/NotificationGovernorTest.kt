@@ -553,4 +553,321 @@ class NotificationGovernorTest {
         assertNotNull(findPi(NotificationIds.movieReminderId(mediaKey), ReminderReceiver.ACTION_TRIGGER_MOVIE_REMINDER))
         assertNotNull(findPi(SmartReminderScheduler.requestCodeFor(SmartScheduleType.DAILY), ReminderReceiver.ACTION_TRIGGER_SMART_SCHEDULE))
     }
+
+    @Test
+    fun policy_globalPaused_suppressesTier3WhileTier1RemainsAllowed() = runBlocking {
+        val nowMs = Instant.parse("2026-12-01T14:00:00Z").toEpochMilli()
+        val pausedGov = NotificationGovernor(
+            userPreferencesRepository = prefsRepo,
+            zoneIdProvider = { fixedZone },
+            policyProvider = {
+                com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy(
+                    globalPaused = true,
+                    pausedReason = "Emergency quiet pause"
+                )
+            }
+        )
+        val prefs = UserPreferences(
+            smartRemindersEnabled = true,
+            smartNotificationsSummaries = true,
+            smartNotificationsMoviesTv = true,
+            quietHoursEnabled = false
+        )
+        assertEquals(
+            GovernorDecision.Suppress("global_paused"),
+            pausedGov.evaluate(NotificationCategory.CONTEXTUAL_SUMMARY, prefs, nowMs = nowMs, currentHour = 14)
+        )
+        assertEquals(
+            GovernorDecision.Suppress("global_paused"),
+            pausedGov.evaluate(NotificationCategory.MOVIES_CONTINUE_WATCHING, prefs, nowMs = nowMs, currentHour = 14)
+        )
+        assertEquals(
+            GovernorDecision.Allow,
+            pausedGov.evaluate(NotificationCategory.MANUAL_LINK_REMINDER, prefs, nowMs = nowMs, currentHour = 14)
+        )
+    }
+
+    @Test
+    fun policy_moviesTvDisabled_blocksMoviesCategoriesOnly() = runBlocking {
+        val nowMs = Instant.parse("2026-12-01T14:00:00Z").toEpochMilli()
+        val domainDisabledGov = NotificationGovernor(
+            userPreferencesRepository = prefsRepo,
+            zoneIdProvider = { fixedZone },
+            policyProvider = {
+                com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy(
+                    moviesTvEnabled = false
+                )
+            }
+        )
+        val prefs = UserPreferences(
+            smartRemindersEnabled = true,
+            smartNotificationsSummaries = true,
+            smartNotificationsMoviesTv = true,
+            quietHoursEnabled = false
+        )
+        assertEquals(
+            GovernorDecision.Suppress("domain_disabled"),
+            domainDisabledGov.evaluate(NotificationCategory.MOVIES_CONTINUE_WATCHING, prefs, nowMs = nowMs, currentHour = 14)
+        )
+        assertEquals(
+            GovernorDecision.Suppress("domain_disabled"),
+            domainDisabledGov.evaluate(NotificationCategory.MOVIES_NEW_SEASON, prefs, nowMs = nowMs, currentHour = 14)
+        )
+        assertEquals(
+            GovernorDecision.Suppress("domain_disabled"),
+            domainDisabledGov.evaluate(NotificationCategory.MOVIES_WATCHLIST, prefs, nowMs = nowMs, currentHour = 14)
+        )
+        assertEquals(
+            GovernorDecision.Allow,
+            domainDisabledGov.evaluate(NotificationCategory.CONTEXTUAL_SUMMARY, prefs, nowMs = nowMs, currentHour = 14)
+        )
+    }
+
+    @Test
+    fun policy_lowRelevance_suppressesBelowThresholdAndAllowsAtOrAbove() = runBlocking {
+        val nowMs = Instant.parse("2026-12-01T14:00:00Z").toEpochMilli()
+        val relGov = NotificationGovernor(
+            userPreferencesRepository = prefsRepo,
+            zoneIdProvider = { fixedZone },
+            policyProvider = {
+                com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy(
+                    minRelevanceThreshold = 0.60
+                )
+            }
+        )
+        val prefs = UserPreferences(
+            smartRemindersEnabled = true,
+            smartNotificationsMoviesTv = true,
+            quietHoursEnabled = false
+        )
+        assertEquals(
+            GovernorDecision.Suppress("low_relevance"),
+            relGov.evaluate(
+                category = NotificationCategory.MOVIES_WATCHLIST,
+                prefs = prefs,
+                nowMs = nowMs,
+                currentHour = 14,
+                relevanceScore = 0.59
+            )
+        )
+        assertEquals(
+            GovernorDecision.Allow,
+            relGov.evaluate(
+                category = NotificationCategory.MOVIES_WATCHLIST,
+                prefs = prefs,
+                nowMs = nowMs,
+                currentHour = 14,
+                relevanceScore = 0.60
+            )
+        )
+    }
+
+    @Test
+    fun policy_timingDeferral_defersPoorHoursWhenProfileHasEnoughSamples() = runBlocking {
+        val nowMs = Instant.parse("2026-12-01T08:00:00Z").toEpochMilli()
+        val posted = IntArray(24) { if (it == 8 || it == 20) 20 else 0 }
+        val opened = IntArray(24).also { it[8] = 1; it[20] = 16 }
+        val profile = com.laterbox.app.reminders.intelligence.HourlyEngagementProfile(posted, opened)
+        val prefs = UserPreferences(
+            smartRemindersEnabled = true,
+            smartNotificationsMoviesTv = true,
+            quietHoursEnabled = false
+        )
+
+        // With timingPersonalizationEnabled = true, hour 8 is deferred while hour 20 is allowed
+        assertEquals(
+            GovernorDecision.Suppress("timing_deferred"),
+            governor.evaluate(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                prefs = prefs,
+                nowMs = nowMs,
+                currentHour = 8,
+                engagementProfile = profile
+            )
+        )
+        assertEquals(
+            GovernorDecision.Allow,
+            governor.evaluate(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                prefs = prefs,
+                nowMs = nowMs,
+                currentHour = 20,
+                engagementProfile = profile
+            )
+        )
+
+        // When timingPersonalizationEnabled = false, hour 8 is allowed
+        val noTimingGov = NotificationGovernor(
+            userPreferencesRepository = prefsRepo,
+            zoneIdProvider = { fixedZone },
+            policyProvider = {
+                com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy(
+                    timingPersonalizationEnabled = false
+                )
+            }
+        )
+        assertEquals(
+            GovernorDecision.Allow,
+            noTimingGov.evaluate(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                prefs = prefs,
+                nowMs = nowMs,
+                currentHour = 8,
+                engagementProfile = profile
+            )
+        )
+    }
+
+    @Test
+    fun policy_fatigueMultiplier_extendsTier3SpacingWhenAnyCategoryHasActiveBackoff() = runBlocking {
+        val t0 = Instant.parse("2026-12-01T09:00:00Z").toEpochMilli()
+        val spacing6h = 6L * 3_600_000L
+        val backoffFuture = t0 + 24L * 3_600_000L
+        val fatiguedGov = NotificationGovernor(
+            userPreferencesRepository = prefsRepo,
+            zoneIdProvider = { fixedZone },
+            policyProvider = {
+                com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy(
+                    minTier3SpacingMs = spacing6h,
+                    fatigueCooldownMultiplier = 2.0
+                )
+            }
+        )
+        val prefs = UserPreferences(
+            smartRemindersEnabled = true,
+            smartNotificationsSummaries = true,
+            quietHoursEnabled = false,
+            lastTier3NotificationAt = t0,
+            tier3CategoryBackoffUntil = setOf("${NotificationCategory.HELPFUL_TIP.name}:$backoffFuture")
+        )
+
+        // At +7h (beyond base 6h, below 12h fatigued spacing), CONTEXTUAL_SUMMARY is still suppressed
+        assertEquals(
+            GovernorDecision.Suppress("spacing_cooldown"),
+            fatiguedGov.evaluate(
+                category = NotificationCategory.CONTEXTUAL_SUMMARY,
+                prefs = prefs,
+                nowMs = t0 + 7L * 3_600_000L,
+                currentHour = 16
+            )
+        )
+        // At +12h, fatigued spacing expires and CONTEXTUAL_SUMMARY is allowed
+        assertEquals(
+            GovernorDecision.Allow,
+            fatiguedGov.evaluate(
+                category = NotificationCategory.CONTEXTUAL_SUMMARY,
+                prefs = prefs,
+                nowMs = t0 + 12L * 3_600_000L,
+                currentHour = 21
+            )
+        )
+    }
+
+    @Test
+    fun defaultPolicy_equalsLegacyGovernorBehaviour() = runBlocking {
+        val defaultGov = NotificationGovernor(
+            userPreferencesRepository = prefsRepo,
+            zoneIdProvider = { fixedZone },
+            policyProvider = { com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy.DEFAULT }
+        )
+        val legacyGov = NotificationGovernor(
+            userPreferencesRepository = prefsRepo,
+            zoneIdProvider = { fixedZone }
+        )
+        val t0 = Instant.parse("2026-12-01T14:00:00Z").toEpochMilli()
+        val epoch = Instant.ofEpochMilli(t0).atZone(fixedZone).toLocalDate().toEpochDay()
+        val cases = listOf(
+            UserPreferences(smartRemindersEnabled = true, smartNotificationsSummaries = true, quietHoursEnabled = false),
+            UserPreferences(smartRemindersEnabled = true, smartNotificationsSummaries = true, quietHoursEnabled = false, tier3BudgetDayEpoch = epoch, tier3DailyCount = 2),
+            UserPreferences(smartRemindersEnabled = true, smartNotificationsMoviesTv = true, quietHoursEnabled = false, lastTier3NotificationAt = t0 - 3_600_000L),
+            UserPreferences(smartRemindersEnabled = true, smartNotificationsMoviesTv = true, quietHoursEnabled = false, lastMoviesNotificationAt = t0 - 3_600_000L),
+            UserPreferences(smartRemindersEnabled = true, smartNotificationsMoviesTv = true, quietHoursEnabled = true, quietHoursStartHour = 22, quietHoursEndHour = 8)
+        )
+        for (p in cases) {
+            assertEquals(
+                legacyGov.evaluate(NotificationCategory.MOVIES_CONTINUE_WATCHING, p, nowMs = t0, currentHour = 14),
+                defaultGov.evaluate(NotificationCategory.MOVIES_CONTINUE_WATCHING, p, nowMs = t0, currentHour = 14)
+            )
+            assertEquals(
+                legacyGov.evaluate(NotificationCategory.CONTEXTUAL_SUMMARY, p, nowMs = t0, currentHour = 23),
+                defaultGov.evaluate(NotificationCategory.CONTEXTUAL_SUMMARY, p, nowMs = t0, currentHour = 23)
+            )
+        }
+    }
+
+    @Test
+    fun hourlyAndCategoryEngagementProfile_persistsOnPostAndOpen_andDeduplicatesRetries() = runBlocking {
+        val hour20Ms = Instant.parse("2026-12-01T20:15:00Z").toEpochMilli()
+        val hour8Ms = Instant.parse("2026-12-01T08:15:00Z").toEpochMilli()
+
+        repeat(10) { idx ->
+            governor.recordTier3Posted(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                nowMs = hour20Ms + idx * 1_000L,
+                dedupToken = "post_20_$idx"
+            )
+        }
+        // Duplicate post retry with same dedupToken must not double-count
+        governor.recordTier3Posted(
+            category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+            nowMs = hour20Ms,
+            dedupToken = "post_20_0"
+        )
+        repeat(8) { idx ->
+            governor.recordNotificationOpened(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                nowMs = hour20Ms + idx * 1_000L,
+                notificationInstanceKey = "open_20_$idx"
+            )
+        }
+        // Duplicate open callback with same instanceKey must not double-count
+        governor.recordNotificationOpened(
+            category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+            nowMs = hour20Ms,
+            notificationInstanceKey = "open_20_0"
+        )
+        repeat(10) { idx ->
+            governor.recordTier3Posted(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                nowMs = hour8Ms + idx * 1_000L,
+                dedupToken = "post_8_$idx"
+            )
+        }
+
+        val prefs = prefsRepo.userPreferencesFlow.first().copy(
+            smartRemindersEnabled = true,
+            smartNotificationsMoviesTv = true,
+            quietHoursEnabled = false,
+            tier3DailyCount = 0,
+            lastTier3NotificationAt = 0L,
+            lastMoviesNotificationAt = 0L
+        )
+        val profile = prefs.toHourlyEngagementProfile()
+        assertEquals(10, profile.posted[20])
+        assertEquals(8, profile.opened[20])
+        assertEquals(10, profile.posted[8])
+        assertEquals(0, profile.opened[8])
+        assertEquals(20 to 8, prefs.categoryEngagementCounts(NotificationCategory.MOVIES_CONTINUE_WATCHING.name))
+        assertTrue((prefs.categoryOpenRate(NotificationCategory.MOVIES_CONTINUE_WATCHING.name) ?: 0.0) in 0.3..0.5)
+
+        // Governor automatically uses persisted profile from prefs when engagementProfile param is null
+        assertEquals(
+            GovernorDecision.Suppress("timing_deferred"),
+            governor.evaluate(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                prefs = prefs,
+                nowMs = hour8Ms + 50_000L,
+                currentHour = 8
+            )
+        )
+        assertEquals(
+            GovernorDecision.Allow,
+            governor.evaluate(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                prefs = prefs,
+                nowMs = hour20Ms + 50_000L,
+                currentHour = 20
+            )
+        )
+    }
 }
