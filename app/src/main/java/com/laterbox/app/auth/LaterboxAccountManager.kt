@@ -409,6 +409,7 @@ class LaterboxAccountManager(
             withContext(Dispatchers.IO) {
                 database.withTransaction {
                     val iDao = database.intelligenceDao()
+                    iDao.cancelPendingCloudSignals("account_data_deleted")
                     iDao.clearAllFacets()
                     iDao.clearAllSignals()
                     iDao.clearAllTitleFeedback()

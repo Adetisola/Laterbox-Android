@@ -315,16 +315,30 @@ class InboxViewModel(
         _searchQuery.value = query
     }
 
+    private var lastSubmittedSearchQuery: String? = null
+
     fun onSearchSubmit(overrideQuery: String? = null) {
         val clean = (overrideQuery ?: _searchQuery.value).trim()
         if (overrideQuery != null) {
             _searchQuery.value = overrideQuery
         }
+        val prev = lastSubmittedSearchQuery
+        if (clean.length >= 2) {
+            lastSubmittedSearchQuery = clean
+        }
         if (clean.length >= 2 && intelligenceSignalLogger != null) {
+            val activeFilters = buildMap<String, Any?> {
+                _activeFilterType.value?.let { put("contentType", it.name) }
+                if (_activeDateRangeFilter.value != DateRangeFilter.ALL) put("dateRange", _activeDateRangeFilter.value.name)
+                if (_activeQuickFilter.value != InboxQuickFilter.ALL) put("quickFilter", _activeQuickFilter.value.name)
+            }
             viewModelScope.launch {
                 intelligenceSignalLogger.logSearch(
                     surfaceScope = com.laterbox.app.data.local.entity.IntelligenceSurfaceScope.LIBRARY,
-                    query = clean
+                    query = clean,
+                    entryPoint = "inbox_search",
+                    previousQuery = prev,
+                    searchFilters = activeFilters
                 )
             }
         }

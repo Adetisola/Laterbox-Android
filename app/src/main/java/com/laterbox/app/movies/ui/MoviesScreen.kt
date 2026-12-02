@@ -143,6 +143,9 @@ fun MoviesScreen(
     onRecordCardExposure: (String) -> Unit = {},
     onSetTitleReaction: (MovieTitleSummary, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
     onSetHistoryTitleReaction: (WatchHistoryItem, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
+    onDismissCloudPersonalizationBanner: () -> Unit = {},
+    onOpenPersonalizationPrivacySettings: () -> Unit = {},
+    onOptOutCloudPersonalization: () -> Unit = {},
     continueWatchingStateFlow: StateFlow<ContinueWatchingSectionState>? = null,
     heroCarouselStateFlow: StateFlow<HeroCarouselSectionState>? = null,
     catalogueRowsStateFlow: StateFlow<CatalogueRowsSectionState>? = null,
@@ -1031,6 +1034,45 @@ fun MoviesScreen(
                                                 } else {
                                                     TextButton(onClick = onRefresh) {
                                                         Text("Refresh", color = colors.accentPrimary)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (feed != null && uiState.cloudPersonalizationConsent && !uiState.cloudPersonalizationBannerDismissed) {
+                                    item(key = "cloud_personalization_disclosure_banner") {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = colors.accentContainer,
+                                            border = BorderStroke(0.75.dp, colors.accentPrimary.copy(alpha = 0.25f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp)
+                                                .testTag("movies_cloud_personalization_banner")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Laterbox personalizes Movies discovery using Gemini-powered Cloud Personalization across your searches, viewing activity, and discovery choices.",
+                                                    style = typography.metaText,
+                                                    color = colors.textPrimary
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End
+                                                ) {
+                                                    TextButton(onClick = onOptOutCloudPersonalization) {
+                                                        Text("Opt Out", color = colors.textSecondary)
+                                                    }
+                                                    TextButton(onClick = onOpenPersonalizationPrivacySettings) {
+                                                        Text("Manage", color = colors.accentPrimary)
+                                                    }
+                                                    TextButton(onClick = onDismissCloudPersonalizationBanner) {
+                                                        Text("Got it", color = colors.accentPrimary)
                                                     }
                                                 }
                                             }

@@ -93,7 +93,9 @@ data class BackupMovieWatchlistItem(
 )
 
 data class BackupPersonalizationPreferences(
-    val assistantPersonalContextEnabled: Boolean = false
+    val assistantPersonalContextEnabled: Boolean = false,
+    val cloudPersonalizationConsent: Boolean = true,
+    val cloudPersonalizationExplicitlySet: Boolean = false
 )
 
 data class LaterboxBackup(

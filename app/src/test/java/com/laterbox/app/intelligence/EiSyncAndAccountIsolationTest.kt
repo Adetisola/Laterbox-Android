@@ -49,7 +49,10 @@ class EiSyncAndAccountIsolationTest {
         db = Room.inMemoryDatabaseBuilder(context, LaterboxDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        prefsRepo = UserPreferencesRepository(context)
+        val dataStore = PreferenceDataStoreFactory.create(
+            produceFile = { File(context.cacheDir, "ei_sync_iso_${System.nanoTime()}.preferences_pb") }
+        )
+        prefsRepo = UserPreferencesRepository(context, dataStore)
         runBlocking {
             prefsRepo.clearSignedInAccount()
             prefsRepo.setUserName("")
@@ -161,12 +164,19 @@ class EiSyncAndAccountIsolationTest {
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
                 .setBody(JSONObject().apply {
+                    put("schemaVersion", 3)
                     put("scopeKey", "guest")
+                    put("consentActive", true)
+                    put("acceptedIds", JSONArray(pending.map { it.eventId }))
+                    put("deduplicatedIds", JSONArray())
+                    put("rejectedEvents", JSONArray())
                     put("acceptedCount", 2)
                     put("deduplicatedCount", 0)
-                    put("profileVersion", 3)
-                    put("synthesizedWithCloudModel", true)
-                    put("profile", cloudProfileJson)
+                    put("rejectedCount", 0)
+                    put("profileDirty", true)
+                    put("snapshotDirty", true)
+                    put("dirtySignalCount", 2)
+                    put("refreshRecommended", false)
                 }.toString())
         )
 
@@ -176,7 +186,7 @@ class EiSyncAndAccountIsolationTest {
         assertTrue(db.intelligenceDao().getPendingSignalsForSync().isEmpty())
 
         val req = server.takeRequest()
-        assertEquals("/ei/v2/signals/batch", req.path)
+        assertEquals("/ei/v3/ingest", req.path)
         val sentJson = JSONObject(req.body.readUtf8())
         val sentEvents = sentJson.getJSONArray("events")
         assertEquals(2, sentEvents.length())
@@ -184,10 +194,7 @@ class EiSyncAndAccountIsolationTest {
             assertTrue(sentEvents.getJSONObject(i).getDouble("strength") >= 0.0)
         }
 
-        // Cloud profile cached AND stale server DISLIKE must NOT overwrite newer local LIKE
-        val cachedProfile = db.intelligenceDao().getCloudUserProfile("guest")
-        assertNotNull(cachedProfile)
-        assertEquals(3, cachedProfile!!.profileVersion)
+        // Local explicit LIKE must remain intact
         val localFb = db.intelligenceDao().getTitleFeedback("moviebox:m42", "moviebox:m42")
         assertEquals(TitleReaction.LIKE.name, localFb?.reaction)
     }

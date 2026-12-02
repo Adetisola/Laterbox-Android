@@ -4,36 +4,56 @@ import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 
 /**
- * Canonical Experience Intelligence behavioral signal types across Movies & TV,
- * playback milestones, recommendations, and collections.
+ * Canonical Experience Intelligence 3.0 behavioral signal types across Movies & TV,
+ * search journeys, playback lifecycle, downloads, recommendations, and sessions.
  *
- * Signals marked [isLocalOnly] remain strictly on-device and are never queued
- * for cloud EI synchronization.
+ * When Cloud Personalization consent is active, these behavioral events are queued for
+ * `/ei/v3/ingest`; when consent is withdrawn, [IntelligenceSignalLogger] keeps them local
+ * (`LOCAL_ONLY`) and stops cloud uploads.
  */
 enum class ExperienceSignalType(
     val wireName: String,
     val isLocalOnly: Boolean = false
 ) {
     TITLE_OPENED("DETAIL_OPEN"),
-    TITLE_SELECTED("TITLE_SELECTED", isLocalOnly = true),
+    TITLE_SELECTED("TITLE_SELECTED"),
+    HERO_CLICKED("HERO_CLICKED"),
+    SURPRISE_ME_OPENED("SURPRISE_ME_OPENED"),
+    PLAYBACK_PREPARED("PLAYBACK_PREPARED"),
     PLAYBACK_STARTED("PLAYBACK_START"),
-    PLAYBACK_PAUSED("PLAYBACK_PAUSED", isLocalOnly = true),
-    PLAYBACK_RESUMED("PLAYBACK_RESUMED", isLocalOnly = true),
-    PLAYBACK_SEEKED("PLAYBACK_SEEKED", isLocalOnly = true),
+    PLAYBACK_PAUSED("PLAYBACK_PAUSED"),
+    PLAYBACK_RESUMED("PLAYBACK_RESUMED"),
+    PLAYBACK_SEEKED("PLAYBACK_SEEKED"),
     PLAYBACK_COMPLETED("WATCH_COMPLETED"),
-    STORY_COMPLETED("STORY_COMPLETED", isLocalOnly = true),
-    EPISODE_COMPLETED("EPISODE_COMPLETED", isLocalOnly = true),
+    STORY_COMPLETED("STORY_COMPLETED"),
+    EPISODE_COMPLETED("EPISODE_COMPLETED"),
     TITLE_ABANDONED("EARLY_PLAYBACK_EXIT"),
+    PLAYBACK_ABANDONED("PLAYBACK_ABANDONED"),
+    AUTOPLAY_ACCEPTED("AUTOPLAY_ACCEPTED"),
+    AUTOPLAY_REJECTED("AUTOPLAY_REJECTED"),
+    PLAYBACK_ERROR("PLAYBACK_ERROR"),
+    SEGMENT_SKIPPED("SEGMENT_SKIPPED"),
+    OFFLINE_PLAYBACK("OFFLINE_PLAYBACK"),
     TITLE_SAVED("WATCHLIST_ADD"),
     TITLE_REMOVED("WATCHLIST_REMOVE"),
     TITLE_DISMISSED("MOVIE_HIDE"),
+    SEARCH_INITIATED("SEARCH_INITIATED"),
     SEARCH_PERFORMED("SEARCH_QUERY"),
-    RECOMMENDATION_SHOWN("RECOMMENDATION_SHOWN", isLocalOnly = true),
-    RECOMMENDATION_SELECTED("RECOMMENDATION_SELECTED", isLocalOnly = true),
-    RECOMMENDATION_IGNORED("RECOMMENDATION_IGNORED", isLocalOnly = true),
-    COLLECTION_CREATED("COLLECTION_CREATED", isLocalOnly = true),
+    SEARCH_RESULT_OPENED("SEARCH_RESULT_OPENED"),
+    SEARCH_REFINEMENT("SEARCH_REFINEMENT"),
+    SEARCH_ABANDONED("SEARCH_ABANDONED"),
+    RECOMMENDATION_SHOWN("RECOMMENDATION_SHOWN"),
+    RECOMMENDATION_SELECTED("RECOMMENDATION_SELECTED"),
+    RECOMMENDATION_IGNORED("RECOMMENDATION_IGNORED"),
+    RECOMMENDATION_DISMISSED("RECOMMENDATION_DISMISSED"),
+    DOWNLOAD_COMPLETED("DOWNLOAD_COMPLETED"),
+    DOWNLOAD_FAILED("DOWNLOAD_FAILED"),
+    DOWNLOAD_CANCELLED("DOWNLOAD_CANCELLED"),
+    COLLECTION_CREATED("COLLECTION_CREATED"),
     TITLE_ADDED_TO_COLLECTION("COLLECTION_ADD"),
-    EPISODE_RESUMED("EPISODE_RESUMED", isLocalOnly = true);
+    EPISODE_RESUMED("EPISODE_RESUMED"),
+    SESSION_STARTED("SESSION_STARTED"),
+    SESSION_ENDED("SESSION_ENDED");
 
     companion object {
         fun fromWire(wire: String?): ExperienceSignalType? =

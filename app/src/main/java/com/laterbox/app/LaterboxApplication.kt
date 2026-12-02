@@ -128,6 +128,7 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                 container.mediaRepository.recoverInterruptedTasks()
                 val startupElapsedMs = (android.os.SystemClock.elapsedRealtime() - startupBeginMs).coerceIn(0L, 600_000L).toInt()
                 container.analyticsTracker.trackPerformanceMetric("app_startup_ms", startupElapsedMs)
+                runCatching { container.intelligenceSignalLogger.logSessionLifecycle(started = true, entryPoint = "app_launch") }
 
                 applicationScope.launch {
                     try {

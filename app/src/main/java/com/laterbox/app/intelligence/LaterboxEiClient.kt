@@ -77,6 +77,85 @@ class LaterboxEiClient(
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Experience Intelligence 3.0 (/ei/v3/*)
+    // -------------------------------------------------------------------------
+
+    suspend fun ingestSignalsV3(
+        deviceId: String,
+        sessionId: String = "",
+        clientConsentState: Boolean? = null,
+        events: List<EiV3EventPayload>
+    ): Result<IngestBatchResultV3Dto> {
+        val body = JSONObject().apply {
+            put("deviceId", deviceId.take(128))
+            put("sessionId", sessionId.take(128))
+            put("schemaVersion", EI_V3_SCHEMA_VERSION)
+            clientConsentState?.let { put("clientConsentState", it) }
+            put("events", JSONArray().apply { events.take(250).forEach { put(it.toJson()) } })
+        }
+        return postJson("ei/v3/ingest", body) { obj ->
+            IngestBatchResultV3Dto.fromJson(obj)
+        }
+    }
+
+    suspend fun getUnderstandingV3(): Result<UnderstandingResponseV3Dto> {
+        return getJson("ei/v3/understanding") { obj ->
+            UnderstandingResponseV3Dto.fromJson(obj)
+        }
+    }
+
+    suspend fun refreshUnderstandingV3(
+        forceCloudSynthesis: Boolean = false,
+        reconstructionMode: String = "incremental"
+    ): Result<UnderstandingResponseV3Dto> {
+        val body = JSONObject().apply {
+            put("forceCloudSynthesis", forceCloudSynthesis)
+            put("reconstructionMode", if (reconstructionMode == "deep") "deep" else "incremental")
+        }
+        return postJson("ei/v3/understanding/refresh", body) { obj ->
+            UnderstandingResponseV3Dto.fromJson(obj)
+        }
+    }
+
+    suspend fun composeHomepageV3(
+        surfaceKey: String = "movies_home",
+        sessionId: String = "",
+        refresh: Boolean = false,
+        watchHistoryKeys: List<String> = emptyList(),
+        completedKeys: List<String> = emptyList(),
+        watchlistKeys: List<String> = emptyList(),
+        hiddenKeys: List<String> = emptyList(),
+        mutedKeys: List<String> = emptyList(),
+        recentSearchHints: List<String> = emptyList()
+    ): Result<ComposeResponseV3Dto> {
+        val body = JSONObject().apply {
+            put("surfaceKey", surfaceKey.take(64))
+            put("sessionId", sessionId.take(128))
+            put("refresh", refresh)
+            put("watchHistoryKeys", JSONArray(watchHistoryKeys.take(200)))
+            put("completedKeys", JSONArray(completedKeys.take(200)))
+            put("watchlistKeys", JSONArray(watchlistKeys.take(200)))
+            put("hiddenKeys", JSONArray(hiddenKeys.take(200)))
+            put("mutedKeys", JSONArray(mutedKeys.take(200)))
+            put("recentSearchHints", JSONArray(recentSearchHints.take(12)))
+        }
+        return postJson("ei/v3/compose", body) { obj ->
+            ComposeResponseV3Dto.fromJson(obj)
+                ?: throw IllegalStateException("Malformed EI v3 composition payload")
+        }
+    }
+
+    suspend fun pushFeedbackV3(events: List<FeedbackEventV3Dto>): Result<FeedbackBatchResultV3Dto> {
+        if (events.isEmpty()) return Result.success(FeedbackBatchResultV3Dto())
+        val body = JSONObject().apply {
+            put("events", JSONArray().apply { events.take(200).forEach { put(it.toJson()) } })
+        }
+        return postJson("ei/v3/feedback", body) { obj ->
+            FeedbackBatchResultV3Dto.fromJson(obj)
+        }
+    }
+
     suspend fun analyzeMedia(
         items: List<JSONObject>,
         forceRefresh: Boolean = false,
@@ -219,8 +298,46 @@ class LaterboxEiClient(
         }
     }
 
-    suspend fun deleteAccountData(): Result<Boolean> {
+    suspend fun getConsentV3(): Result<Pair<Boolean, Boolean>> {
+        return getJson("ei/v3/consent") { obj ->
+            val consent = obj.optBoolean("cloudPersonalizationConsent", true)
+            val explicitlySet = obj.optBoolean("consentExplicitlySet", false)
+            consent to explicitlySet
+        }
+    }
+
+    suspend fun setConsentV3(
+        enabled: Boolean,
+        consentSource: String = "android_settings",
+        invalidateSnapshot: Boolean = !enabled
+    ): Result<Boolean> {
+        val body = JSONObject().apply {
+            put("cloudPersonalizationConsent", enabled)
+            put("consentSource", consentSource.take(64))
+            put("invalidateSnapshot", invalidateSnapshot)
+        }
+        return postJson("ei/v3/consent", body) { obj ->
+            val state = obj.optJSONObject("consent")
+            state?.optBoolean("cloudPersonalizationConsent", enabled) ?: enabled
+        }
+    }
+
+    suspend fun deleteAccountDataV3(): Result<Boolean> {
         return executeJsonRequest(
+            method = "DELETE",
+            path = "ei/v3/account/data",
+            queryParams = emptyMap(),
+            body = null,
+            additionalHeaders = emptyMap()
+        ) { obj ->
+            obj.optBoolean("deleted", true) ||
+                obj.optString("status", "").equals("COMPLETED", ignoreCase = true)
+        }
+    }
+
+    suspend fun deleteAccountData(): Result<Boolean> {
+        val v3Res = deleteAccountDataV3()
+        val v2Res = executeJsonRequest(
             method = "DELETE",
             path = "ei/v2/account/data",
             queryParams = emptyMap(),
@@ -229,6 +346,7 @@ class LaterboxEiClient(
         ) { obj ->
             obj.optBoolean("deleted", true)
         }
+        return if (v3Res.isSuccess) v3Res else v2Res
     }
 
     suspend fun getAssistantContext(

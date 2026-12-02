@@ -18,6 +18,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.laterbox.app.BuildConfig
+import com.laterbox.app.data.preferences.UserPreferences
 import com.laterbox.app.diagnostics.LocalLibraryMetrics
 import com.laterbox.app.ui.components.LaterboxSecondaryButton
 import com.laterbox.app.ui.theme.LaterboxTheme
@@ -52,6 +55,10 @@ fun AboutPrivacySettingsScreen(
     localMetrics: LocalLibraryMetrics? = null,
     onResetActivityCounters: (() -> Unit)? = null,
     onResetAnalyticsInstallId: (() -> Unit)? = null,
+    preferences: UserPreferences? = null,
+    onCloudPersonalizationConsentChange: ((Boolean) -> Unit)? = null,
+    onDeleteCloudPersonalizationData: (() -> Unit)? = null,
+    isDeletingCloudData: Boolean = false,
 ) {
     val colors = LaterboxTheme.colors
     val spacing = LaterboxTheme.spacing
@@ -83,6 +90,10 @@ fun AboutPrivacySettingsScreen(
                 localMetrics = localMetrics,
                 onResetActivityCounters = onResetActivityCounters,
                 onResetAnalyticsInstallId = onResetAnalyticsInstallId,
+                preferences = preferences,
+                onCloudPersonalizationConsentChange = onCloudPersonalizationConsentChange,
+                onDeleteCloudPersonalizationData = onDeleteCloudPersonalizationData,
+                isDeletingCloudData = isDeletingCloudData,
             )
 
             Spacer(modifier = Modifier.height(80.dp))
@@ -100,6 +111,10 @@ fun AboutLaterboxSection(
     localMetrics: LocalLibraryMetrics? = null,
     onResetActivityCounters: (() -> Unit)? = null,
     onResetAnalyticsInstallId: (() -> Unit)? = null,
+    preferences: UserPreferences? = null,
+    onCloudPersonalizationConsentChange: ((Boolean) -> Unit)? = null,
+    onDeleteCloudPersonalizationData: (() -> Unit)? = null,
+    isDeletingCloudData: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -110,6 +125,7 @@ fun AboutLaterboxSection(
     var showLicensesDialog by remember { mutableStateOf(false) }
     var showResetMetricsDialog by remember { mutableStateOf(false) }
     var showPrivacyRightsDialog by remember { mutableStateOf(false) }
+    var showDeleteCloudPersonalizationDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -267,7 +283,100 @@ fun AboutLaterboxSection(
             }
         }
 
+        if (preferences != null && (onCloudPersonalizationConsentChange != null || onDeleteCloudPersonalizationData != null)) {
+            Spacer(modifier = Modifier.height(spacing.md))
+
+            SettingsSectionHeader(title = "Experience Intelligence & Privacy")
+            SettingsCard {
+                Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
+                    if (onCloudPersonalizationConsentChange != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = spacing.sm)) {
+                                Text(
+                                    text = "Cloud Personalization",
+                                    style = typography.uiMedium,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "Allows Laterbox Cloud AI (Gemini) to interpret your Movies & Library search queries, viewing history, and discovery interactions for personalized recommendations. Opting out stops uploads and keeps recommendations local.",
+                                    style = typography.bodySecondary.copy(fontSize = 12.sp),
+                                    color = colors.textSecondary
+                                )
+                            }
+                            Switch(
+                                checked = preferences.cloudPersonalizationConsent,
+                                onCheckedChange = onCloudPersonalizationConsentChange,
+                                modifier = Modifier.testTag("about_cloud_personalization_switch"),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = colors.surfaceElevated,
+                                    checkedTrackColor = colors.accentPrimary
+                                )
+                            )
+                        }
+                    }
+                    if (onDeleteCloudPersonalizationData != null) {
+                        LaterboxSecondaryButton(
+                            text = if (isDeletingCloudData) "Deleting Cloud Data..." else "Delete Cloud Personalization Data",
+                            enabled = !isDeletingCloudData,
+                            onClick = { showDeleteCloudPersonalizationDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("about_delete_cloud_personalization_button")
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.navigationBarsPadding().height(40.dp))
+    }
+
+    if (showDeleteCloudPersonalizationDialog && onDeleteCloudPersonalizationData != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteCloudPersonalizationDialog = false },
+            containerColor = colors.surfaceElevated,
+            title = {
+                Text(
+                    text = "Delete cloud personalization data?",
+                    style = typography.titleSmall,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently deletes your cloud Experience Intelligence profile, raw search/behavioral history, feedback metrics, and cached cloud compositions for this account.",
+                    style = typography.bodySecondary,
+                    color = colors.textSecondary
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteCloudPersonalizationDialog = false }) {
+                    Text(
+                        text = "Cancel",
+                        style = typography.uiMedium,
+                        color = colors.textSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteCloudPersonalizationDialog = false
+                        onDeleteCloudPersonalizationData()
+                    }
+                ) {
+                    Text(
+                        text = "Delete Data",
+                        style = typography.uiMedium,
+                        color = colors.accentPrimary
+                    )
+                }
+            }
+        )
     }
 
     // App Update Dialog

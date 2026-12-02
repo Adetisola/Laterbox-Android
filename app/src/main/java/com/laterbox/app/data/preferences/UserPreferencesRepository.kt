@@ -210,6 +210,9 @@ data class UserPreferences(
     val tier3CategoryBackoffUntil: Set<String> = emptySet(),
     val tier3SwipeStreak: Set<String> = emptySet(),
     val assistantPersonalContextEnabled: Boolean = false,
+    val cloudPersonalizationConsent: Boolean = true,
+    val cloudPersonalizationExplicitlySet: Boolean = false,
+    val cloudPersonalizationBannerDismissed: Boolean = false,
     val personalizationBootstrapped: Boolean = false,
     // Account & EI Cloud Sync metadata (optional login; zero-login guest works offline)
     val accountUid: String = "",
@@ -403,6 +406,9 @@ class UserPreferencesRepository(
         val TIER3_CATEGORY_BACKOFF_UNTIL = stringSetPreferencesKey("tier3_cat_backoff_until")
         val TIER3_SWIPE_STREAK = stringSetPreferencesKey("tier3_swipe_streak")
         val ASSISTANT_PERSONAL_CONTEXT_ENABLED = booleanPreferencesKey("assistant_personal_context_enabled")
+        val CLOUD_PERSONALIZATION_CONSENT = booleanPreferencesKey("cloud_personalization_consent")
+        val CLOUD_PERSONALIZATION_EXPLICITLY_SET = booleanPreferencesKey("cloud_personalization_explicitly_set")
+        val CLOUD_PERSONALIZATION_BANNER_DISMISSED = booleanPreferencesKey("cloud_personalization_banner_dismissed")
         val PERSONALIZATION_BOOTSTRAPPED = booleanPreferencesKey("personalization_bootstrapped")
         val ACCOUNT_UID = stringPreferencesKey("account_uid")
         val ACCOUNT_EMAIL = stringPreferencesKey("account_email")
@@ -638,6 +644,9 @@ class UserPreferencesRepository(
             tier3CategoryBackoffUntil = preferences[PreferencesKeys.TIER3_CATEGORY_BACKOFF_UNTIL] ?: emptySet(),
             tier3SwipeStreak = preferences[PreferencesKeys.TIER3_SWIPE_STREAK] ?: emptySet(),
             assistantPersonalContextEnabled = preferences[PreferencesKeys.ASSISTANT_PERSONAL_CONTEXT_ENABLED] ?: false,
+            cloudPersonalizationConsent = preferences[PreferencesKeys.CLOUD_PERSONALIZATION_CONSENT] ?: true,
+            cloudPersonalizationExplicitlySet = preferences[PreferencesKeys.CLOUD_PERSONALIZATION_EXPLICITLY_SET] ?: false,
+            cloudPersonalizationBannerDismissed = preferences[PreferencesKeys.CLOUD_PERSONALIZATION_BANNER_DISMISSED] ?: false,
             personalizationBootstrapped = preferences[PreferencesKeys.PERSONALIZATION_BOOTSTRAPPED] ?: false,
             accountUid = preferences[PreferencesKeys.ACCOUNT_UID] ?: "",
             accountEmail = preferences[PreferencesKeys.ACCOUNT_EMAIL] ?: "",
@@ -1342,6 +1351,21 @@ class UserPreferencesRepository(
         }
     }
 
+    suspend fun setCloudPersonalizationConsent(enabled: Boolean, explicitlySet: Boolean = true) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.CLOUD_PERSONALIZATION_CONSENT] = enabled
+            if (explicitlySet) {
+                preferences[PreferencesKeys.CLOUD_PERSONALIZATION_EXPLICITLY_SET] = true
+            }
+        }
+    }
+
+    suspend fun setCloudPersonalizationBannerDismissed(dismissed: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.CLOUD_PERSONALIZATION_BANNER_DISMISSED] = dismissed
+        }
+    }
+
     suspend fun setPersonalizationBootstrapped(bootstrapped: Boolean) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.PERSONALIZATION_BOOTSTRAPPED] = bootstrapped
@@ -1352,6 +1376,12 @@ class UserPreferencesRepository(
         val legacyPersonalizationEnabledKey = booleanPreferencesKey("personalization_enabled")
         dataStore.edit { preferences ->
             if (preferences.contains(legacyPersonalizationEnabledKey)) {
+                val legacyEnabled = preferences[legacyPersonalizationEnabledKey]
+                val alreadySet = preferences[PreferencesKeys.CLOUD_PERSONALIZATION_EXPLICITLY_SET] == true
+                if (!alreadySet && legacyEnabled == false) {
+                    preferences[PreferencesKeys.CLOUD_PERSONALIZATION_CONSENT] = false
+                    preferences[PreferencesKeys.CLOUD_PERSONALIZATION_EXPLICITLY_SET] = true
+                }
                 preferences.remove(legacyPersonalizationEnabledKey)
             }
         }

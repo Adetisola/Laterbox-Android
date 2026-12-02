@@ -682,3 +682,605 @@ fun MovieTitleSummary.toCatalogueInputJson(details: MediaDetails? = null): JSONO
         put("addedAtMs", (src.addedAtMs ?: 0L).coerceAtLeast(0L))
     }
 }
+
+// -----------------------------------------------------------------------------
+// Experience Intelligence 3.0 (/ei/v3/*) DTOs & Resilient Parsers
+// -----------------------------------------------------------------------------
+
+const val EI_V3_SCHEMA_VERSION = 3
+
+data class EiV3EventPayload(
+    val eventId: String,
+    val schemaVersion: Int = EI_V3_SCHEMA_VERSION,
+    val signalType: String,
+    val surfaceScope: String,
+    val sourceSurface: String,
+    val entryPoint: String = "",
+    val sessionId: String = "",
+    val sequenceNumber: Long? = null,
+    val targetKey: String = "",
+    val searchQuery: String? = null,
+    val searchPosition: Int? = null,
+    val searchFilters: Map<String, Any?> = emptyMap(),
+    val recommendationId: String? = null,
+    val strategy: String? = null,
+    val railId: String? = null,
+    val topics: List<String> = emptyList(),
+    val isMediaCue: Boolean = false,
+    val strength: Double = 1.0,
+    val actualWatchDurationMs: Long? = null,
+    val positionMs: Long? = null,
+    val durationMs: Long? = null,
+    val createdAtMs: Long,
+    val deviceId: String = "",
+    val metadata: Map<String, Any?> = emptyMap()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("eventId", eventId)
+        put("schemaVersion", schemaVersion)
+        put("signalType", signalType)
+        put("surfaceScope", when (surfaceScope.uppercase()) {
+            "ALL", "MOVIES", "LIBRARY", "HOME", "SEARCH", "PLAYER", "DOWNLOADS" -> surfaceScope.uppercase()
+            else -> "MOVIES"
+        })
+        put("sourceSurface", sourceSurface.take(64))
+        put("entryPoint", entryPoint.take(64))
+        put("sessionId", sessionId.take(128))
+        sequenceNumber?.takeIf { it >= 0L }?.let { put("sequenceNumber", it) }
+        put("targetKey", targetKey.take(256))
+        searchQuery?.takeIf { it.isNotBlank() }?.let { put("searchQuery", it.take(512)) }
+        searchPosition?.takeIf { it >= 0 }?.let { put("searchPosition", it.coerceAtMost(500)) }
+        if (searchFilters.isNotEmpty()) {
+            put("searchFilters", JSONObject().apply {
+                for ((k, v) in searchFilters) {
+                    if (k.isNotBlank() && v != null) put(k, v)
+                }
+            })
+        }
+        recommendationId?.takeIf { it.isNotBlank() }?.let { put("recommendationId", it.take(128)) }
+        strategy?.takeIf { it.isNotBlank() }?.let { put("strategy", it.take(64)) }
+        railId?.takeIf { it.isNotBlank() }?.let { put("railId", it.take(64)) }
+        put("topics", JSONArray(topics.take(32)))
+        put("isMediaCue", isMediaCue)
+        put("strength", strength.coerceIn(0.0, 10.0))
+        actualWatchDurationMs?.takeIf { it >= 0L }?.let { put("actualWatchDurationMs", it.coerceAtMost(86_400_000L)) }
+        positionMs?.takeIf { it >= 0L }?.let { put("positionMs", it.coerceAtMost(86_400_000L)) }
+        durationMs?.takeIf { it >= 0L }?.let { put("durationMs", it.coerceAtMost(86_400_000L)) }
+        put("createdAtMs", createdAtMs.coerceAtLeast(0L))
+        put("deviceId", deviceId.take(128))
+        put("metadata", JSONObject().apply {
+            for ((k, v) in metadata) {
+                if (k.isNotBlank() && v != null) put(k, v)
+            }
+        })
+    }
+
+    companion object {
+        fun fromEntity(
+            entity: IntelligenceSignalEntity,
+            deviceId: String,
+            includeSearchQueries: Boolean = true
+        ): EiV3EventPayload {
+            val safeEventId = entity.eventId.takeIf { it.length >= 4 }
+                ?: "legacy-${entity.id}-${entity.createdAtMs}"
+            val safeScope = when (entity.surfaceScope.uppercase()) {
+                "ALL", "MOVIES", "LIBRARY", "HOME", "SEARCH", "PLAYER", "DOWNLOADS" -> entity.surfaceScope.uppercase()
+                else -> "MOVIES"
+            }
+            val topics = entity.topicsCsv.split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .take(32)
+            val metaObj = if (entity.metadataJson.isNotBlank() && entity.metadataJson != "{}") {
+                runCatching { JSONObject(entity.metadataJson) }.getOrNull()
+            } else null
+
+            val metaMap = linkedMapOf<String, Any?>()
+            if (metaObj != null) {
+                val keys = metaObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (!includeSearchQueries && (k == "searchQuery" || k == "previousQuery")) continue
+                    metaMap[k] = metaObj.opt(k)
+                }
+            }
+            if (entity.strength < 0.0) {
+                metaMap["signedStrength"] = entity.strength
+            }
+
+            fun optNonBlank(key: String): String? =
+                metaObj?.takeIf { it.has(key) && !it.isNull(key) }
+                    ?.optString(key, "")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+
+            fun optLongNullable(key: String): Long? =
+                metaObj?.takeIf { it.has(key) && !it.isNull(key) }
+                    ?.optLong(key, -1L)
+                    ?.takeIf { it >= 0L }
+
+            val filterMap = linkedMapOf<String, Any?>()
+            metaObj?.optJSONObject("searchFilters")?.let { fObj ->
+                val fKeys = fObj.keys()
+                while (fKeys.hasNext()) {
+                    val fk = fKeys.next()
+                    val fv = fObj.opt(fk)
+                    if (fk.isNotBlank() && fv != null && fv != JSONObject.NULL) {
+                        filterMap[fk] = fv
+                    }
+                }
+            }
+
+            return EiV3EventPayload(
+                eventId = safeEventId,
+                schemaVersion = EI_V3_SCHEMA_VERSION,
+                signalType = entity.signalType,
+                surfaceScope = safeScope,
+                sourceSurface = entity.sourceSurface.ifBlank { safeScope.lowercase() },
+                entryPoint = optNonBlank("entryPoint").orEmpty(),
+                sessionId = optNonBlank("sessionId").orEmpty(),
+                sequenceNumber = optLongNullable("sequenceNumber"),
+                targetKey = entity.targetKey,
+                searchQuery = if (includeSearchQueries) optNonBlank("searchQuery") else null,
+                searchPosition = optLongNullable("searchPosition")?.toInt(),
+                searchFilters = filterMap,
+                recommendationId = optNonBlank("recommendationId"),
+                strategy = optNonBlank("strategy"),
+                railId = optNonBlank("railId") ?: optNonBlank("rail"),
+                topics = topics,
+                isMediaCue = entity.isMediaCue,
+                strength = abs(entity.strength).coerceIn(0.0, 10.0),
+                actualWatchDurationMs = optLongNullable("actualWatchDurationMs"),
+                positionMs = optLongNullable("posMs") ?: optLongNullable("positionMs"),
+                durationMs = optLongNullable("durMs") ?: optLongNullable("durationMs"),
+                createdAtMs = entity.createdAtMs,
+                deviceId = deviceId,
+                metadata = metaMap
+            )
+        }
+    }
+}
+
+data class RejectedEventV3Dto(
+    val eventId: String,
+    val reason: String
+)
+
+data class IngestBatchResultV3Dto(
+    val schemaVersion: Int = EI_V3_SCHEMA_VERSION,
+    val scopeKey: String = "",
+    val consentActive: Boolean = true,
+    val acceptedIds: List<String> = emptyList(),
+    val deduplicatedIds: List<String> = emptyList(),
+    val rejectedEvents: List<RejectedEventV3Dto> = emptyList(),
+    val acceptedCount: Int = 0,
+    val deduplicatedCount: Int = 0,
+    val rejectedCount: Int = 0,
+    val profileDirty: Boolean = false,
+    val snapshotDirty: Boolean = false,
+    val dirtySignalCount: Int = 0,
+    val refreshRecommended: Boolean = false
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): IngestBatchResultV3Dto {
+            fun strList(key: String): List<String> {
+                val arr = obj.optJSONArray(key) ?: return emptyList()
+                return buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i, "").trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }
+            }
+            val rejected = buildList {
+                val rArr = obj.optJSONArray("rejectedEvents")
+                if (rArr != null) {
+                    for (i in 0 until rArr.length()) {
+                        val ro = rArr.optJSONObject(i) ?: continue
+                        val eid = ro.optString("eventId", "").trim()
+                        if (eid.isNotEmpty()) {
+                            add(RejectedEventV3Dto(eid, ro.optString("reason", "rejected")))
+                        }
+                    }
+                }
+            }
+            return IngestBatchResultV3Dto(
+                schemaVersion = obj.optInt("schemaVersion", EI_V3_SCHEMA_VERSION),
+                scopeKey = obj.optString("scopeKey", ""),
+                consentActive = obj.optBoolean("consentActive", true),
+                acceptedIds = strList("acceptedIds"),
+                deduplicatedIds = strList("deduplicatedIds"),
+                rejectedEvents = rejected,
+                acceptedCount = obj.optInt("acceptedCount", 0),
+                deduplicatedCount = obj.optInt("deduplicatedCount", 0),
+                rejectedCount = obj.optInt("rejectedCount", rejected.size),
+                profileDirty = obj.optBoolean("profileDirty", false),
+                snapshotDirty = obj.optBoolean("snapshotDirty", false),
+                dirtySignalCount = obj.optInt("dirtySignalCount", 0),
+                refreshRecommended = obj.optBoolean("refreshRecommended", false)
+            )
+        }
+    }
+}
+
+data class UserUnderstandingProfileV3Dto(
+    val schemaVersion: Int = EI_V3_SCHEMA_VERSION,
+    val scopeKey: String = "",
+    val profileVersion: Int = 1,
+    val modelVersion: String = "deterministic-v3",
+    val synthesizedByModel: String = "",
+    val fallbackUsed: Boolean = false,
+    val consentActive: Boolean = true,
+    val summaryNarrative: String = "",
+    val explorationAppetite: Double = 0.5,
+    val confidence: Double = 0.35,
+    val longTermInterests: Map<String, Double> = emptyMap(),
+    val recentInterests: Map<String, Double> = emptyMap(),
+    val explicitPreferences: Map<String, Double> = emptyMap(),
+    val negativePreferences: Map<String, Double> = emptyMap(),
+    val dirty: Boolean = false,
+    val totalSignalsProcessed: Int = 0,
+    val lastSynthesizedAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+    val rawJson: String = "{}"
+) {
+    companion object {
+        private fun parseDoubleMap(obj: JSONObject?): Map<String, Double> {
+            if (obj == null) return emptyMap()
+            val out = linkedMapOf<String, Double>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optDouble(k, Double.NaN)
+                if (k.isNotBlank() && !v.isNaN()) out[k] = v
+            }
+            return out
+        }
+
+        fun fromJson(obj: JSONObject): UserUnderstandingProfileV3Dto =
+            UserUnderstandingProfileV3Dto(
+                schemaVersion = obj.optInt("schemaVersion", EI_V3_SCHEMA_VERSION),
+                scopeKey = obj.optString("scopeKey", ""),
+                profileVersion = obj.optInt("profileVersion", 1),
+                modelVersion = obj.optString("modelVersion", "deterministic-v3"),
+                synthesizedByModel = obj.optString("synthesizedByModel", ""),
+                fallbackUsed = obj.optBoolean("fallbackUsed", false),
+                consentActive = obj.optBoolean("consentActive", true),
+                summaryNarrative = obj.optString("summaryNarrative", ""),
+                explorationAppetite = obj.optDouble("explorationAppetite", 0.5).coerceIn(0.0, 1.0),
+                confidence = obj.optDouble("confidence", 0.35).coerceIn(0.0, 1.0),
+                longTermInterests = parseDoubleMap(obj.optJSONObject("longTermInterests")),
+                recentInterests = parseDoubleMap(obj.optJSONObject("recentInterests")),
+                explicitPreferences = parseDoubleMap(obj.optJSONObject("explicitPreferences")),
+                negativePreferences = parseDoubleMap(obj.optJSONObject("negativePreferences")),
+                dirty = obj.optBoolean("dirty", false),
+                totalSignalsProcessed = obj.optInt("totalSignalsProcessed", 0),
+                lastSynthesizedAtMs = obj.optLong("lastSynthesizedAtMs", 0L),
+                updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                rawJson = obj.toString()
+            )
+    }
+}
+
+data class UnderstandingResponseV3Dto(
+    val schemaVersion: Int = EI_V3_SCHEMA_VERSION,
+    val scopeKey: String = "",
+    val consentActive: Boolean = true,
+    val exists: Boolean = false,
+    val synthesizedWithCloudModel: Boolean = false,
+    val refreshStatus: String = "OK",
+    val profile: UserUnderstandingProfileV3Dto? = null
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): UnderstandingResponseV3Dto = UnderstandingResponseV3Dto(
+            schemaVersion = obj.optInt("schemaVersion", EI_V3_SCHEMA_VERSION),
+            scopeKey = obj.optString("scopeKey", ""),
+            consentActive = obj.optBoolean("consentActive", true),
+            exists = obj.optBoolean("exists", false),
+            synthesizedWithCloudModel = obj.optBoolean("synthesizedWithCloudModel", false),
+            refreshStatus = obj.optString("refreshStatus", "OK"),
+            profile = obj.optJSONObject("profile")?.let { UserUnderstandingProfileV3Dto.fromJson(it) }
+        )
+    }
+}
+
+data class HomepageRailItemV3Dto(
+    val mediaKey: String,
+    val canonicalId: String = "",
+    val titleId: String = "",
+    val kind: String = "movie",
+    val title: String = "",
+    val posterUrl: String = "",
+    val releaseDate: String = "",
+    val genres: List<String> = emptyList(),
+    val imdbRating: Double? = null,
+    val confidence: Double = 0.6,
+    val recommendationId: String = "",
+    val reason: String = "",
+    val matchedThemes: List<String> = emptyList()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("mediaKey", mediaKey)
+        put("canonicalId", canonicalId)
+        put("titleId", titleId)
+        put("kind", kind)
+        put("title", title)
+        put("posterUrl", posterUrl)
+        put("releaseDate", releaseDate)
+        put("genres", JSONArray(genres))
+        imdbRating?.let { put("imdbRating", it) }
+        put("confidence", confidence)
+        put("recommendationId", recommendationId)
+        put("reason", reason)
+        put("matchedThemes", JSONArray(matchedThemes))
+    }
+
+    fun toSummary(defaultProviderId: String = "moviebox"): MovieTitleSummary {
+        val parts = mediaKey.split(":", limit = 2)
+        val provider = if (parts.size == 2 && parts[0].isNotBlank()) parts[0] else defaultProviderId
+        val resolvedTitleId = titleId.ifBlank { if (parts.size == 2) parts[1] else mediaKey }
+        val resolvedKind = com.laterbox.app.movies.domain.model.MediaKind.fromWire(kind)
+        val parsedYear = releaseDate.take(4).toIntOrNull()
+        return MovieTitleSummary(
+            id = resolvedTitleId,
+            providerId = provider,
+            kind = resolvedKind,
+            title = title.ifBlank { resolvedTitleId },
+            releaseYear = parsedYear,
+            rating = imdbRating,
+            posterUrl = posterUrl.takeIf { it.isNotBlank() },
+            genres = genres,
+            canonicalId = canonicalId.takeIf { it.isNotBlank() } ?: mediaKey,
+            releaseDate = releaseDate.takeIf { it.isNotBlank() }
+        )
+    }
+
+    companion object {
+        private fun parseStrArr(arr: JSONArray?): List<String> {
+            if (arr == null) return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "").trim().takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+        }
+
+        fun fromJson(obj: JSONObject): HomepageRailItemV3Dto? {
+            val mk = obj.optString("mediaKey", "").trim()
+            if (mk.isEmpty()) return null
+            val ratingVal = if (obj.has("imdbRating") && !obj.isNull("imdbRating")) {
+                obj.optDouble("imdbRating", Double.NaN).takeIf { !it.isNaN() && it >= 0.0 }
+            } else null
+            return HomepageRailItemV3Dto(
+                mediaKey = mk,
+                canonicalId = obj.optString("canonicalId", ""),
+                titleId = obj.optString("titleId", ""),
+                kind = obj.optString("kind", "movie"),
+                title = obj.optString("title", ""),
+                posterUrl = obj.optString("posterUrl", ""),
+                releaseDate = obj.optString("releaseDate", ""),
+                genres = parseStrArr(obj.optJSONArray("genres")),
+                imdbRating = ratingVal,
+                confidence = obj.optDouble("confidence", 0.6).coerceIn(0.0, 1.0),
+                recommendationId = obj.optString("recommendationId", ""),
+                reason = obj.optString("reason", ""),
+                matchedThemes = parseStrArr(obj.optJSONArray("matchedThemes"))
+            )
+        }
+    }
+}
+
+data class HomepageRailV3Dto(
+    val id: String,
+    val title: String,
+    val strategy: String = "personalized_discovery",
+    val priority: Int = 0,
+    val maxItems: Int = 14,
+    val recommendationId: String = "",
+    val reasoning: String = "",
+    val anchorMediaKey: String? = null,
+    val items: List<HomepageRailItemV3Dto> = emptyList()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("strategy", strategy)
+        put("priority", priority)
+        put("maxItems", maxItems)
+        put("recommendationId", recommendationId)
+        put("reasoning", reasoning)
+        anchorMediaKey?.takeIf { it.isNotBlank() }?.let { put("anchorMediaKey", it) }
+        put("items", JSONArray().apply { items.forEach { put(it.toJson()) } })
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): HomepageRailV3Dto? {
+            val id = obj.optString("id", "").trim()
+            val title = obj.optString("title", "").trim()
+            if (id.isEmpty() || title.isEmpty()) return null
+            val arr = obj.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { HomepageRailItemV3Dto.fromJson(it) }?.let(::add)
+                }
+            }
+            return HomepageRailV3Dto(
+                id = id,
+                title = title,
+                strategy = obj.optString("strategy", "personalized_discovery"),
+                priority = obj.optInt("priority", 0),
+                maxItems = obj.optInt("maxItems", 14).coerceIn(1, 50),
+                recommendationId = obj.optString("recommendationId", ""),
+                reasoning = obj.optString("reasoning", ""),
+                anchorMediaKey = obj.optString("anchorMediaKey", "").trim().takeIf { it.isNotEmpty() },
+                items = items
+            )
+        }
+    }
+}
+
+data class HomepageCompositionV3Dto(
+    val schemaVersion: Int = EI_V3_SCHEMA_VERSION,
+    val version: Int = EI_V3_SCHEMA_VERSION,
+    val snapshotId: String,
+    val scopeKey: String = "",
+    val generatedAtMs: Long = 0L,
+    val expiresAtMs: Long = 0L,
+    val staleUntilMs: Long = 0L,
+    val profileVersion: Int = 0,
+    val sessionContextVersion: String = "",
+    val consentActive: Boolean = true,
+    val personalized: Boolean = false,
+    val refreshStatus: String = "FRESH",
+    val usedCloudModel: Boolean = false,
+    val usedDecision1: Boolean = false,
+    val modelUsed: String = "",
+    val fallbackUsed: Boolean = false,
+    val catalogSource: String = "cloud_catalog",
+    val rails: List<HomepageRailV3Dto> = emptyList(),
+    val surpriseMe: HomepageRailItemV3Dto? = null
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("schemaVersion", schemaVersion)
+        put("version", version)
+        put("snapshotId", snapshotId)
+        put("scopeKey", scopeKey)
+        put("generatedAtMs", generatedAtMs)
+        put("expiresAtMs", expiresAtMs)
+        put("staleUntilMs", staleUntilMs)
+        put("profileVersion", profileVersion)
+        put("sessionContextVersion", sessionContextVersion)
+        put("consentActive", consentActive)
+        put("personalized", personalized)
+        put("refreshStatus", refreshStatus)
+        put("usedCloudModel", usedCloudModel)
+        put("usedDecision1", usedDecision1)
+        put("modelUsed", modelUsed)
+        put("fallbackUsed", fallbackUsed)
+        put("catalogSource", catalogSource)
+        put("rails", JSONArray().apply { rails.forEach { put(it.toJson()) } })
+        surpriseMe?.let { put("surpriseMe", it.toJson()) }
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): HomepageCompositionV3Dto? {
+            val snapId = obj.optString("snapshotId", "").trim()
+            if (snapId.isEmpty()) return null
+            val railsArr = obj.optJSONArray("rails") ?: JSONArray()
+            val rails = buildList {
+                for (i in 0 until railsArr.length()) {
+                    railsArr.optJSONObject(i)?.let { HomepageRailV3Dto.fromJson(it) }?.let(::add)
+                }
+            }
+            return HomepageCompositionV3Dto(
+                schemaVersion = obj.optInt("schemaVersion", EI_V3_SCHEMA_VERSION),
+                version = obj.optInt("version", EI_V3_SCHEMA_VERSION),
+                snapshotId = snapId,
+                scopeKey = obj.optString("scopeKey", ""),
+                generatedAtMs = obj.optLong("generatedAtMs", 0L),
+                expiresAtMs = obj.optLong("expiresAtMs", 0L),
+                staleUntilMs = obj.optLong("staleUntilMs", 0L),
+                profileVersion = obj.optInt("profileVersion", 0),
+                sessionContextVersion = obj.optString("sessionContextVersion", ""),
+                consentActive = obj.optBoolean("consentActive", true),
+                personalized = obj.optBoolean("personalized", false),
+                refreshStatus = obj.optString("refreshStatus", "FRESH"),
+                usedCloudModel = obj.optBoolean("usedCloudModel", false),
+                usedDecision1 = obj.optBoolean("usedDecision1", false),
+                modelUsed = obj.optString("modelUsed", ""),
+                fallbackUsed = obj.optBoolean("fallbackUsed", false),
+                catalogSource = obj.optString("catalogSource", "cloud_catalog"),
+                rails = rails,
+                surpriseMe = obj.optJSONObject("surpriseMe")?.let { HomepageRailItemV3Dto.fromJson(it) }
+            )
+        }
+    }
+}
+
+data class ComposeResponseV3Dto(
+    val schemaVersion: Int = EI_V3_SCHEMA_VERSION,
+    val composition: HomepageCompositionV3Dto,
+    val servedFromCache: Boolean = false,
+    val refreshTriggered: Boolean = false,
+    val leaseActive: Boolean = false
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): ComposeResponseV3Dto? {
+            val comp = obj.optJSONObject("composition")?.let { HomepageCompositionV3Dto.fromJson(it) }
+                ?: return null
+            return ComposeResponseV3Dto(
+                schemaVersion = obj.optInt("schemaVersion", EI_V3_SCHEMA_VERSION),
+                composition = comp,
+                servedFromCache = obj.optBoolean("servedFromCache", false),
+                refreshTriggered = obj.optBoolean("refreshTriggered", false),
+                leaseActive = obj.optBoolean("leaseActive", false)
+            )
+        }
+    }
+}
+
+data class FeedbackEventV3Dto(
+    val feedbackId: String = java.util.UUID.randomUUID().toString(),
+    val recommendationId: String,
+    val snapshotId: String = "",
+    val railId: String = "",
+    val strategy: String = "",
+    val mediaKey: String,
+    val action: String,
+    val positionIndex: Int? = null,
+    val visibleMs: Long? = null,
+    val watchDurationMs: Long? = null,
+    val completed: Boolean = false,
+    val genres: List<String> = emptyList(),
+    val themes: List<String> = emptyList(),
+    val createdAtMs: Long = System.currentTimeMillis()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("feedbackId", feedbackId)
+        put("recommendationId", recommendationId.ifBlank { "rec_default" })
+        put("snapshotId", snapshotId.take(128))
+        put("railId", railId.take(64))
+        put("strategy", strategy.take(64))
+        put("mediaKey", mediaKey.take(160))
+        put("action", action)
+        positionIndex?.let { put("positionIndex", it.coerceIn(0, 200)) }
+        visibleMs?.let { put("visibleMs", it.coerceIn(0L, 3_600_000L)) }
+        watchDurationMs?.let { put("watchDurationMs", it.coerceIn(0L, 86_400_000L)) }
+        put("completed", completed)
+        put("genres", JSONArray(genres.take(12)))
+        put("themes", JSONArray(themes.take(12)))
+        put("createdAtMs", createdAtMs.coerceAtLeast(0L))
+    }
+}
+
+data class FeedbackBatchResultV3Dto(
+    val schemaVersion: Int = EI_V3_SCHEMA_VERSION,
+    val scopeKey: String = "",
+    val acceptedIds: List<String> = emptyList(),
+    val deduplicatedIds: List<String> = emptyList(),
+    val acceptedCount: Int = 0,
+    val deduplicatedCount: Int = 0,
+    val profileDirty: Boolean = false
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): FeedbackBatchResultV3Dto {
+            fun strList(key: String): List<String> {
+                val arr = obj.optJSONArray(key) ?: return emptyList()
+                return buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i, "").trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }
+            }
+            return FeedbackBatchResultV3Dto(
+                schemaVersion = obj.optInt("schemaVersion", EI_V3_SCHEMA_VERSION),
+                scopeKey = obj.optString("scopeKey", ""),
+                acceptedIds = strList("acceptedIds"),
+                deduplicatedIds = strList("deduplicatedIds"),
+                acceptedCount = obj.optInt("acceptedCount", 0),
+                deduplicatedCount = obj.optInt("deduplicatedCount", 0),
+                profileDirty = obj.optBoolean("profileDirty", false)
+            )
+        }
+    }
+}
+

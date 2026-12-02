@@ -42,6 +42,9 @@ class LaterboxAnalyticsOptOutTest {
 
     @After
     fun tearDown() {
+        runBlocking {
+            ApplicationProvider.getApplicationContext<Context>().userDataStore.edit { it.clear() }
+        }
         server.shutdown()
     }
 

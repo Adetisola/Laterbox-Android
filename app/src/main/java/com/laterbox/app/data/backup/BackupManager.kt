@@ -171,7 +171,9 @@ class BackupManager(
             val personalizationPrefs = userPreferencesRepository?.let { repo ->
                 val prefs = repo.userPreferencesFlow.first()
                 BackupPersonalizationPreferences(
-                    assistantPersonalContextEnabled = prefs.assistantPersonalContextEnabled
+                    assistantPersonalContextEnabled = prefs.assistantPersonalContextEnabled,
+                    cloudPersonalizationConsent = prefs.cloudPersonalizationConsent,
+                    cloudPersonalizationExplicitlySet = prefs.cloudPersonalizationExplicitlySet
                 )
             }
 
@@ -501,9 +503,21 @@ class BackupManager(
                 restoredWatchlistCount++
             }
 
-            // 8. Restore Assistant Taste Sharing Preference (EI itself is always-on)
+            // 8. Restore Assistant & Cloud Personalization Preferences (never override an existing local explicit opt-out with true)
             backup.personalizationPreferences?.let { pPrefs ->
-                userPreferencesRepository?.setAssistantPersonalContextEnabled(pPrefs.assistantPersonalContextEnabled)
+                userPreferencesRepository?.let { repo ->
+                    repo.setAssistantPersonalContextEnabled(pPrefs.assistantPersonalContextEnabled)
+                    val current = repo.userPreferencesFlow.first()
+                    val localExplicitOptOut = current.cloudPersonalizationExplicitlySet && !current.cloudPersonalizationConsent
+                    if (!localExplicitOptOut && pPrefs.cloudPersonalizationExplicitlySet) {
+                        repo.setCloudPersonalizationConsent(
+                            enabled = pPrefs.cloudPersonalizationConsent,
+                            explicitlySet = true
+                        )
+                    } else if (!localExplicitOptOut && !pPrefs.cloudPersonalizationConsent) {
+                        repo.setCloudPersonalizationConsent(enabled = false, explicitlySet = true)
+                    }
+                }
             }
 
             Result.success(
@@ -761,6 +775,8 @@ class BackupManager(
         backup.personalizationPreferences?.let { pPrefs ->
             val pObj = JSONObject()
             pObj.put("assistantPersonalContextEnabled", pPrefs.assistantPersonalContextEnabled)
+            pObj.put("cloudPersonalizationConsent", pPrefs.cloudPersonalizationConsent)
+            pObj.put("cloudPersonalizationExplicitlySet", pPrefs.cloudPersonalizationExplicitlySet)
             root.put("personalizationPreferences", pObj)
         }
 
@@ -972,7 +988,9 @@ class BackupManager(
 
         val personalizationPrefs = root.optJSONObject("personalizationPreferences")?.let { pObj ->
             BackupPersonalizationPreferences(
-                assistantPersonalContextEnabled = pObj.optBoolean("assistantPersonalContextEnabled", false)
+                assistantPersonalContextEnabled = pObj.optBoolean("assistantPersonalContextEnabled", false),
+                cloudPersonalizationConsent = pObj.optBoolean("cloudPersonalizationConsent", true),
+                cloudPersonalizationExplicitlySet = pObj.optBoolean("cloudPersonalizationExplicitlySet", false)
             )
         }
 

@@ -67,7 +67,10 @@ class EiSyncReliabilityTest {
         db = Room.inMemoryDatabaseBuilder(context, LaterboxDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        prefsRepo = UserPreferencesRepository(context)
+        val dataStore = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(
+            produceFile = { java.io.File(context.cacheDir, "ei_sync_rel_${System.nanoTime()}.preferences_pb") }
+        )
+        prefsRepo = UserPreferencesRepository(context, dataStore)
         runBlocking {
             prefsRepo.clearSignedInAccount()
             prefsRepo.setUserName("")

@@ -74,6 +74,7 @@ fun SettingsScreen(
     onSyncAccountNow: () -> Unit = {},
     onSignOutAccount: () -> Unit = {},
     onDeleteCloudData: () -> Unit = {},
+    onCloudPersonalizationConsentChange: (Boolean) -> Unit = {},
     onClearAccountMessages: () -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
@@ -245,6 +246,10 @@ fun SettingsScreen(
                 localMetrics = localMetrics,
                 onResetActivityCounters = onResetActivityCounters,
                 onResetAnalyticsInstallId = onResetAnalyticsInstallId,
+                preferences = preferences,
+                onCloudPersonalizationConsentChange = onCloudPersonalizationConsentChange,
+                onDeleteCloudPersonalizationData = { showDeleteCloudConfirm = true },
+                isDeletingCloudData = isAccountBusy,
             )
 
             Spacer(modifier = Modifier.navigationBarsPadding().height(40.dp))

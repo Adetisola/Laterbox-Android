@@ -123,26 +123,36 @@ class ExperienceIntelligenceEngineTest {
     )
 
     @Test
-    fun localOnlyMilestones_areNotQueuedForCloudSync_andNoisyEventsAreThrottled() = runTest {
+    fun behavioralMilestones_queueForCloudWhenConsented_andStayLocalOnlyWhenOptedOut() = runTest {
         val sample = movie("m1", "Shadow Play", listOf("Crime"), "A detective investigates a corrupt syndicate.")
 
+        // 1. Default cloudPersonalizationConsent=true queues rich behavioral milestones for /ei/v3/ingest
         signalLogger.logTitleSelected(sample)
         signalLogger.logPlaybackMilestoneLocal(sample, ExperienceSignalType.PLAYBACK_SEEKED, positionMs = 10_000L, durationMs = 120_000L)
         fakeNowMs += 500L
-        // Rapid burst within 3s cooldown should be throttled
+        // Rapid burst within 3s cooldown should still be throttled
         signalLogger.logPlaybackMilestoneLocal(sample, ExperienceSignalType.PLAYBACK_SEEKED, positionMs = 20_000L, durationMs = 120_000L)
         signalLogger.logPlaybackMilestoneLocal(sample, ExperienceSignalType.STORY_COMPLETED, positionMs = 115_000L, durationMs = 120_000L)
         signalLogger.logCollectionCreated(collectionId = 42L)
 
-        // None of the local-only milestones should wake cloud EI sync!
-        assertEquals(0, syncTriggers)
+        assertEquals(4, syncTriggers)
         val pendingForCloud = db.intelligenceDao().getPendingSignalsForSync(50)
-        assertTrue(pendingForCloud.isEmpty())
-
-        val allSignals = db.intelligenceDao().getRecentSignalsSnapshot(50)
         // 1 TITLE_SELECTED + 1 throttled PLAYBACK_SEEKED + 1 STORY_COMPLETED + 1 COLLECTION_CREATED = 4
-        assertEquals(4, allSignals.size)
-        assertTrue(allSignals.all { it.syncState == "LOCAL_ONLY" })
+        assertEquals(4, pendingForCloud.size)
+        assertTrue(pendingForCloud.all { it.syncState == "PENDING" })
+
+        // 2. Withdrawing consent keeps new milestones strictly LOCAL_ONLY and never wakes cloud sync
+        prefsRepo.setCloudPersonalizationConsent(enabled = false, explicitlySet = true)
+        db.intelligenceDao().cancelPendingCloudSignals("consent_withdrawn")
+        assertTrue(db.intelligenceDao().getPendingSignalsForSync(50).isEmpty())
+
+        fakeNowMs += 10_000L
+        signalLogger.logTitleSelected(sample)
+        signalLogger.logPlaybackMilestoneLocal(sample, ExperienceSignalType.PLAYBACK_SEEKED, positionMs = 30_000L, durationMs = 120_000L)
+        assertEquals(4, syncTriggers)
+        assertTrue(db.intelligenceDao().getPendingSignalsForSync(50).isEmpty())
+        val allSignals = db.intelligenceDao().getRecentSignalsSnapshot(50)
+        assertEquals(2, allSignals.count { it.syncState == "LOCAL_ONLY" })
     }
 
     @Test

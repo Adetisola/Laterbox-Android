@@ -349,5 +349,68 @@ class HomepageComposer(
             }
             return result.distinctBy { it.railId ?: it.key }
         }
+
+        /**
+         * Lightweight EI 3.0 presentation adapter: converts a validated cloud
+         * [HomepageCompositionV3Dto] into deduplicated, non-empty homepage sections while keeping
+         * deterministic [HomepageComposer.compose] purely as offline / cold-start / fallback.
+         */
+        fun composeFromCloud(
+            composition: com.laterbox.app.intelligence.HomepageCompositionV3Dto,
+            heroVisible: Boolean = true
+        ): HomepageCompositionPlan {
+            val sections = mutableListOf<ComposedHomepageSection>()
+            if (heroVisible) {
+                sections.add(
+                    ComposedHomepageSection(
+                        type = HomepageSectionType.HERO_SPOTLIGHT,
+                        priorityScore = 1.00,
+                        reason = "Spotlight always pinned first",
+                        isVisible = true
+                    )
+                )
+            }
+            val seenTypes = mutableSetOf<HomepageSectionType>()
+            composition.rails
+                .filter { it.items.isNotEmpty() }
+                .sortedBy { it.priority }
+                .forEachIndexed { idx, rail ->
+                    val type = when (rail.strategy.lowercase()) {
+                        "picked_for_you", "session_recommendations" -> HomepageSectionType.PICKED_FOR_YOU
+                        "because_you_enjoyed", "franchise_discovery" -> HomepageSectionType.BECAUSE_YOU_ENJOYED
+                        "discover_something_new", "explore_different_genre" -> HomepageSectionType.RECOMMENDED_DISCOVERIES
+                        "new_episodes" -> HomepageSectionType.NEW_EPISODES
+                        "trending_in_interests", "similar_themes", "hidden_gems", "personalized_discovery" ->
+                            HomepageSectionType.POPULAR_IN_YOUR_INTERESTS
+                        else -> null
+                    }
+                    if (type != null && seenTypes.add(type)) {
+                        sections.add(
+                            ComposedHomepageSection(
+                                type = type,
+                                priorityScore = (0.95 - (idx * 0.05)).coerceAtLeast(0.1),
+                                reason = rail.reasoning.ifBlank { rail.title },
+                                isVisible = true
+                            )
+                        )
+                    }
+                }
+            if (composition.surpriseMe != null) {
+                sections.add(
+                    ComposedHomepageSection(
+                        type = HomepageSectionType.SURPRISE_ME,
+                        priorityScore = 0.72,
+                        reason = composition.surpriseMe.reason.ifBlank { "Cloud curated surprise pick" },
+                        isVisible = true
+                    )
+                )
+            }
+            return HomepageCompositionPlan(
+                sessionId = composition.sessionContextVersion.ifBlank { composition.snapshotId },
+                isColdStart = !composition.personalized,
+                sections = sections.distinctBy { it.type },
+                composedAtMs = composition.generatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+        }
     }
 }

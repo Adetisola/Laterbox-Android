@@ -253,6 +253,12 @@ interface IntelligenceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCachedRecommendation(entry: CachedRecommendationEntity)
 
+    @Query("UPDATE intelligence_signals SET sync_state = 'CANCELLED', last_sync_error = :reason WHERE sync_state IN ('PENDING', 'FAILED')")
+    suspend fun cancelPendingCloudSignals(reason: String = "consent_withdrawn")
+
+    @Query("DELETE FROM ei_cached_recommendations WHERE cache_key = :cacheKey")
+    suspend fun deleteCachedRecommendation(cacheKey: String)
+
     @Query("DELETE FROM ei_cached_recommendations WHERE account_scope = :accountScope")
     suspend fun deleteCachedRecommendationsForScope(accountScope: String)
 

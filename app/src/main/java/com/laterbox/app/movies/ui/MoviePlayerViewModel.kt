@@ -314,6 +314,15 @@ class MoviePlayerViewModel(
                             errorMessage = null
                         )
                     }
+                    if (summary != null && defaultSource?.isOfflineLocal == true) {
+                        viewModelScope.launch {
+                            intelligenceSignalLogger?.logOfflinePlaybackStarted(
+                                summary = summary,
+                                seasonNumber = seasonNumber,
+                                episodeNumber = episodeNumber
+                            )
+                        }
+                    }
                     return@launch
                 }
             }
@@ -443,6 +452,25 @@ class MoviePlayerViewModel(
                                     fallbackDubLabel = fallbackDub,
                                     playbackNoticeMessage = fallbackDub?.let { label -> "Playing $label version" }
                                 )
+                            }
+                            if (summary != null) {
+                                viewModelScope.launch {
+                                    if (defaultSource?.isOfflineLocal == true) {
+                                        intelligenceSignalLogger?.logOfflinePlaybackStarted(
+                                            summary = summary,
+                                            seasonNumber = seasonNumber,
+                                            episodeNumber = episodeNumber
+                                        )
+                                    } else {
+                                        intelligenceSignalLogger?.logPlaybackMilestoneLocal(
+                                            summary = summary,
+                                            signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_PREPARED,
+                                            positionMs = resolution.startPositionMs,
+                                            seasonNumber = seasonNumber,
+                                            episodeNumber = episodeNumber
+                                        )
+                                    }
+                                }
                             }
                         }
                         is PlaybackResolution.Unavailable -> {
@@ -884,6 +912,17 @@ class MoviePlayerViewModel(
     fun playNextEpisode() {
         val currentState = _uiState.value
         val (nextSeason, nextEpisode) = currentState.nextEpisodeTarget ?: return
+        val summary = currentState.summary
+        if (summary != null) {
+            viewModelScope.launch {
+                intelligenceSignalLogger?.logPlaybackMilestoneLocal(
+                    summary = summary,
+                    signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.AUTOPLAY_ACCEPTED,
+                    seasonNumber = nextSeason,
+                    episodeNumber = nextEpisode
+                )
+            }
+        }
         val providerId = currentState.summary?.providerId ?: activeProviderId
         val titleId = currentState.activeTitleId.ifBlank { currentState.summary?.id.orEmpty() }
         if (providerId.isBlank() || titleId.isBlank()) return
@@ -894,6 +933,36 @@ class MoviePlayerViewModel(
             episodeNumber = nextEpisode,
             forceReload = true
         )
+    }
+
+    fun logAutoplayRejected() {
+        val currentState = _uiState.value
+        val summary = currentState.summary ?: return
+        val (nextSeason, nextEpisode) = currentState.nextEpisodeTarget ?: return
+        viewModelScope.launch {
+            intelligenceSignalLogger?.logPlaybackMilestoneLocal(
+                summary = summary,
+                signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.AUTOPLAY_REJECTED,
+                seasonNumber = nextSeason,
+                episodeNumber = nextEpisode
+            )
+        }
+    }
+
+    fun logSegmentSkipped(segmentType: String, fromMs: Long, toMs: Long, autoSeek: Boolean) {
+        val currentState = _uiState.value
+        val summary = currentState.summary ?: return
+        viewModelScope.launch {
+            intelligenceSignalLogger?.logSegmentSkipped(
+                summary = summary,
+                segmentType = segmentType,
+                fromMs = fromMs,
+                toMs = toMs,
+                autoSeek = autoSeek,
+                seasonNumber = currentState.seasonNumber,
+                episodeNumber = currentState.episodeNumber
+            )
+        }
     }
 
     fun updatePlaybackPosition(positionMs: Long) {
@@ -1070,7 +1139,8 @@ class MoviePlayerViewModel(
     }
 
     fun reportPlaybackExit(positionMs: Long, durationMs: Long) {
-        val summary = _uiState.value.summary ?: return
+        val state = _uiState.value
+        val summary = state.summary ?: return
         val clamped = positionMs.coerceAtLeast(0L)
         if (durationMs >= 600_000L &&
             clamped in 5_000L..120_000L &&
@@ -1079,6 +1149,20 @@ class MoviePlayerViewModel(
         ) {
             viewModelScope.launch {
                 runCatching { moviesRepository.logEarlyPlaybackExit(summary) }
+            }
+        } else if (durationMs > 0L &&
+            clamped >= 15_000L &&
+            (clamped.toFloat() / durationMs.toFloat()) < 0.85f
+        ) {
+            viewModelScope.launch {
+                intelligenceSignalLogger?.logPlaybackMilestoneLocal(
+                    summary = summary,
+                    signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_ABANDONED,
+                    positionMs = clamped,
+                    durationMs = durationMs,
+                    seasonNumber = state.seasonNumber,
+                    episodeNumber = state.episodeNumber
+                )
             }
         }
     }

@@ -80,6 +80,8 @@ fun RemindersAiSettingsScreen(
     modifier: Modifier = Modifier,
     onAssistantEnabledChange: (Boolean) -> Unit = {},
     onAssistantPersonalContextEnabledChange: (Boolean) -> Unit = {},
+    onCloudPersonalizationConsentChange: (Boolean) -> Unit = {},
+    onDeleteCloudPersonalizationData: (() -> Unit)? = null,
     onResetAiDisclosureConsent: () -> Unit = {},
     onSmartNotificationsExtractionFailureChange: (Boolean) -> Unit = {},
     onSmartNotificationsDownloadFailureChange: (Boolean) -> Unit = {},
@@ -586,6 +588,46 @@ fun RemindersAiSettingsScreen(
                                 checkedThumbColor = colors.surfaceElevated,
                                 checkedTrackColor = colors.accentPrimary
                             )
+                        )
+                    }
+
+                    SettingsDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = spacing.sm)) {
+                            Text(
+                                text = "Cloud Personalization (Gemini Discovery)",
+                                style = typography.uiMedium,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = "Enables cloud taste modeling and homepage discovery across your Movies & Library activity and searches. Disable anytime to use local fallback only.",
+                                style = typography.bodySecondary.copy(fontSize = 12.sp),
+                                color = colors.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = preferences.cloudPersonalizationConsent,
+                            onCheckedChange = onCloudPersonalizationConsentChange,
+                            modifier = Modifier.testTag("reminders_ai_cloud_personalization_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.surfaceElevated,
+                                checkedTrackColor = colors.accentPrimary
+                            )
+                        )
+                    }
+
+                    if (onDeleteCloudPersonalizationData != null) {
+                        LaterboxSecondaryButton(
+                            text = "Delete Cloud Personalization Data",
+                            onClick = onDeleteCloudPersonalizationData,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("reminders_ai_delete_cloud_data_button")
                         )
                     }
                 }

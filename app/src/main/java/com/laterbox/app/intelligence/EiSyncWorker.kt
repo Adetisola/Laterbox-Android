@@ -23,8 +23,15 @@ class EiSyncWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? LaterboxApplication ?: return Result.success()
+        val refreshComposition = inputData.getBoolean(KEY_REFRESH_COMPOSITION, false)
         val syncResult = try {
-            app.container.eiSyncCoordinator.runBackgroundSync()
+            val base = app.container.eiSyncCoordinator.runBackgroundSync()
+            if (base.isSuccess && refreshComposition) {
+                app.container.eiSyncCoordinator.refreshCloudIntelligenceSnapshot(forceCompositionRefresh = true)
+                    .map { }
+            } else {
+                base
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -38,6 +45,8 @@ class EiSyncWorker(
         private const val TAG = "EiSyncWorker"
         private const val PERIODIC_WORK_NAME = "laterbox_ei_periodic_sync"
         private const val SOON_WORK_NAME = "laterbox_ei_soon_sync"
+        private const val REFRESH_WORK_NAME = "laterbox_ei_v3_refresh"
+        private const val KEY_REFRESH_COMPOSITION = "refresh_composition_v3"
         private const val MAX_ATTEMPTS = 3
 
         internal fun decideWorkerResult(syncResult: kotlin.Result<Unit>, runAttemptCount: Int): Result {
@@ -58,6 +67,7 @@ class EiSyncWorker(
                 val req = PeriodicWorkRequestBuilder<EiSyncWorker>(6, TimeUnit.HOURS)
                     .setConstraints(constraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+                    .setInputData(androidx.work.workDataOf(KEY_REFRESH_COMPOSITION to true))
                     .build()
                 WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                     PERIODIC_WORK_NAME,
@@ -72,14 +82,35 @@ class EiSyncWorker(
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
+                val jitter = (System.currentTimeMillis() % 5L).coerceAtLeast(0L)
                 val req = OneTimeWorkRequestBuilder<EiSyncWorker>()
                     .setConstraints(constraints)
-                    .setInitialDelay(delaySeconds.coerceIn(0L, 120L), TimeUnit.SECONDS)
+                    .setInitialDelay((delaySeconds + jitter).coerceIn(0L, 120L), TimeUnit.SECONDS)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 2, TimeUnit.MINUTES)
                     .build()
                 WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                     SOON_WORK_NAME,
-                    ExistingWorkPolicy.REPLACE,
+                    ExistingWorkPolicy.KEEP,
+                    req
+                )
+            }
+        }
+
+        fun enqueueCompositionRefresh(context: Context, delaySeconds: Long = 6L) {
+            runCatching {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+                val jitter = (System.currentTimeMillis() % 7L).coerceAtLeast(0L)
+                val req = OneTimeWorkRequestBuilder<EiSyncWorker>()
+                    .setConstraints(constraints)
+                    .setInitialDelay((delaySeconds + jitter).coerceIn(0L, 120L), TimeUnit.SECONDS)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 3, TimeUnit.MINUTES)
+                    .setInputData(androidx.work.workDataOf(KEY_REFRESH_COMPOSITION to true))
+                    .build()
+                WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                    REFRESH_WORK_NAME,
+                    ExistingWorkPolicy.KEEP,
                     req
                 )
             }

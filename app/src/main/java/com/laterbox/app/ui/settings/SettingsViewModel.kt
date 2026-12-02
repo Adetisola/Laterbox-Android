@@ -160,10 +160,18 @@ class SettingsViewModel(
     }
 
     fun deleteCloudEiData() {
-        val mgr = accountManager ?: return
+        val mgr = accountManager
+        val sync = eiSyncCoordinator
+        if (mgr == null && sync == null) return
         viewModelScope.launch {
             _accountActionBusy.value = true
-            runCatching { mgr.deleteCloudEiData() }
+            runCatching {
+                if (mgr != null) {
+                    mgr.deleteCloudEiData()
+                } else {
+                    sync?.deleteCloudPersonalizationData()
+                }
+            }
             _accountActionBusy.value = false
         }
     }
@@ -1152,6 +1160,17 @@ class SettingsViewModel(
     fun setAssistantPersonalContextEnabled(enabled: Boolean) {
         viewModelScope.launch {
             userPreferencesRepository.setAssistantPersonalContextEnabled(enabled)
+        }
+    }
+
+    fun setCloudPersonalizationConsent(enabled: Boolean) {
+        viewModelScope.launch {
+            val sync = eiSyncCoordinator
+            if (sync != null) {
+                sync.setCloudPersonalizationConsent(enabled = enabled, source = "android_settings")
+            } else {
+                userPreferencesRepository.setCloudPersonalizationConsent(enabled = enabled, explicitlySet = true)
+            }
         }
     }
 }

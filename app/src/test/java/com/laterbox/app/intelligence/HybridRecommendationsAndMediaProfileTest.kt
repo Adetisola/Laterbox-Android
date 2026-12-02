@@ -42,7 +42,10 @@ class HybridRecommendationsAndMediaProfileTest {
         db = Room.inMemoryDatabaseBuilder(context, LaterboxDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        prefsRepo = UserPreferencesRepository(context)
+        val dataStore = PreferenceDataStoreFactory.create(
+            produceFile = { File(context.cacheDir, "hybrid_rec_test_${System.nanoTime()}.preferences_pb") }
+        )
+        prefsRepo = UserPreferencesRepository(context, dataStore)
         runBlocking {
             prefsRepo.clearSignedInAccount()
             prefsRepo.setUserName("")
@@ -141,6 +144,7 @@ class HybridRecommendationsAndMediaProfileTest {
             }))
         }
 
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
@@ -188,6 +192,8 @@ class HybridRecommendationsAndMediaProfileTest {
             m1,
             MediaDetails(summary = m1, fullDescription = "Linguist communicates with visitors.")
         )
+        val reqV3Probe = server.takeRequest()
+        assertEquals("/ei/v3/compose", reqV3Probe.path)
         val reqAnalyze = server.takeRequest()
         assertEquals("/ei/v2/recommendations", reqAnalyze.path)
         val reqMedia = server.takeRequest()
@@ -230,6 +236,7 @@ class HybridRecommendationsAndMediaProfileTest {
             put("recentlyAdded", JSONArray())
         }
 
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         val pool = listOf(m1, m2)
         val initial = coordinator.fetchHybridOverlay(
@@ -272,6 +279,7 @@ class HybridRecommendationsAndMediaProfileTest {
         org.junit.Assert.assertNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
 
         // Re-fetch to capture updated fingerprint including title feedback
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         assertNotNull(coordinator.fetchHybridOverlay(pool, emptyList(), emptyList(), emptySet(), emptyMap()))
         assertNotNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
@@ -295,6 +303,7 @@ class HybridRecommendationsAndMediaProfileTest {
         org.junit.Assert.assertNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
 
         // Re-fetch with facet included
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         assertNotNull(coordinator.fetchHybridOverlay(pool, emptyList(), emptyList(), emptySet(), emptyMap()))
         assertNotNull(coordinator.getCachedOverlayIfValid(pool, emptySet(), emptyList()))
@@ -363,6 +372,7 @@ class HybridRecommendationsAndMediaProfileTest {
             }))
         }
 
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         assertNotNull(coordinator.fetchHybridOverlay(listOf(m1, m2), emptyList(), emptyList(), emptySet(), emptyMap()))
 
@@ -373,6 +383,7 @@ class HybridRecommendationsAndMediaProfileTest {
         org.junit.Assert.assertNull(
             coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), emptyList(), listOf(m2), emptyMap())
         )
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         assertNotNull(coordinator.fetchHybridOverlay(listOf(m1, m2), emptyList(), listOf(m2), emptySet(), emptyMap()))
         assertNotNull(coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), emptyList(), listOf(m2), emptyMap()))
@@ -392,6 +403,7 @@ class HybridRecommendationsAndMediaProfileTest {
         org.junit.Assert.assertNull(
             coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), listOf(wh1), listOf(m2), emptyMap())
         )
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         assertNotNull(coordinator.fetchHybridOverlay(listOf(m1, m2), listOf(wh1), listOf(m2), emptySet(), emptyMap()))
         assertNotNull(coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), listOf(wh1), listOf(m2), emptyMap()))
@@ -407,6 +419,7 @@ class HybridRecommendationsAndMediaProfileTest {
         org.junit.Assert.assertNull(
             coordinator.getCachedOverlayIfValid(listOf(m1, m2), emptySet(), listOf(wh1), listOf(m2), emptyMap())
         )
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         assertNotNull(coordinator.fetchHybridOverlay(listOf(m1, m2), listOf(wh1), listOf(m2), emptySet(), emptyMap()))
 
@@ -420,6 +433,7 @@ class HybridRecommendationsAndMediaProfileTest {
                 mapOf("moviebox:m2" to 2)
             )
         )
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         assertNotNull(
             coordinator.fetchHybridOverlay(
@@ -533,6 +547,7 @@ class HybridRecommendationsAndMediaProfileTest {
             })
         }
 
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(200).setBody(recJson.toString()))
         val overlay = coordinator.fetchHybridOverlay(
             candidatePool = listOf(m1, m2, mHidden, mDisliked),

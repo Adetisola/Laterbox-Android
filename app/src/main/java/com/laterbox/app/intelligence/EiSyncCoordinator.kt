@@ -45,7 +45,8 @@ class EiSyncCoordinator(
     private val isEiEnabled: () -> Boolean = { true },
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val maxPullPages: Int = MAX_PULL_PAGES,
-    private val maxSignalBatchesPerSync: Int = MAX_SIGNAL_BATCHES_PER_SYNC
+    private val maxSignalBatchesPerSync: Int = MAX_SIGNAL_BATCHES_PER_SYNC,
+    private val onRefreshRecommended: ((scope: String) -> Unit)? = null
 ) {
     private val syncMutex = Mutex()
 
@@ -72,7 +73,8 @@ class EiSyncCoordinator(
                         return@withLock Result.failure(signalResult.exceptionOrNull()!!)
                     }
                     // For guest sessions with no pending signals that haven't fetched a cloud profile yet
-                    if (signalResult.getOrDefault(0) == 0 &&
+                    if (prefs.cloudPersonalizationConsent &&
+                        signalResult.getOrDefault(0) == 0 &&
                         database.intelligenceDao().getCloudUserProfile(prefs.accountScope) == null &&
                         database.intelligenceDao().countSignals() > 0
                     ) {
@@ -120,16 +122,77 @@ class EiSyncCoordinator(
         }
     }
 
+    /**
+     * Updates Cloud Personalization consent locally (persisted immediately), cancels pending cloud uploads
+     * and invalidates cached snapshots on withdrawal, and synchronizes with `/ei/v3/consent` when online.
+     */
+    suspend fun setCloudPersonalizationConsent(
+        enabled: Boolean,
+        source: String = "android_settings"
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        userPreferencesRepository.setCloudPersonalizationConsent(enabled = enabled, explicitlySet = true)
+        val scope = userPreferencesRepository.userPreferencesFlow.first().accountScope
+        if (!enabled) {
+            val iDao = database.intelligenceDao()
+            iDao.cancelPendingCloudSignals("consent_withdrawn")
+            iDao.deleteCachedRecommendationsForScope(scope)
+            iDao.clearAllCachedRecommendations()
+            iDao.deleteCloudUserProfile(scope)
+        }
+        if (!isNetworkAvailable()) {
+            return@withContext Result.success(enabled)
+        }
+        eiClient.setConsentV3(
+            enabled = enabled,
+            consentSource = source,
+            invalidateSnapshot = !enabled
+        )
+    }
+
+    /**
+     * Requests complete server-side deletion via `DELETE /ei/v3/account/data` (and legacy v2 cleanup)
+     * and wipes local EI intelligence caches/signals/checkpoints.
+     */
+    suspend fun deleteCloudPersonalizationData(): Result<Boolean> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val remoteResult = eiClient.deleteAccountData()
+            if (remoteResult.isFailure) {
+                return@withLock remoteResult
+            }
+            database.withTransaction {
+                val iDao = database.intelligenceDao()
+                iDao.cancelPendingCloudSignals("account_data_deleted")
+                iDao.clearAllFacets()
+                iDao.clearAllSignals()
+                iDao.clearAllTitleFeedback()
+                iDao.clearAllDismissals()
+                iDao.clearAllCloudUserProfiles()
+                iDao.clearAllCachedRecommendations()
+                iDao.clearAllSyncCheckpoints()
+            }
+            userPreferencesRepository.setLastEiSyncAtMs(0L)
+            userPreferencesRepository.setPersonalizationBootstrapped(false)
+            Result.success(true)
+        }
+    }
+
     private suspend fun syncPendingSignalsInternal(): Result<Int> {
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
         val scope = prefs.accountScope
         val iDao = database.intelligenceDao()
+
+        if (!prefs.cloudPersonalizationConsent) {
+            iDao.cancelPendingCloudSignals("consent_withdrawn")
+            return Result.success(0)
+        }
+
         val installId = userPreferencesRepository.getOrCreateInstallId()
         val seedProfile = userUnderstandingRepository.buildSeedProfileSnapshot(scope)
 
         var totalSynced = 0
         var batchesProcessed = 0
         var latestProfile: CloudUserProfileDto? = null
+        var refreshRecommended = false
 
         while (batchesProcessed < maxSignalBatchesPerSync) {
             currentCoroutineContext().ensureActive()
@@ -137,12 +200,93 @@ class EiSyncCoordinator(
             if (pending.isEmpty()) break
 
             batchesProcessed++
-            val payloads = pending.map { EiSignalEventPayload.fromEntity(it, installId) }
-            val eventIds = payloads.map { it.eventId }
+            val v3Payloads = pending.map {
+                EiV3EventPayload.fromEntity(it, installId, includeSearchQueries = prefs.cloudPersonalizationConsent)
+            }
+            val eventIds = v3Payloads.map { it.eventId }
+            val sessionId = v3Payloads.lastOrNull()?.sessionId.orEmpty()
 
+            val v3Response = eiClient.ingestSignalsV3(
+                deviceId = installId,
+                sessionId = sessionId,
+                clientConsentState = prefs.cloudPersonalizationConsent,
+                events = v3Payloads
+            )
+
+            val v3Err = v3Response.exceptionOrNull()
+            if (v3Err == null) {
+                val res = v3Response.getOrThrow()
+                val ts = nowMs()
+                if (!res.consentActive) {
+                    userPreferencesRepository.setCloudPersonalizationConsent(enabled = false, explicitlySet = true)
+                    iDao.cancelPendingCloudSignals("server_consent_inactive")
+                    iDao.clearAllCachedRecommendations()
+                    return Result.success(totalSynced)
+                }
+
+                val explicitSyncedIds = (res.acceptedIds + res.deduplicatedIds)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val rejectedIds = res.rejectedEvents
+                    .map { it.eventId }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val syncedSet = if (explicitSyncedIds.isNotEmpty() || rejectedIds.isNotEmpty()) {
+                    explicitSyncedIds.toSet()
+                } else if (res.acceptedCount + res.deduplicatedCount >= eventIds.size) {
+                    eventIds.toSet()
+                } else {
+                    emptySet()
+                }
+                val rejectedSet = rejectedIds.toSet()
+                val syncedToMark = eventIds.filter { it in syncedSet }
+                val rejectedToMark = eventIds.filter { it in rejectedSet && it !in syncedSet }
+                val unackedToRetry = eventIds.filter { it !in syncedSet && it !in rejectedSet }
+
+                if (syncedToMark.isNotEmpty()) {
+                    iDao.markSignalsSynced(syncedToMark, ts)
+                }
+                if (rejectedToMark.isNotEmpty()) {
+                    iDao.markSignalsSyncPermanentlyFailed(rejectedToMark, "server_rejected", MAX_SIGNAL_SYNC_ATTEMPTS)
+                }
+                if (unackedToRetry.isNotEmpty()) {
+                    iDao.markSignalsSyncFailed(unackedToRetry, "unacknowledged_retry")
+                }
+
+                iDao.deleteSyncedSignalsOlderThan(ts - SYNCED_RETENTION_MS)
+                totalSynced += syncedToMark.size
+                if (res.refreshRecommended || res.snapshotDirty || res.profileDirty) {
+                    refreshRecommended = true
+                }
+                if (unackedToRetry.size == eventIds.size) {
+                    return Result.failure(IllegalStateException("Ingest returned 0 acknowledged events"))
+                }
+                if (unackedToRetry.isNotEmpty()) {
+                    break
+                }
+                continue
+            }
+
+            if (v3Err is CancellationException) throw v3Err
+            val isLegacyEndpointMissing = v3Err is EiClientHttpException && (v3Err.statusCode == 404 || v3Err.statusCode == 410)
+            if (!isLegacyEndpointMissing) {
+                val errMsg = v3Err.message?.take(120)
+                if (classifySyncFailure(v3Err) == SyncFailureKind.PERMANENT_VALIDATION) {
+                    iDao.markSignalsSyncPermanentlyFailed(eventIds, errMsg, MAX_SIGNAL_SYNC_ATTEMPTS)
+                } else {
+                    iDao.markSignalsSyncFailed(eventIds, errMsg)
+                }
+                latestProfile?.let { profile ->
+                    userUnderstandingRepository.reconcileCloudProfile(scope, profile, nowMs())
+                }
+                return Result.failure(v3Err)
+            }
+
+            // Legacy /ei/v2/signals/batch fallback only when v3 routes are unavailable (404/410)
+            val legacyPayloads = pending.map { EiSignalEventPayload.fromEntity(it, installId) }
             val response = eiClient.pushSignalBatch(
                 deviceId = installId,
-                events = payloads,
+                events = legacyPayloads,
                 refreshProfile = true,
                 seedProfile = if (batchesProcessed == 1) seedProfile else null
             )
@@ -169,13 +313,59 @@ class EiSyncCoordinator(
                 latestProfile = pickNewerProfile(latestProfile, profile)
             }
             iDao.deleteSyncedSignalsOlderThan(ts - SYNCED_RETENTION_MS)
-            totalSynced += payloads.size
+            totalSynced += legacyPayloads.size
         }
 
         latestProfile?.let { profile ->
             userUnderstandingRepository.reconcileCloudProfile(scope, profile, nowMs())
         }
+        if (refreshRecommended) {
+            runCatching { onRefreshRecommended?.invoke(scope) }
+        }
         return Result.success(totalSynced)
+    }
+
+    suspend fun refreshCloudIntelligenceSnapshot(
+        forceCompositionRefresh: Boolean = true
+    ): Result<HomepageCompositionV3Dto?> = withContext(Dispatchers.IO) {
+        if (!isEiEnabled() || !isNetworkAvailable()) return@withContext Result.success(null)
+        val prefs = userPreferencesRepository.userPreferencesFlow.first()
+        if (!prefs.cloudPersonalizationConsent) return@withContext Result.success(null)
+        val scope = prefs.accountScope
+
+        val historyDao = database.moviesDao()
+        val recentHistory = runCatching { historyDao.getWatchHistorySnapshot(limit = 80) }.getOrDefault(emptyList())
+        val watchHistoryKeys = recentHistory.map { "${it.providerId}:${it.titleId}" }.distinct().take(100)
+        val completedKeys = recentHistory
+            .filter { com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.isEntityCompleted(it) }
+            .map { "${it.providerId}:${it.titleId}" }
+            .distinct()
+            .take(100)
+
+        runCatching { eiClient.refreshUnderstandingV3(forceCloudSynthesis = false, reconstructionMode = "incremental") }
+
+        val composeRes = eiClient.composeHomepageV3(
+            surfaceKey = "movies_home",
+            refresh = forceCompositionRefresh,
+            watchHistoryKeys = watchHistoryKeys,
+            completedKeys = completedKeys
+        )
+        composeRes.map { dto ->
+            val comp = dto.composition
+            if (comp.personalized && comp.rails.isNotEmpty()) {
+                database.intelligenceDao().upsertCachedRecommendation(
+                    com.laterbox.app.data.local.entity.CachedRecommendationEntity(
+                        cacheKey = "v3_home:$scope",
+                        accountScope = scope,
+                        surfaceKey = "movies_home",
+                        profileVersion = comp.profileVersion,
+                        payloadJson = comp.toJson().toString(),
+                        generatedAtMs = comp.generatedAtMs.takeIf { it > 0L } ?: nowMs()
+                    )
+                )
+            }
+            comp
+        }
     }
 
     private suspend fun syncSignedInAccountInternal(): Result<Unit> {
@@ -399,11 +589,23 @@ class EiSyncCoordinator(
                 meta.userPrefsUpdatedAtMs,
                 pulledPrefsUpdate?.updatedAtMs ?: 0L
             )
+            val localExplicitOptOut = prefs.cloudPersonalizationExplicitlySet && !prefs.cloudPersonalizationConsent
+            val resolvedConsent = when {
+                pulledPrefsUpdate?.cloudPersonalizationConsent == false -> false
+                pulledPrefsUpdate?.cloudPersonalizationConsent == true && !localExplicitOptOut &&
+                    pulledPrefsUpdate?.cloudPersonalizationExplicitlySet == true -> true
+                else -> prefs.cloudPersonalizationConsent
+            }
+            val resolvedExplicit = prefs.cloudPersonalizationExplicitlySet ||
+                (pulledPrefsUpdate?.cloudPersonalizationConsent == false) ||
+                (pulledPrefsUpdate?.cloudPersonalizationExplicitlySet == true && !localExplicitOptOut)
             val finalPrefsHash = if (pulledPrefsUpdate != null) {
                 computeUserPrefsHash(
                     userName = pulledPrefsUpdate!!.userName ?: prefs.userName,
                     assistantPersonalContextEnabled = pulledPrefsUpdate!!.assistantPersonalContextEnabled
                         ?: prefs.assistantPersonalContextEnabled,
+                    cloudPersonalizationConsent = resolvedConsent,
+                    cloudPersonalizationExplicitlySet = resolvedExplicit,
                     themeModeName = prefs.themeMode.name
                 )
             } else {
@@ -435,6 +637,16 @@ class EiSyncCoordinator(
             }
             prefsUpdate.assistantPersonalContextEnabled?.let {
                 userPreferencesRepository.setAssistantPersonalContextEnabled(it)
+            }
+            val localExplicitOptOut = prefs.cloudPersonalizationExplicitlySet && !prefs.cloudPersonalizationConsent
+            prefsUpdate.cloudPersonalizationConsent?.let { remoteConsent ->
+                if (!remoteConsent) {
+                    userPreferencesRepository.setCloudPersonalizationConsent(enabled = false, explicitlySet = true)
+                    database.intelligenceDao().cancelPendingCloudSignals("remote_consent_withdrawn")
+                    database.intelligenceDao().clearAllCachedRecommendations()
+                } else if (!localExplicitOptOut && prefsUpdate.cloudPersonalizationExplicitlySet == true) {
+                    userPreferencesRepository.setCloudPersonalizationConsent(enabled = true, explicitlySet = true)
+                }
             }
         }
         userPreferencesRepository.setLastEiSyncAtMs(ts)
@@ -681,10 +893,14 @@ class EiSyncCoordinator(
         val currentPrefsHash = computeUserPrefsHash(
             userName = prefs.userName,
             assistantPersonalContextEnabled = prefs.assistantPersonalContextEnabled,
+            cloudPersonalizationConsent = prefs.cloudPersonalizationConsent,
+            cloudPersonalizationExplicitlySet = prefs.cloudPersonalizationExplicitlySet,
             themeModeName = prefs.themeMode.name
         )
         val hasCustomizedPrefs = prefs.userName.isNotBlank() ||
             prefs.assistantPersonalContextEnabled ||
+            prefs.cloudPersonalizationExplicitlySet ||
+            !prefs.cloudPersonalizationConsent ||
             prefs.themeMode != ThemeMode.SYSTEM
         val prefsChanged = when {
             meta.userPrefsHash.isEmpty() -> hasCustomizedPrefs
@@ -706,6 +922,8 @@ class EiSyncCoordinator(
                 payload = JSONObject().apply {
                     put("userName", prefs.userName)
                     put("assistantPersonalContextEnabled", prefs.assistantPersonalContextEnabled)
+                    put("cloudPersonalizationConsent", prefs.cloudPersonalizationConsent)
+                    put("cloudPersonalizationExplicitlySet", prefs.cloudPersonalizationExplicitlySet)
                     put("themeMode", prefs.themeMode.name)
                 }
             )
@@ -1041,9 +1259,21 @@ class EiSyncCoordinator(
                         } else {
                             null
                         }
+                        val incomingCloudConsent = if (p.has("cloudPersonalizationConsent")) {
+                            p.optBoolean("cloudPersonalizationConsent", true)
+                        } else {
+                            null
+                        }
+                        val incomingCloudExplicit = if (p.has("cloudPersonalizationExplicitlySet")) {
+                            p.optBoolean("cloudPersonalizationExplicitlySet", false)
+                        } else {
+                            null
+                        }
                         pendingUserPrefs = PulledUserPrefsUpdate(
                             userName = incomingName,
                             assistantPersonalContextEnabled = incomingCtx,
+                            cloudPersonalizationConsent = incomingCloudConsent,
+                            cloudPersonalizationExplicitlySet = incomingCloudExplicit,
                             updatedAtMs = incomingTs
                         )
                     }
@@ -1091,8 +1321,11 @@ class EiSyncCoordinator(
     private fun computeUserPrefsHash(
         userName: String,
         assistantPersonalContextEnabled: Boolean,
+        cloudPersonalizationConsent: Boolean,
+        cloudPersonalizationExplicitlySet: Boolean,
         themeModeName: String
-    ): String = "${userName.trim()}|$assistantPersonalContextEnabled|$themeModeName"
+    ): String =
+        "${userName.trim()}|$assistantPersonalContextEnabled|$cloudPersonalizationConsent|$cloudPersonalizationExplicitlySet|$themeModeName"
 
     private fun optNullableString(obj: JSONObject, key: String): String? {
         if (!obj.has(key) || obj.isNull(key)) return null
@@ -1118,6 +1351,8 @@ class EiSyncCoordinator(
     private data class PulledUserPrefsUpdate(
         val userName: String?,
         val assistantPersonalContextEnabled: Boolean?,
+        val cloudPersonalizationConsent: Boolean?,
+        val cloudPersonalizationExplicitlySet: Boolean?,
         val updatedAtMs: Long
     )
 

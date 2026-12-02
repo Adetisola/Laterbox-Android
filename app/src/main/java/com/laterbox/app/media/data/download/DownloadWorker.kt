@@ -702,6 +702,12 @@ class DownloadWorker(
                                 detail = "${task.mediaType}${task.qualityLabel?.let { " • $it" } ?: ""}",
                                 linkId = task.savedLinkId?.takeIf { it > 0 }
                             )
+                            container?.intelligenceSignalLogger?.logDownloadStatus(
+                                targetKey = task.sourceRef ?: "download:${task.id}",
+                                title = task.title ?: "media",
+                                signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.DOWNLOAD_COMPLETED,
+                                qualityLabel = task.qualityLabel ?: ""
+                            )
                         } catch (_: Throwable) {}
                         notificationManager.cancel(notificationId)
                         Result.success()
@@ -867,6 +873,12 @@ class DownloadWorker(
                 title = title,
                 errorMessage = errorMessage,
                 dedupKey = "download_${taskId}_r${retryCount}"
+            )
+            container.intelligenceSignalLogger.logDownloadStatus(
+                targetKey = "download:$taskId",
+                title = title ?: "media",
+                signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.DOWNLOAD_FAILED,
+                errorReason = errorMessage
             )
         } catch (_: Throwable) {}
     }

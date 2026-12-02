@@ -2415,11 +2415,11 @@ class MoviesRepositoryImpl(
         clearSyncTombstone("movie_watch_history", existing?.historyKey ?: key)
 
         if (!wasCompleted && classification.isCompleted) {
-            intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = true, isRewatch = false, isManual = false)
+            intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = true, isRewatch = false, isManual = false, actualWatchDurationMs = classification.cumulativeWatchedMs)
         } else if (newRewatchCount > (existing?.rewatchCount ?: 0)) {
-            intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = true, isRewatch = true, isManual = false)
+            intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = true, isRewatch = true, isManual = false, actualWatchDurationMs = classification.cumulativeWatchedMs)
         } else if (cleanDur > 0L && prevFraction < 0.25f && (cleanPos.toFloat() / cleanDur.toFloat()) >= 0.25f) {
-            intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = false)
+            intelligenceSignalLogger?.logWatchProgress(resolved, cleanPos, cleanDur, isCompleted = false, actualWatchDurationMs = classification.cumulativeWatchedMs)
         }
 
         if (classification.reachedStoryCompletionNow) {

@@ -1503,6 +1503,11 @@ fun LaterboxApp(
                                 onRecordCardExposure = moviesHomeViewModel::recordCardExposure,
                                 onSetTitleReaction = moviesHomeViewModel::setTitleReaction,
                                 onSetHistoryTitleReaction = moviesHomeViewModel::setHistoryTitleReaction,
+                                onDismissCloudPersonalizationBanner = moviesHomeViewModel::dismissCloudPersonalizationBanner,
+                                onOpenPersonalizationPrivacySettings = {
+                                    navController.navigate(LaterboxDestination.SettingsRemindersAi.route)
+                                },
+                                onOptOutCloudPersonalization = moviesHomeViewModel::optOutCloudPersonalization,
                                 continueWatchingStateFlow = moviesHomeViewModel.continueWatchingState,
                                 heroCarouselStateFlow = moviesHomeViewModel.heroCarouselState,
                                 catalogueRowsStateFlow = moviesHomeViewModel.catalogueRowsState,
@@ -1924,6 +1929,7 @@ fun LaterboxApp(
                                 onSyncAccountNow = settingsViewModel::syncAccountNow,
                                 onSignOutAccount = settingsViewModel::signOutAndIsolate,
                                 onDeleteCloudData = settingsViewModel::deleteCloudEiData,
+                                onCloudPersonalizationConsentChange = settingsViewModel::setCloudPersonalizationConsent,
                                 onClearAccountMessages = settingsViewModel::clearAccountMessages,
                             )
                         }
@@ -1963,6 +1969,8 @@ fun LaterboxApp(
                                 onBackClick = { navController.popBackStack() },
                                 onAssistantEnabledChange = settingsViewModel::setAssistantEnabled,
                                 onAssistantPersonalContextEnabledChange = settingsViewModel::setAssistantPersonalContextEnabled,
+                                onCloudPersonalizationConsentChange = settingsViewModel::setCloudPersonalizationConsent,
+                                onDeleteCloudPersonalizationData = settingsViewModel::deleteCloudEiData,
                                 onResetAiDisclosureConsent = { settingsViewModel.setAssistantAiDisclosureAccepted(false) },
                                 onSmartNotificationsExtractionFailureChange = settingsViewModel::setSmartNotificationsExtractionFailure,
                                 onSmartNotificationsDownloadFailureChange = settingsViewModel::setSmartNotificationsDownloadFailure,
