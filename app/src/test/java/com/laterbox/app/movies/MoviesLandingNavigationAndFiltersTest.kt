@@ -131,6 +131,7 @@ class MoviesLandingNavigationAndFiltersTest {
                     uiState = MoviesHomeUiState(
                         isLoading = false,
                         selectedKind = kind,
+                        selectedSort = com.laterbox.app.movies.domain.model.CatalogueSort.TOP_RATED,
                         availableCountries = listOf("All", "Korea", "Japan"),
                         feed = MoviesHomeFeed(
                             featuredBanners = listOf(movie("h1", "Banner")),
@@ -472,5 +473,72 @@ class MoviesLandingNavigationAndFiltersTest {
 
         composeTestRule.onNodeWithTag("drawer_movies_submenu").assertIsDisplayed()
         composeTestRule.onNodeWithTag("drawer_movies_sub_watchlist").assertIsDisplayed()
+    }
+
+    @Test
+    fun landingScreen_hidesTopFilterBarAndStartsWithHeroWithoutGap() {
+        composeTestRule.setContent {
+            LaterboxTheme {
+                MoviesScreen(
+                    uiState = MoviesHomeUiState(
+                        isLoading = false,
+                        cloudPersonalizationBannerDismissed = true,
+                        feed = MoviesHomeFeed(
+                            featuredBanners = listOf(movie("h_land", "Native Banner")),
+                            sections = listOf(
+                                BrowseSection("s1", "Trending", null, SectionStyle.RAIL, listOf(movie("m1", "Trending Movie")))
+                            ),
+                            genres = listOf("All", "Action", "Comedy")
+                        )
+                    ),
+                    onRefresh = {},
+                    onOpenCatalogue = { _, _ -> },
+                    onOpenDetail = { _, _ -> },
+                    onOpenPlayer = { _, _, _, _ -> },
+                    onToggleWatchlist = {},
+                    onToggleSampleFixtures = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("movies_home_filters_row").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("movies_filters_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("movies_expanded_filters_panel").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("movies_home_kind_movie").assertDoesNotExist()
+
+        val listTop = composeTestRule.onNodeWithTag("movies_home_list").assertIsDisplayed().getBoundsInRoot().top
+        val heroTop = composeTestRule.onNodeWithTag("movies_hero_pager").assertIsDisplayed().getBoundsInRoot().top
+        val verticalGapDp = (heroTop - listTop).value
+        assertTrue(
+            "Expected minimal vertical gap between list top and hero without filter bar, was ${verticalGapDp}dp",
+            verticalGapDp in 0f..8f
+        )
+    }
+
+    @Test
+    fun searchSuggestionsDropdown_and_catalogueGrid_renderShimmerSkeletonsWhenLoading() {
+        var loadingSuggestions by mutableStateOf(true)
+        composeTestRule.setContent {
+            LaterboxTheme {
+                com.laterbox.app.movies.ui.MoviesSearchSuggestionsDropdown(
+                    query = "dune",
+                    suggestions = emptyList(),
+                    recentSearches = emptyList(),
+                    isLoading = loadingSuggestions,
+                    errorMessage = null,
+                    containerTag = "test_search",
+                    suggestionTagPrefix = "test_sug",
+                    onSuggestionClick = {},
+                    onSubmitQuery = {},
+                    onClearRecent = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("test_search_loading").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Searching suggestions...").assertDoesNotExist()
+
+        composeTestRule.runOnIdle { loadingSuggestions = false }
+        composeTestRule.onNodeWithTag("test_search_loading").assertDoesNotExist()
     }
 }

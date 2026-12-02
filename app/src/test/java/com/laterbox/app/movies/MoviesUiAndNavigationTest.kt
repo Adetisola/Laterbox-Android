@@ -347,12 +347,14 @@ class MoviesUiAndNavigationTest {
         var selectedKind: MediaKind? = null
         var selectedSort: CatalogueSort? = null
 
+        var filterQuery by mutableStateOf("")
         composeTestRule.setContent {
             LaterboxTheme {
                 MoviesScreen(
                     uiState = MoviesHomeUiState(
                         isLoading = false,
                         useSampleFixturesOnly = false,
+                        activeSearchQuery = filterQuery,
                         feed = MoviesHomeFeed(
                             featuredBanners = listOf(sampleMovie),
                             sections = listOf(
@@ -375,6 +377,10 @@ class MoviesUiAndNavigationTest {
 
         composeTestRule.onNodeWithTag("movies_home_search_field").assertDoesNotExist()
         composeTestRule.onNodeWithTag("movies_search_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("movies_home_filters_row").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("movies_tmdb_setup_card").assertDoesNotExist()
+
+        composeTestRule.runOnIdle { filterQuery = "classic" }
         composeTestRule.onNodeWithTag("movies_home_filters_row").assertIsDisplayed()
         composeTestRule.onNodeWithTag("movies_home_kind_movie").assertIsDisplayed().performClick()
         assertEquals(MediaKind.MOVIE, selectedKind)
@@ -382,7 +388,6 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_sort_top_rated"))
         composeTestRule.onNodeWithTag("movies_home_sort_top_rated").assertIsDisplayed().performClick()
         assertEquals(CatalogueSort.TOP_RATED, selectedSort)
-        composeTestRule.onNodeWithTag("movies_tmdb_setup_card").assertDoesNotExist()
     }
 
     @Test
@@ -834,11 +839,13 @@ class MoviesUiAndNavigationTest {
         var clickedCountry: String? = null
         var clickedSortSeeAll: CatalogueSort? = null
 
+        var filterQuery by mutableStateOf("")
         composeTestRule.setContent {
             LaterboxTheme {
                 MoviesScreen(
                     uiState = MoviesHomeUiState(
                         isLoading = false,
+                        activeSearchQuery = filterQuery,
                         topRatedRail = listOf(sampleMovie.copy(id = "tr1", title = "Top Classic")),
                         recentlyAddedRail = listOf(sampleMovie.copy(id = "nw1", title = "Fresh Premiere")),
                         feed = MoviesHomeFeed(
@@ -864,17 +871,7 @@ class MoviesUiAndNavigationTest {
 
         composeTestRule.onNodeWithText("Discover movies & TV series").assertIsDisplayed()
         composeTestRule.onNodeWithText("Powered by", substring = true).assertDoesNotExist()
-        composeTestRule.onNodeWithTag("movies_home_genre_fantasy").assertDoesNotExist()
-
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_regions_expand_toggle"))
-        composeTestRule.onNodeWithTag("movies_home_regions_expand_toggle").performClick()
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_shortcut_k_drama"))
-        composeTestRule.onNodeWithTag("movies_home_shortcut_k_drama").assertIsDisplayed().performClick()
-        assertEquals(com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut.K_DRAMA, clickedShortcut)
-
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_country_korea"))
-        composeTestRule.onNodeWithTag("movies_home_country_korea").performClick()
-        assertEquals("Korea", clickedCountry)
+        composeTestRule.onNodeWithTag("movies_home_filters_row").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("movies_home_list").performScrollToNode(hasTestTag("movies_home_top_rated_rail"))
         composeTestRule.onNodeWithTag("movies_home_top_rated_rail").assertIsDisplayed()
@@ -884,6 +881,18 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("movies_home_recently_added_rail").assertIsDisplayed()
         composeTestRule.onNodeWithText("Latest verified additions & releases").assertIsDisplayed()
         assertEquals(null, clickedSortSeeAll)
+
+        composeTestRule.runOnIdle { filterQuery = "korean" }
+        composeTestRule.onNodeWithTag("movies_home_genre_fantasy").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_regions_expand_toggle"))
+        composeTestRule.onNodeWithTag("movies_home_regions_expand_toggle").performClick()
+        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_shortcut_k_drama"))
+        composeTestRule.onNodeWithTag("movies_home_shortcut_k_drama").assertIsDisplayed().performClick()
+        assertEquals(com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut.K_DRAMA, clickedShortcut)
+
+        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_country_korea"))
+        composeTestRule.onNodeWithTag("movies_home_country_korea").performClick()
+        assertEquals("Korea", clickedCountry)
     }
 
     @Test
@@ -1464,11 +1473,13 @@ class MoviesUiAndNavigationTest {
         val recentMovie = sampleMovie.copy(id = "rv_1", title = "The Kid", releaseYear = 1921, durationMinutes = 68)
         val surpriseMovie = sampleMovie.copy(id = "sur_1", title = "Charade", releaseYear = 1963)
 
+        var activeFilterQuery by mutableStateOf("")
         composeTestRule.setContent {
             LaterboxTheme {
                 MoviesScreen(
                     uiState = MoviesHomeUiState(
                         isLoading = false,
+                        activeSearchQuery = activeFilterQuery,
                         feed = MoviesHomeFeed(
                             featuredBanners = listOf(sampleMovie),
                             sections = listOf(BrowseSection("s1", "Featured", null, SectionStyle.RAIL, listOf(sampleMovie))),
@@ -1509,14 +1520,8 @@ class MoviesUiAndNavigationTest {
             }
         }
 
-        // Expand Filters panel
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_filters_toggle"))
-        composeTestRule.onNodeWithTag("movies_filters_toggle").performClick()
-        composeTestRule.onNodeWithTag("movies_expanded_filters_panel").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("movies_home_year_2024").performClick()
-        assertEquals("2024", selectedYear)
-        composeTestRule.onNodeWithTag("movies_home_runtime_quick").performClick()
-        assertEquals(com.laterbox.app.movies.domain.model.RuntimeBucket.QUICK, selectedRuntime)
+        // Landing hides sticky filters row
+        composeTestRule.onNodeWithTag("movies_home_filters_row").assertDoesNotExist()
 
         // Recently Viewed strip is hidden from Movies & TV home feed (Viewing History tab keeps the data)
         composeTestRule.onNodeWithTag("movies_home_recently_viewed_rail").assertDoesNotExist()
@@ -1536,6 +1541,16 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("movies_home_quick_picks_rail").assertDoesNotExist()
         composeTestRule.onNodeWithTag("movies_home_list").performScrollToNode(hasTestTag("movies_home_recently_added_rail"))
         composeTestRule.onNodeWithTag("movies_home_recently_added_rail").assertIsDisplayed()
+
+        // Expand Filters panel in filtered mode
+        composeTestRule.runOnIdle { activeFilterQuery = "girl" }
+        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_filters_toggle"))
+        composeTestRule.onNodeWithTag("movies_filters_toggle").performClick()
+        composeTestRule.onNodeWithTag("movies_expanded_filters_panel").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("movies_home_year_2024").performClick()
+        assertEquals("2024", selectedYear)
+        composeTestRule.onNodeWithTag("movies_home_runtime_quick").performClick()
+        assertEquals(com.laterbox.app.movies.domain.model.RuntimeBucket.QUICK, selectedRuntime)
     }
 
     @Test

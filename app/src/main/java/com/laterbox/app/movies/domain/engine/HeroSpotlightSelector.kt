@@ -31,20 +31,27 @@ class HeroSpotlightSelector(
         completedKeys: Set<String> = emptySet(),
         excludedKeys: Set<String> = emptySet(),
         exposureCounts: Map<String, Int> = emptyMap(),
-        maxSlides: Int = 6
+        maxSlides: Int = 6,
+        preserveProviderOrderWeight: Double = 0.0
     ): HeroSelectionResult {
         if (candidatePool.isEmpty() || maxSlides <= 0) {
             return HeroSelectionResult(emptyList())
         }
 
         val allExcluded = preferenceLayer.negativeExclusions + excludedKeys
-        val eligible = candidatePool
+        val baseEligible = candidatePool
             .distinctBy { it.stableMediaKey }
             .filter { item ->
                 val keys = listOfNotNull(item.stableMediaKey, item.compositeId, item.canonicalId)
                 keys.none { it in allExcluded } &&
+                    !item.hasExplicitPortraitBackdrop &&
                     (!item.backdropUrl.isNullOrBlank() || !item.posterUrl.isNullOrBlank())
             }
+        val eligible = if (baseEligible.any { it.hasValidHeroBackdrop }) {
+            baseEligible.filter { it.hasValidHeroBackdrop }
+        } else {
+            baseEligible
+        }
 
         if (eligible.isEmpty()) return HeroSelectionResult(emptyList())
 
@@ -59,7 +66,8 @@ class HeroSpotlightSelector(
             val reason: String
         )
 
-        val scoredList = eligible.map { item ->
+        val totalEligible = eligible.size.coerceAtLeast(1)
+        val scoredList = eligible.mapIndexed { index, item ->
             val profile = contentEngine.analyze(item)
             val rel = userEngine.scorePersonalRelevance(item, profile, preferenceLayer)
             val intent = sessionIntentTracker.scoreCandidateIntentMatch(item, profile, preferenceLayer.sessionIntent)
@@ -72,7 +80,7 @@ class HeroSpotlightSelector(
             val expPenalty = min(0.55, expCount * 0.14)
             val completedPenalty = if (item.stableMediaKey in completedKeys || item.compositeId in completedKeys) 0.45 else 0.0
 
-            val score = if (isColdStart && !preferenceLayer.sessionIntent.hasIntentSignals) {
+            val personalScore = if (isColdStart && !preferenceLayer.sessionIntent.hasIntentSignals) {
                 (0.24 * pop + 0.24 * fresh + 0.24 * artwork + 0.16 * playableBonus + 0.12 * 0.5) -
                     expPenalty - completedPenalty
             } else {
@@ -83,6 +91,14 @@ class HeroSpotlightSelector(
                     0.14 * artwork +
                     0.10 * playableBonus) - expPenalty - completedPenalty
             }
+
+            val providerAnchor = if (preserveProviderOrderWeight > 0.0) {
+                val positionRatio = 1.0 - (index.toDouble() / totalEligible.toDouble())
+                preserveProviderOrderWeight * (0.25 + 0.75 * positionRatio)
+            } else {
+                0.0
+            }
+            val score = providerAnchor + (1.0 - preserveProviderOrderWeight.coerceIn(0.0, 0.85)) * personalScore
 
             val reason = when {
                 intent >= 0.45 -> "Matches your session mood"

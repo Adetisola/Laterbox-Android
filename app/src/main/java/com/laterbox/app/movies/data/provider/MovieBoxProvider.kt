@@ -210,8 +210,28 @@ class MovieBoxProvider(
                             val entry = bannerItems.optJSONObject(j) ?: continue
                             val externalUrl = entry.optCleanString("url")
                             if (externalUrl != null) continue
-                            val bannerImage = entry.optJSONObject("image")?.optCleanString("url")
+                            val bannerImageObj = entry.optJSONObject("image")
+                            val bannerImageRaw = bannerImageObj?.optCleanString("url")
+                            val bannerW = bannerImageObj?.optIntOrNull("width")?.takeIf { it > 0 }
+                            val bannerH = bannerImageObj?.optIntOrNull("height")?.takeIf { it > 0 }
+                            val bannerIsPortrait = bannerW != null && bannerH != null && bannerH > bannerW
                             val sub = entry.optJSONObject("subject")
+                            val subStillsObj = sub?.optJSONObject("stills")
+                            val subStillsUrl = subStillsObj?.optCleanString("url")
+                            val subStillsW = subStillsObj?.optIntOrNull("width")?.takeIf { it > 0 }
+                            val subStillsH = subStillsObj?.optIntOrNull("height")?.takeIf { it > 0 }
+                            val subStillsIsPortrait = subStillsW != null && subStillsH != null && subStillsH > subStillsW
+                            val useSubStillsInstead = !subStillsUrl.isNullOrBlank() &&
+                                !subStillsIsPortrait &&
+                                (bannerImageRaw.isNullOrBlank() || bannerIsPortrait)
+                            val selectedBannerUrl = if (useSubStillsInstead) subStillsUrl else bannerImageRaw
+                            val selectedBannerW = if (useSubStillsInstead) subStillsW else bannerW
+                            val selectedBannerH = if (useSubStillsInstead) subStillsH else bannerH
+                            val selectedBannerBlurHash = if (useSubStillsInstead) {
+                                subStillsObj?.optCleanString("blurHash")
+                            } else {
+                                bannerImageObj?.optCleanString("blurHash")
+                            }
                             val trailerUrl = (sub ?: entry)
                                 .optJSONObject("trailer")
                                 ?.optJSONObject("videoAddress")
@@ -223,8 +243,10 @@ class MovieBoxProvider(
                             if (sub != null) {
                                 parseSubjectObject(
                                     obj = sub,
-                                    backdropOverride = bannerImage,
-                                    backdropBlurHashOverride = entry.optJSONObject("image")?.optCleanString("blurHash"),
+                                    backdropOverride = selectedBannerUrl,
+                                    backdropBlurHashOverride = selectedBannerBlurHash,
+                                    backdropWidthOverride = selectedBannerW,
+                                    backdropHeightOverride = selectedBannerH,
                                     trailerOverride = trailerUrl
                                 )?.let { banners.add(it) }
                             } else {
@@ -237,9 +259,8 @@ class MovieBoxProvider(
                                     val dp = entry.optCleanString("detailPath")
                                     cacheMetadata(id, title, dp, trailerUrl)
                                     val coverObj = entry.optJSONObject("cover")
-                                    val cover = coverObj?.optCleanString("url") ?: entry.optCleanString("cover") ?: bannerImage
+                                    val cover = coverObj?.optCleanString("url") ?: entry.optCleanString("cover") ?: selectedBannerUrl
                                     val coverBlurHash = coverObj?.optCleanString("blurHash") ?: entry.optCleanString("cover_blur_hash")
-                                    val bannerBlurHash = entry.optJSONObject("image")?.optCleanString("blurHash")
                                     val releaseDateStr = entry.optCleanString("releaseDate") ?: entry.optCleanString("release_date")
                                     val itemKind = parseMediaKind(
                                         subjectType,
@@ -254,7 +275,7 @@ class MovieBoxProvider(
                                             releaseYear = parseYear(releaseDateStr, entry.optCleanString("year")),
                                             durationMinutes = parseSummaryDurationMinutes(entry),
                                             posterUrl = cover,
-                                            backdropUrl = bannerImage,
+                                            backdropUrl = selectedBannerUrl,
                                             language = entry.optCleanString("language"),
                                             country = entry.optCleanString("countryName") ?: entry.optCleanString("country"),
                                             detailPath = dp,
@@ -264,7 +285,9 @@ class MovieBoxProvider(
                                             releaseDate = releaseDateStr,
                                             subjectType = subjectType ?: inferSubjectType(itemKind),
                                             posterBlurHash = coverBlurHash,
-                                            backdropBlurHash = bannerBlurHash
+                                            backdropBlurHash = selectedBannerBlurHash,
+                                            backdropWidth = selectedBannerW,
+                                            backdropHeight = selectedBannerH
                                         )
                                     )
                                 }
@@ -319,8 +342,13 @@ class MovieBoxProvider(
                 }
             }
 
-            val finalBanners = (banners.ifEmpty {
-                sections.firstOrNull()?.items?.take(5).orEmpty()
+            val finalBanners = (if (banners.isNotEmpty()) {
+                banners
+            } else {
+                sections.firstOrNull()?.items
+                    ?.filterNot { it.hasExplicitPortraitBackdrop }
+                    ?.take(5)
+                    .orEmpty()
             }).distinctBy { it.id }
 
             val apiGenres = buildList {
@@ -1397,6 +1425,8 @@ class MovieBoxProvider(
         obj: JSONObject,
         backdropOverride: String? = null,
         backdropBlurHashOverride: String? = null,
+        backdropWidthOverride: Int? = null,
+        backdropHeightOverride: Int? = null,
         trailerOverride: String? = null
     ): MovieTitleSummary? {
         val id = (obj.optCleanString("subjectId") ?: obj.optCleanString("subject_id"))
@@ -1416,6 +1446,10 @@ class MovieBoxProvider(
         val stillsObj = obj.optJSONObject("stills")
         val stillsUrl = stillsObj?.optCleanString("url")
         val stillsBlurHash = parseBlurHash(stillsObj, obj, "stills_blur_hash")
+        val stillsW = stillsObj?.optIntOrNull("width")?.takeIf { it > 0 }
+        val stillsH = stillsObj?.optIntOrNull("height")?.takeIf { it > 0 }
+        val effectiveBackdropW = if (backdropOverride != null) backdropWidthOverride else stillsW
+        val effectiveBackdropH = if (backdropOverride != null) backdropHeightOverride else stillsH
         val trailerObj = obj.optJSONObject("trailer")
         val trailerUrl = trailerOverride
             ?: trailerObj?.optCleanString("url")
@@ -1449,7 +1483,9 @@ class MovieBoxProvider(
             releaseDate = releaseDateStr,
             subjectType = subjectType ?: inferSubjectType(kind),
             posterBlurHash = coverBlurHash,
-            backdropBlurHash = backdropBlurHashOverride ?: stillsBlurHash
+            backdropBlurHash = backdropBlurHashOverride ?: stillsBlurHash,
+            backdropWidth = effectiveBackdropW,
+            backdropHeight = effectiveBackdropH
         )
     }
 

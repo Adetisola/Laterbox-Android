@@ -859,11 +859,22 @@ class MoviesCatalogueViewModel(
         val reqSeq = ++pageRequestSeq
         fetchJob?.cancel()
         fetchJob = viewModelScope.launch {
+            if (!append) {
+                rawPrimaryItems = emptyList()
+                rawSupplementaryItems = emptyList()
+            }
             _uiState.update {
                 if (append) {
                     it.copy(isLoadingMore = true, errorMessage = null)
                 } else {
-                    it.copy(isLoading = true, isLoadingMore = false, errorMessage = null)
+                    it.copy(
+                        items = emptyList(),
+                        supplementaryItems = emptyList(),
+                        isLoading = true,
+                        isLoadingMore = false,
+                        hasMore = false,
+                        errorMessage = null
+                    )
                 }
             }
             val state = _uiState.value

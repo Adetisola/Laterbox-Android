@@ -295,6 +295,8 @@ object MoviesCacheJsonCodec {
         put("subjectType", item.subjectType ?: JSONObject.NULL)
         put("posterBlurHash", item.posterBlurHash ?: JSONObject.NULL)
         put("backdropBlurHash", item.backdropBlurHash ?: JSONObject.NULL)
+        put("backdropWidth", item.backdropWidth ?: JSONObject.NULL)
+        put("backdropHeight", item.backdropHeight ?: JSONObject.NULL)
     }
 
     private fun decodeSummary(o: JSONObject): MovieTitleSummary {
@@ -341,7 +343,9 @@ object MoviesCacheJsonCodec {
             addedAtMs = if (o.isNull("addedAtMs")) null else o.optLong("addedAtMs").takeIf { it > 0L },
             subjectType = subjectType,
             posterBlurHash = o.optNullableString("posterBlurHash"),
-            backdropBlurHash = o.optNullableString("backdropBlurHash")
+            backdropBlurHash = o.optNullableString("backdropBlurHash"),
+            backdropWidth = if (!o.has("backdropWidth") || o.isNull("backdropWidth")) null else o.optInt("backdropWidth").takeIf { it > 0 },
+            backdropHeight = if (!o.has("backdropHeight") || o.isNull("backdropHeight")) null else o.optInt("backdropHeight").takeIf { it > 0 }
         )
     }
 

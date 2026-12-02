@@ -107,6 +107,8 @@ data class MovieTitleSummary(
     val subjectType: Int? = null,
     val posterBlurHash: String? = null,
     val backdropBlurHash: String? = null,
+    val backdropWidth: Int? = null,
+    val backdropHeight: Int? = null,
     val castNames: List<String> = emptyList(),
     val directorNames: List<String> = emptyList(),
     val popularityScore: Double? = null,
@@ -114,6 +116,19 @@ data class MovieTitleSummary(
 ) {
     val compositeId: String get() = "$providerId:$id"
     val stableMediaKey: String get() = canonicalId?.takeIf { it.isNotBlank() } ?: compositeId
+    val hasExplicitPortraitBackdrop: Boolean
+        get() {
+            val w = backdropWidth ?: return false
+            val h = backdropHeight ?: return false
+            return w > 0 && h > 0 && h > w
+        }
+    val hasValidHeroBackdrop: Boolean
+        get() {
+            val url = backdropUrl?.trim().orEmpty()
+            val isHttpUrl = url.startsWith("http://", ignoreCase = true) ||
+                url.startsWith("https://", ignoreCase = true)
+            return isHttpUrl && !hasExplicitPortraitBackdrop
+        }
 }
 
 data class ProviderLinkRecord(

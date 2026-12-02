@@ -1682,4 +1682,75 @@ class MovieBoxProviderTest {
         assertEquals("vtt", available.subtitles.first().format)
         assertEquals("en", available.subtitles.first().languageCode)
     }
+
+    @Test
+    fun getHomeFeed_preservesBannerDimensionsAndPrefersLandscapeStillsOverPortraitBannerImage() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return if (request.path?.startsWith("/home") == true) {
+                    MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "data": {
+                            "operatingList": [
+                              {
+                                "type": "BANNER",
+                                "banner": {
+                                  "items": [
+                                    {
+                                      "subjectId": "101",
+                                      "title": "Landscape Hero",
+                                      "subjectType": 1,
+                                      "image": {"url": "https://cdn.example/hero_wide.jpg", "width": 1920, "height": 1080}
+                                    },
+                                    {
+                                      "subjectId": "102",
+                                      "title": "Portrait Replaced By Stills",
+                                      "subjectType": 1,
+                                      "image": {"url": "https://cdn.example/port.jpg", "width": 600, "height": 900},
+                                      "subject": {
+                                        "subjectId": "102",
+                                        "title": "Portrait Replaced By Stills",
+                                        "subjectType": 1,
+                                        "stills": {"url": "https://cdn.example/stills_wide.jpg", "width": 1280, "height": 720}
+                                      }
+                                    },
+                                    {
+                                      "subjectId": "103",
+                                      "title": "Pure Portrait Banner",
+                                      "subjectType": 1,
+                                      "image": {"url": "https://cdn.example/only_port.jpg", "width": 600, "height": 900}
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                        """.trimIndent()
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val feed = provider.getHomeFeed().getOrThrow()
+        assertEquals(3, feed.featuredBanners.size)
+
+        val b1 = feed.featuredBanners[0]
+        assertEquals("https://cdn.example/hero_wide.jpg", b1.backdropUrl)
+        assertEquals(1920, b1.backdropWidth)
+        assertEquals(1080, b1.backdropHeight)
+        assertTrue(b1.hasValidHeroBackdrop)
+
+        val b2 = feed.featuredBanners[1]
+        assertEquals("https://cdn.example/stills_wide.jpg", b2.backdropUrl)
+        assertEquals(1280, b2.backdropWidth)
+        assertEquals(720, b2.backdropHeight)
+        assertFalse(b2.hasExplicitPortraitBackdrop)
+
+        val b3 = feed.featuredBanners[2]
+        assertTrue(b3.hasExplicitPortraitBackdrop)
+    }
 }

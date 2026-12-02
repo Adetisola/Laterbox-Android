@@ -430,6 +430,7 @@ fun MoviesScreen(
                         val offlineLookup = remember(uiState.offlineMatches) {
                             OfflineMediaLookup.from(uiState.offlineMatches)
                         }
+                        if (uiState.isFilteredMode) {
                         val orderedGenres = remember(feed?.genres) {
                             val raw = feed?.genres.orEmpty()
                                 .map { it.trim() }
@@ -722,6 +723,7 @@ fun MoviesScreen(
                                     }
                                 }
                             }
+                        }
                         }
 
                         if (uiState.isFilteredMode) {

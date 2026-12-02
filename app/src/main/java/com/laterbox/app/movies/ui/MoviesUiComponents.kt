@@ -2853,25 +2853,11 @@ fun MoviesSearchSuggestionsDropdown(
                     )
                     when {
                         isLoading && suggestions.isEmpty() -> {
-                            Row(
+                            com.laterbox.app.ui.components.SearchSuggestionSkeletonRows(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                                    .testTag("${containerTag}_loading"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.accentPrimary
-                                )
-                                Text(
-                                    text = "Searching suggestions...",
-                                    style = typography.bodySecondary,
-                                    color = colors.textSecondary
-                                )
-                            }
+                                    .testTag("${containerTag}_loading")
+                            )
                         }
                         !errorMessage.isNullOrBlank() && suggestions.isEmpty() -> {
                             Column(

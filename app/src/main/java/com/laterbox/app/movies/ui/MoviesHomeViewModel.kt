@@ -481,9 +481,17 @@ class MoviesHomeViewModel(
             isLoading = current.isContinueWatchingLoading,
             items = current.continueWatching
         )
+        val fallbackHeroBanners = current.feed?.featuredBanners.orEmpty().let { raw ->
+            val nonPortrait = raw.filterNot { it.hasExplicitPortraitBackdrop }
+            if (nonPortrait.any { it.hasValidHeroBackdrop }) {
+                nonPortrait.filter { it.hasValidHeroBackdrop }
+            } else {
+                nonPortrait
+            }
+        }
         _heroCarouselState.value = HeroCarouselSectionState(
             isLoading = current.isHeroCarouselLoading,
-            banners = current.rankedHeroBanners.ifEmpty { current.feed?.featuredBanners.orEmpty() },
+            banners = if (current.homepagePlan != null) current.rankedHeroBanners else fallbackHeroBanners,
             errorMessage = if (current.feed == null) current.errorMessage else null
         )
         _catalogueRowsState.value = CatalogueRowsSectionState(
@@ -2274,22 +2282,60 @@ class MoviesHomeViewModel(
                 val organicExcludedKeys = hidden + promotedKeys
 
                 val heroSelector = heroSpotlightSelector
-                val rankedHeroBanners = if (!heroVisible || organicHeroLimit <= 0) {
+                val providerHeroPool = state.feed?.featuredBanners.orEmpty()
+                    .filterNot { it.stableMediaKey in organicExcludedKeys || it.compositeId in organicExcludedKeys }
+                    .filterNot { it.hasExplicitPortraitBackdrop }
+                    .let { nonPortrait ->
+                        if (nonPortrait.any { it.hasValidHeroBackdrop }) {
+                            nonPortrait.filter { it.hasValidHeroBackdrop }
+                        } else {
+                            nonPortrait
+                        }
+                    }
+                    .distinctBy { it.stableMediaKey }
+
+                val hasRealHeroSignals = prefLayer.longTermFacetWeights.isNotEmpty() ||
+                    prefLayer.recentBehavioralWeights.isNotEmpty() ||
+                    prefLayer.explicitLikedMediaKeys.isNotEmpty() ||
+                    prefLayer.sessionIntent.hasIntentSignals
+
+                val rankedHeroBanners = if (!heroVisible || organicHeroLimit <= 0 || providerHeroPool.isEmpty()) {
                     emptyList()
-                } else if (heroSelector != null && personalizationActive) {
-                    val heroPool = (state.feed?.featuredBanners.orEmpty() + candidatePool).distinctBy { it.stableMediaKey }
+                } else if (heroSelector != null && personalizationActive && hasRealHeroSignals) {
                     heroSelector.selectOrganicSlides(
-                        candidatePool = heroPool,
+                        candidatePool = providerHeroPool,
                         preferenceLayer = prefLayer,
                         completedKeys = completedKeys,
                         excludedKeys = organicExcludedKeys,
                         exposureCounts = exposureSnapshot,
-                        maxSlides = organicHeroLimit
+                        maxSlides = organicHeroLimit,
+                        preserveProviderOrderWeight = 0.45
                     ).slides
                 } else {
-                    state.feed?.featuredBanners.orEmpty()
-                        .filterNot { it.stableMediaKey in organicExcludedKeys || it.compositeId in organicExcludedKeys }
-                        .take(organicHeroLimit)
+                    providerHeroPool.take(organicHeroLimit)
+                }
+
+                val heroDedupeKeys = rankedHeroBanners
+                    .flatMapTo(mutableSetOf()) { listOfNotNull(it.stableMediaKey, it.compositeId, it.canonicalId) }
+                val dedupedForYou = forYou.filterNot { matchesExcludedKeys(it.item, heroDedupeKeys) }
+                    .let { if (it.isNotEmpty()) it else forYou }
+                val dedupedRecentAdded = recentAdded.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                    .let { if (it.isNotEmpty()) it else recentAdded }
+                val dedupedDiscoveries = recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                    .let { if (it.isNotEmpty()) it else recommendedDiscoveriesRail }
+                val dedupedPopular = popularInInterestsRail.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                    .let { if (it.isNotEmpty()) it else popularInInterestsRail }
+                val dedupedByw = byw.mapNotNull { group ->
+                    val kept = group.items.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                    when {
+                        kept.isNotEmpty() -> group.copy(items = kept)
+                        group.items.size <= 1 -> group
+                        else -> null
+                    }
+                }
+                val dedupedSections = personalizedSections.map { sec ->
+                    val kept = sec.items.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                    if (kept.isNotEmpty()) sec.copy(items = kept) else sec
                 }
 
                 val surprise = if (personalizationActive && surpriseMeSelector != null) {
@@ -2299,7 +2345,7 @@ class MoviesHomeViewModel(
                         preferenceLayer = prefLayer,
                         recentExposureKeys = exposureSnapshot.filterValues { it >= 2 }.keys,
                         recentCompletedKeys = completedKeys,
-                        rejectedSurpriseKeys = organicExcludedKeys,
+                        rejectedSurpriseKeys = organicExcludedKeys + heroDedupeKeys,
                         preferredKind = prefKind,
                         seed = seed
                     ) ?: surpriseFallback
@@ -2313,15 +2359,15 @@ class MoviesHomeViewModel(
                         recommendationsEnabled = personalizationActive,
                         continueWatchingCount = state.continueWatching.size,
                         newEpisodesCount = newEpisodesRail.size,
-                        pickedForYouCount = forYou.size,
-                        becauseYouEnjoyedCount = byw.size,
-                        recommendedDiscoveriesCount = recommendedDiscoveriesRail.size,
-                        popularInInterestsCount = popularInInterestsRail.size,
+                        pickedForYouCount = dedupedForYou.size,
+                        becauseYouEnjoyedCount = dedupedByw.size,
+                        recommendedDiscoveriesCount = dedupedDiscoveries.size,
+                        popularInInterestsCount = dedupedPopular.size,
                         hasSurpriseMe = surprise != null,
                         watchlistCount = watchlistSnapshot.size,
-                        recentlyAddedCount = recentAdded.size,
+                        recentlyAddedCount = dedupedRecentAdded.size,
                         topRatedCount = state.topRatedRail.size,
-                        discoverySectionsCount = personalizedSections.size,
+                        discoverySectionsCount = dedupedSections.size,
                         preferenceLayer = prefLayer,
                         watchHistoryCount = historySnapshot.size
                     )
@@ -2330,16 +2376,16 @@ class MoviesHomeViewModel(
                 ComputedDiscoveryBundle(
                     signature = signature,
                     candidatePool = candidatePool,
-                    becauseYouWatchedGroups = byw,
-                    personalizedForYouRail = forYou,
+                    becauseYouWatchedGroups = dedupedByw,
+                    personalizedForYouRail = dedupedForYou,
                     isPersonalizationActive = personalizationActive,
-                    recentlyAddedRail = recentAdded,
-                    personalizedSections = personalizedSections,
+                    recentlyAddedRail = dedupedRecentAdded,
+                    personalizedSections = dedupedSections,
                     availableLanguages = languages,
                     surprisePick = surprise,
                     newEpisodesRail = newEpisodesRail,
-                    recommendedDiscoveriesRail = recommendedDiscoveriesRail,
-                    popularInInterestsRail = popularInInterestsRail,
+                    recommendedDiscoveriesRail = dedupedDiscoveries,
+                    popularInInterestsRail = dedupedPopular,
                     rankedHeroBanners = rankedHeroBanners,
                     homepagePlan = hpPlan
                 ).also { fresh ->
@@ -2496,26 +2542,49 @@ class MoviesHomeViewModel(
             .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
             .keys
         val effectiveOverlay = if (current.cloudPersonalizationConsent) overlay else null
+        val heroDedupeKeys = bundle.rankedHeroBanners
+            .flatMapTo(mutableSetOf()) { listOfNotNull(it.stableMediaKey, it.compositeId, it.canonicalId) }
+        val railExcluded = excluded + heroDedupeKeys
         val mergedOverlayByw = effectiveOverlay?.becauseYouWatchedGroups
             ?.mapNotNull { g ->
-                val kept = g.items.filterNot { matchesExcludedKeys(it, excluded) }
-                if (kept.isEmpty()) null else g.copy(items = kept)
+                val kept = g.items.filterNot { matchesExcludedKeys(it, railExcluded) }
+                when {
+                    kept.isNotEmpty() -> g.copy(items = kept)
+                    g.items.size <= 1 && g.items.none { matchesExcludedKeys(it, excluded) } -> g
+                    else -> null
+                }
             }
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.becauseYouWatchedGroups
         val mergedOverlayPicked = effectiveOverlay?.personalizedForYouCompat(excluded)
+            ?.let { raw ->
+                val deduped = raw.filterNot { matchesExcludedKeys(it.item, heroDedupeKeys) }
+                if (deduped.isNotEmpty()) deduped else raw
+            }
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.personalizedForYouRail
         val mergedOverlayRecent = effectiveOverlay?.recentlyAdded
             ?.filterNot { matchesExcludedKeys(it, excluded) }
+            ?.let { raw ->
+                val deduped = raw.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                if (deduped.isNotEmpty()) deduped else raw
+            }
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.recentlyAddedRail
         val mergedOverlayDiscoveries = effectiveOverlay?.recommendedDiscoveries
             ?.filterNot { matchesExcludedKeys(it, excluded) }
+            ?.let { raw ->
+                val deduped = raw.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                if (deduped.isNotEmpty()) deduped else raw
+            }
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, excluded) }
         val mergedOverlayPopular = effectiveOverlay?.popularInInterests
             ?.filterNot { matchesExcludedKeys(it, excluded) }
+            ?.let { raw ->
+                val deduped = raw.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                if (deduped.isNotEmpty()) deduped else raw
+            }
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.popularInInterestsRail.filterNot { matchesExcludedKeys(it, excluded) }
         val mergedOverlayNewEpisodes = effectiveOverlay?.newEpisodes
@@ -2880,11 +2949,21 @@ class MoviesHomeViewModel(
         val reqSeq = ++filterRequestSeq
         filterJob?.cancel()
         filterJob = viewModelScope.launch {
+            if (!append) {
+                rawFilteredItems = emptyList()
+            }
             _uiState.update {
                 if (append) {
                     it.copy(isLoadingMoreFiltered = true, filteredError = null)
                 } else {
-                    it.copy(isLoadingFiltered = true, isLoadingMoreFiltered = false, filteredError = null)
+                    it.copy(
+                        filteredItems = emptyList(),
+                        filteredPage = 1,
+                        filteredHasMore = false,
+                        isLoadingFiltered = true,
+                        isLoadingMoreFiltered = false,
+                        filteredError = null
+                    )
                 }
             }
             val state = _uiState.value

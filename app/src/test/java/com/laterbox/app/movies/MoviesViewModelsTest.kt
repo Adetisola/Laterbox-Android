@@ -2493,4 +2493,147 @@ class MoviesViewModelsTest {
         assertEquals(3, segmentCalls.size)
         assertEquals("t_seg_dub", segmentCalls[2].first)
     }
+
+    @Test
+    fun `homeViewModel restricts hero strictly to native landscape banners, preserves order cleanly, and deduplicates homepage rails`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = createIsolatedPrefs(context)
+        val bannerLandscape1 = MovieTitleSummary(
+            id = "hero_1",
+            providerId = "moviebox",
+            kind = MediaKind.MOVIE,
+            title = "Native Hero One",
+            backdropUrl = "https://cdn.example/hero1.jpg",
+            backdropWidth = 1920,
+            backdropHeight = 1080,
+            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+        )
+        val bannerPortrait = MovieTitleSummary(
+            id = "hero_portrait",
+            providerId = "moviebox",
+            kind = MediaKind.MOVIE,
+            title = "Portrait Rejected Hero",
+            backdropUrl = "https://cdn.example/port.jpg",
+            backdropWidth = 600,
+            backdropHeight = 900,
+            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+        )
+        val bannerLandscape2 = MovieTitleSummary(
+            id = "hero_2",
+            providerId = "moviebox",
+            kind = MediaKind.TV_SERIES,
+            title = "Native Hero Two",
+            backdropUrl = "https://cdn.example/hero2.jpg",
+            backdropWidth = 1280,
+            backdropHeight = 720,
+            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+        )
+        val railOnlyItem1 = MovieTitleSummary(
+            id = "rail_1",
+            providerId = "moviebox",
+            kind = MediaKind.MOVIE,
+            title = "Ordinary Rail Movie",
+            backdropUrl = "https://cdn.example/rail1.jpg",
+            backdropWidth = 1280,
+            backdropHeight = 720,
+            popularityScore = 999.0,
+            rating = 9.9,
+            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+        )
+        val railOnlyItem2 = MovieTitleSummary(
+            id = "rail_2",
+            providerId = "moviebox",
+            kind = MediaKind.MOVIE,
+            title = "Second Rail Movie",
+            backdropUrl = "https://cdn.example/rail2.jpg",
+            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+        )
+
+        val repo = object : MoviesRepository by FakeMoviesRepository() {
+            override suspend fun getHomeFeed(forceRefresh: Boolean): Result<MoviesHomeFeed> =
+                Result.success(
+                    MoviesHomeFeed(
+                        featuredBanners = listOf(bannerLandscape1, bannerPortrait, bannerLandscape2),
+                        sections = listOf(
+                            BrowseSection(
+                                id = "sec_trend",
+                                title = "Trending Now",
+                                subtitle = null,
+                                style = SectionStyle.RAIL,
+                                items = listOf(bannerLandscape1, railOnlyItem1, railOnlyItem2)
+                            )
+                        ),
+                        genres = listOf("All", "Action", "Drama")
+                    )
+                )
+        }
+
+        val vm = MoviesHomeViewModel(
+            moviesRepository = repo,
+            userPreferencesRepository = prefs,
+            computeDispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        )
+        advanceUntilIdle()
+
+        val heroTitles = vm.heroCarouselState.value.banners.map { it.id }
+        // Native provider order preserved; portrait rejected; high-rating rail items NEVER promoted into hero
+        assertEquals(listOf("hero_1", "hero_2"), heroTitles)
+
+        // Hero titles deduplicated out of homepage rail when rail still has other items
+        val trendingIds = vm.catalogueRowsState.value.personalizedSections
+            .first { it.id == "sec_trend" }
+            .items
+            .map { it.id }
+        assertEquals(listOf("rail_1", "rail_2"), trendingIds)
+    }
+
+    @Test
+    fun `catalogueViewModel clears stale items immediately on new search submit so shimmer skeleton renders`() = runTest {
+        val searchGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var searchCount = 0
+        val repo = object : MoviesRepository by FakeMoviesRepository() {
+            override suspend fun search(query: String, kind: MediaKind?, page: Int, pageSize: Int): Result<CataloguePage> {
+                searchCount++
+                if (searchCount >= 2) {
+                    searchGate.await()
+                }
+                return Result.success(
+                    CataloguePage(
+                        items = listOf(
+                            MovieTitleSummary(
+                                id = "res_$searchCount",
+                                providerId = "moviebox",
+                                kind = MediaKind.MOVIE,
+                                title = "$query Result",
+                                sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+                            )
+                        ),
+                        page = page,
+                        pageSize = pageSize,
+                        totalCount = 1,
+                        hasMore = false
+                    )
+                )
+            }
+        }
+
+        val vm = MoviesCatalogueViewModel(repo)
+        advanceUntilIdle()
+
+        vm.submitSearch("Matrix")
+        advanceUntilIdle()
+        assertEquals("Matrix Result", vm.uiState.value.items.single().title)
+        assertFalse(vm.uiState.value.isLoading)
+
+        // Submitting a second search clears stale "Matrix Result" immediately and sets isLoading = true for skeleton
+        vm.submitSearch("Dune")
+        runCurrent()
+        assertTrue(vm.uiState.value.isLoading)
+        assertTrue(vm.uiState.value.items.isEmpty())
+
+        searchGate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals("Dune Result", vm.uiState.value.items.single().title)
+    }
 }

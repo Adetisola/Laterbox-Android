@@ -512,6 +512,51 @@ fun MediaCatalogueSkeletonGrid(
 }
 
 @Composable
+fun SearchSuggestionSkeletonRows(
+    modifier: Modifier = Modifier,
+    count: Int = 3
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        val titleWidths = listOf(0.68f, 0.54f, 0.74f)
+        repeat(count) { idx ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 30.dp, height = 40.dp)
+                        .skeletonShimmer(shape = RoundedCornerShape(6.dp))
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(titleWidths[idx % titleWidths.size])
+                            .height(13.dp)
+                            .skeletonShimmer(shape = RoundedCornerShape(4.dp))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.32f)
+                            .height(10.dp)
+                            .skeletonShimmer(shape = RoundedCornerShape(4.dp))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ViewingHistorySkeletonList(
     modifier: Modifier = Modifier
 ) {

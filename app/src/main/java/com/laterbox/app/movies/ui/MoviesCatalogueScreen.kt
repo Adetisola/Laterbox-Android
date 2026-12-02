@@ -817,16 +817,18 @@ fun MoviesCatalogueScreen(
 
                     if (uiState.isLoadingMore) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                contentAlignment = Alignment.Center
+                                    .padding(vertical = 8.dp)
+                                    .testTag("catalogue_loading_more_skeleton"),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(28.dp),
-                                    color = colors.accentPrimary
-                                )
+                                repeat(3) {
+                                    com.laterbox.app.ui.components.PosterCardSkeleton(
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     } else if (uiState.hasMore) {
