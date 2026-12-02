@@ -38,7 +38,12 @@ class RecommendationCandidateGenerator(
         val watchlistKeys = input.watchlistTitles.flatMapTo(mutableSetOf()) { listOf(it.stableMediaKey, it.compositeId) }
 
         val completedFromHistory = input.watchHistory
-            .filter { PlaybackProgressClassifier.isHistoryItemCompleted(it) }
+            .filter {
+                !it.kind.isEpisodic &&
+                    (it.seasonNumber ?: 0) == 0 &&
+                    (it.episodeNumber ?: 0) == 0 &&
+                    WatchCompletionEligibilityResolver.classifyHistoryItemState(it)?.isCompletedOrWatched == true
+            }
             .flatMapTo(mutableSetOf()) { listOf(it.stableMediaKey, it.compositeId) }
 
         val allExcludedKeys = buildSet {

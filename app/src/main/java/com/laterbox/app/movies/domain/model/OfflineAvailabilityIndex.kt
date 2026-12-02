@@ -31,11 +31,11 @@ data class OfflineMediaAvailability(
         OfflineAvailabilityStatus.SERIES_COMPLETE -> READY_LABEL
         OfflineAvailabilityStatus.SERIES_PARTIAL ->
             if (totalEpisodeCount != null && totalEpisodeCount > 0) {
-                "$readyEpisodeCount/$totalEpisodeCount ready"
+                "$readyEpisodeCount/$totalEpisodeCount downloaded"
             } else if (readyEpisodeCount == 1) {
-                "1 ep ready"
+                "1 ep downloaded"
             } else {
-                "$readyEpisodeCount eps ready"
+                "$readyEpisodeCount eps downloaded"
             }
     }
 
@@ -53,7 +53,7 @@ data class OfflineMediaAvailability(
     }
 
     companion object {
-        const val READY_LABEL = "Ready to watch"
+        const val READY_LABEL = "Downloaded"
         val NONE = OfflineMediaAvailability(OfflineAvailabilityStatus.NONE)
     }
 }

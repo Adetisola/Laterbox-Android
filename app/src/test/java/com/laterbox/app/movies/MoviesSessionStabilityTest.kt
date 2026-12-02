@@ -112,15 +112,17 @@ class MoviesSessionStabilityTest {
     private suspend fun TestScope.awaitCondition(
         executor: ExecutorService,
         timeoutMs: Long = 30_000L,
+        debugMessage: () -> String = { "" },
         condition: () -> Boolean
     ) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
             if (System.currentTimeMillis() > deadline) {
-                throw AssertionError("Timed out after ${timeoutMs}ms waiting for MoviesSessionStabilityTest condition")
+                val detail = runCatching { debugMessage() }.getOrDefault("")
+                throw AssertionError("Timed out after ${timeoutMs}ms waiting for MoviesSessionStabilityTest condition" + if (detail.isNotBlank()) " [$detail]" else "")
             }
-            testScheduler.advanceTimeBy(100L)
-            advanceUntilIdle()
+            testScheduler.advanceTimeBy(50L)
+            testScheduler.runCurrent()
             executor.submit {}.get()
             kotlinx.coroutines.yield()
             Thread.sleep(15L)
@@ -357,7 +359,17 @@ class MoviesSessionStabilityTest {
                 genres = listOf("Comedy"),
                 sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
             )
-            val allMovies = movies + comedyExtra
+            val scifiExtra = MovieTitleSummary(
+                id = "scifi_2",
+                providerId = "moviebox",
+                kind = MediaKind.MOVIE,
+                title = "Nebula Horizon",
+                releaseYear = 2024,
+                rating = 8.0,
+                genres = listOf("Sci-Fi"),
+                sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+            )
+            val allMovies = movies + comedyExtra + scifiExtra
             val feed = MoviesHomeFeed(
                 featuredBanners = listOf(allMovies.first()),
                 sections = listOf(BrowseSection("sec_all", "Browse", null, SectionStyle.RAIL, allMovies)),
@@ -434,16 +446,24 @@ class MoviesSessionStabilityTest {
                         put("becauseYouWatchedGroups", JSONArray())
                         put("recentlyAdded", JSONArray())
                     }
-                    return MockResponse().setResponseCode(200).setBody(payload.toString())
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Connection", "close")
+                        .setBody(payload.toString())
                 }
-                return MockResponse().setResponseCode(404)
+                return MockResponse().setResponseCode(404).setHeader("Connection", "close")
             }
         }
         server.start()
+        val testHttpClient = OkHttpClient.Builder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
         val vmStore = ViewModelStore()
         try {
             val baseUrl = server.url("").toString().trimEnd('/')
             val eiClient = LaterboxEiClient(
+                okHttpClient = testHttpClient,
                 baseUrlProvider = { baseUrl },
                 authHeaderProvider = { null }
             )
@@ -474,7 +494,13 @@ class MoviesSessionStabilityTest {
                     hybridRecommendationCoordinator = coordinator
                 )
             )
-            awaitCondition(executor) {
+            awaitCondition(
+                executor,
+                debugMessage = {
+                    val s = vm.uiState.value
+                    "step=init feed=${s.feed != null} loading=${s.isLoading} forYou=${s.personalizedForYouRail.map { it.item.id }} layout=${vm.homepageLayoutState.value}"
+                }
+            ) {
                 val state = vm.uiState.value
                 state.feed != null &&
                     !state.isLoading &&
@@ -497,15 +523,25 @@ class MoviesSessionStabilityTest {
 
             // Explicit pull-to-refresh applies the cloud overlay and re-pins
             vm.refresh()
-            awaitCondition(executor) {
+            awaitCondition(
+                executor,
+                debugMessage = {
+                    val s = vm.uiState.value
+                    "step=refresh forYou=${s.personalizedForYouRail.map { it.item.id }} loading=${s.isLoading} refreshing=${s.isRefreshing} layout=${vm.homepageLayoutState.value} err=${s.errorMessage}"
+                }
+            ) {
                 vm.uiState.value.personalizedForYouRail.firstOrNull()?.item?.id == "drama_4" &&
                     vm.homepageLayoutState.value == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED
             }
             assertEquals("drama_4", vm.uiState.value.personalizedForYouRail.first().item.id)
         } finally {
+            overlayGate.complete(Unit)
             vmStore.clear()
+            testHttpClient.dispatcher.cancelAll()
+            testHttpClient.connectionPool.evictAll()
+            testHttpClient.dispatcher.executorService.shutdownNow()
             advanceUntilIdle()
-            server.shutdown()
+            runCatching { server.shutdown() }
             executor.shutdownNow()
             runCatching { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS) }
             db.close()

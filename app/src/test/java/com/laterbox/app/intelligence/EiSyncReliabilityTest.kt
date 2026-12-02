@@ -1064,7 +1064,7 @@ class EiSyncReliabilityTest {
             colRepoA.deleteCollection(colId)
             linkRepoA.deleteLink(linkId)
             assertFalse(moviesRepoA.toggleWatchlist(m1))
-            moviesRepoA.markUnwatched("moviebox", "m_1", null, null)
+            moviesRepoA.deleteViewingHistoryEntry("moviebox:m_1:0:0")
             understandingA.setTitleReaction(m1, null, timestampMs = clockMs)
             moviesRepoA.setTitleHidden(mHidden, hidden = false)
             understandingA.clearSuggestionDismissal(SuggestionDismissalType.PICK_BACK_UP, "https://example.com/article-tomb")

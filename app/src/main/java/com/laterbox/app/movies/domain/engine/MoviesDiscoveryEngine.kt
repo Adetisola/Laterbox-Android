@@ -580,7 +580,14 @@ object MoviesDiscoveryEngine {
             analyzedProfiles = analyzedProfiles
         )
         val minTarget = minOf(8, maxItems)
-        val combined = if (primary.size < minTarget && backfillCandidates.isNotEmpty()) {
+        val combined = if (
+            primary.size < minTarget &&
+            backfillCandidates.isNotEmpty() &&
+            (
+                uniquePool.size >= minTarget ||
+                    (uniquePool.size > 2 && (activePositiveFacets.isNotEmpty() || watchlist.size >= 2 || activeLikes > 0 || activeBehavioralWatches > 0))
+                )
+        ) {
             val usedKeys = primary.mapTo(mutableSetOf()) { it.first.stableMediaKey }
             val extras = rerankWithMmr(
                 scored = backfillCandidates.filter { it.first.stableMediaKey !in usedKeys },
@@ -611,7 +618,9 @@ object MoviesDiscoveryEngine {
         anchorSummaries: Map<String, MovieTitleSummary> = emptyMap(),
         maxGroups: Int = 2,
         maxItemsPerGroup: Int = 10,
-        profile: IntelligenceDiscoveryProfile = IntelligenceDiscoveryProfile()
+        profile: IntelligenceDiscoveryProfile = IntelligenceDiscoveryProfile(),
+        anchorDetailsByKey: Map<String, com.laterbox.app.movies.domain.model.MediaDetails> = emptyMap(),
+        completedKeysOverride: Set<String>? = null
     ): List<BecauseYouWatchedGroup> {
         if (maxGroups <= 0 || candidatePool.isEmpty()) return emptyList()
 
@@ -632,22 +641,23 @@ object MoviesDiscoveryEngine {
 
         val watchedKeys = watchHistory
             .filterNot { it.isTrailer }
-            .map { it.stableMediaKey }
-            .toSet()
+            .flatMapTo(mutableSetOf()) { listOfNotNull(it.stableMediaKey, it.compositeId, it.canonicalId) }
 
-        // Prefer strongly enjoyed / completed / rewatched titles; never anchor on disliked or hidden titles
-        val anchorHistory = watchHistory
+        // Prefer completed / explicitly watched titles; never anchor on partial watches, single episodes, disliked, or hidden titles
+        val eligibleAnchors = WatchCompletionEligibilityResolver.filterEligibleBywAnchors(
+            watchHistory = watchHistory,
+            detailsByKey = anchorDetailsByKey,
+            completedKeysOverride = completedKeysOverride
+        )
+        val anchorHistory = eligibleAnchors
             .asSequence()
             .filter {
-                !it.isTrailer &&
-                    !it.isHiddenTitle &&
-                    it.stableMediaKey !in hiddenMediaKeys &&
+                it.stableMediaKey !in hiddenMediaKeys &&
                     profile.reactionForKey(it.stableMediaKey, it.compositeId) != TitleReaction.DISLIKE
             }
             .sortedWith(
                 compareByDescending<WatchHistoryItem> { profile.reactionForKey(it.stableMediaKey, it.compositeId) == TitleReaction.LIKE }
                     .thenByDescending { it.rewatchCount > 0 }
-                    .thenByDescending { it.isCompleted }
                     .thenByDescending { it.lastWatchedAt }
             )
             .distinctBy { it.stableMediaKey }
@@ -686,7 +696,13 @@ object MoviesDiscoveryEngine {
             val secondaryBackfill = mutableListOf<Pair<MovieTitleSummary, Double>>()
             val scoredPairs = uniquePool.mapNotNull { candidate ->
                 val cKey = candidate.stableMediaKey
-                if (cKey == anchor.stableMediaKey || cKey in watchedKeys || cKey in usedCandidateKeys) {
+                val isSelfOrWatched = cKey == anchor.stableMediaKey ||
+                    candidate.compositeId == anchor.compositeId ||
+                    (!candidate.canonicalId.isNullOrBlank() && candidate.canonicalId == anchor.canonicalId) ||
+                    cKey in watchedKeys ||
+                    candidate.compositeId in watchedKeys ||
+                    (!candidate.canonicalId.isNullOrBlank() && candidate.canonicalId in watchedKeys)
+                if (isSelfOrWatched || cKey in usedCandidateKeys) {
                     return@mapNotNull null
                 }
                 val candidateProfile = analyzedPool.getOrPut(cKey) { MediaContentAnalyzer.analyze(candidate) }
@@ -717,7 +733,7 @@ object MoviesDiscoveryEngine {
                 analyzedProfiles = analyzedPool
             )
             val minGroupTarget = minOf(8, maxItemsPerGroup)
-            val mergedPairs = if (finalPairs.isNotEmpty() && finalPairs.size < minGroupTarget && secondaryBackfill.isNotEmpty()) {
+            val mergedPairs = if (finalPairs.isNotEmpty() && finalPairs.size < minGroupTarget && uniquePool.size >= minGroupTarget && secondaryBackfill.isNotEmpty()) {
                 val chosenKeys = finalPairs.mapTo(mutableSetOf()) { it.first.stableMediaKey }
                 val extras = rerankWithMmr(
                     scored = secondaryBackfill.filter { it.first.stableMediaKey !in chosenKeys },

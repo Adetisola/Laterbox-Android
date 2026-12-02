@@ -127,6 +127,29 @@ class HybridRecommendationCoordinator(
         mapDtoToOverlay(dto, candidatePool, hiddenMediaKeys, watchHistory, fromCache = true)
     }
 
+    private suspend fun resolveCompletedKeysForCoordinator(
+        watchHistory: List<WatchHistoryItem>
+    ): Set<String> {
+        val daoKeys = moviesDao?.let { dao ->
+            com.laterbox.app.movies.domain.engine.WatchCompletionEligibilityResolver
+                .resolveEligibleCompletedTitleKeys(dao)
+        }.orEmpty()
+        val movieMemKeys = watchHistory
+            .filter {
+                !it.isTrailer &&
+                    !it.isHiddenTitle &&
+                    !it.kind.isEpisodic &&
+                    (it.seasonNumber ?: 0) == 0 &&
+                    (it.episodeNumber ?: 0) == 0 &&
+                    com.laterbox.app.movies.domain.engine.WatchCompletionEligibilityResolver
+                        .classifyHistoryItemState(it)?.isCompletedOrWatched == true
+            }
+            .flatMapTo(LinkedHashSet()) { w ->
+                listOfNotNull(w.stableMediaKey, w.compositeId, w.canonicalId)
+            }
+        return daoKeys + movieMemKeys
+    }
+
     suspend fun fetchHybridOverlay(
         candidatePool: List<MovieTitleSummary>,
         watchHistory: List<WatchHistoryItem>,
@@ -147,7 +170,12 @@ class HybridRecommendationCoordinator(
 
         val validHistory = watchHistory.filter { !it.isTrailer && !it.isHiddenTitle }
         val watchHistoryKeys = validHistory.map { it.stableMediaKey }.distinct().take(120)
-        val completedKeys = validHistory.filter { it.isCompleted }.map { it.stableMediaKey }.distinct().take(120)
+        val eligibleCompletedSet = resolveCompletedKeysForCoordinator(validHistory)
+        val completedKeys = eligibleCompletedSet
+            .filter { ':' in it && !it.startsWith("canonical:") }
+            .ifEmpty { eligibleCompletedSet.toList() }
+            .distinct()
+            .take(120)
         val watchlistKeys = watchlist.map { it.stableMediaKey }.distinct().take(120)
         val mutedKeys = loadMutedSeriesKeys()
 
@@ -221,6 +249,7 @@ class HybridRecommendationCoordinator(
         val result = eiClient.getRecommendations(
             candidates = candidatesPayload,
             watchHistoryKeys = watchHistoryKeys,
+            completedKeys = completedKeys,
             watchlistKeys = watchlistKeys,
             hiddenKeys = hiddenMediaKeys.toList(),
             mutedKeys = mutedKeys,
@@ -396,6 +425,7 @@ class HybridRecommendationCoordinator(
             return summary
         }
 
+        val eligibleCompleted = resolveCompletedKeysForCoordinator(watchHistory)
         val picked = mutableListOf<PersonalizedTitleRecommendation>()
         val bywGroups = mutableListOf<BecauseYouWatchedGroup>()
         val discoveries = mutableListOf<MovieTitleSummary>()
@@ -406,7 +436,19 @@ class HybridRecommendationCoordinator(
         for (rail in comp.rails) {
             val resolvedPairs = rail.items.mapNotNull { it -> resolveItem(it)?.let { s -> it to s } }
             if (resolvedPairs.isEmpty()) continue
-            when (rail.strategy.lowercase()) {
+            val lowerStrategy = rail.strategy.lowercase()
+            val isBywNamed = rail.title.trim().startsWith("because you watched", ignoreCase = true) ||
+                rail.title.trim().startsWith("because you enjoyed", ignoreCase = true)
+            if (lowerStrategy == "because_you_enjoyed" || lowerStrategy == "because_you_watched" || isBywNamed) {
+                val anchorKey = rail.anchorMediaKey?.trim().orEmpty()
+                val anchorValid = if (anchorKey.isNotBlank()) {
+                    anchorKey in eligibleCompleted
+                } else {
+                    eligibleCompleted.isNotEmpty()
+                }
+                if (!anchorValid) continue
+            }
+            when (lowerStrategy) {
                 "picked_for_you", "session_recommendations", "catalogue_popular" -> {
                     resolvedPairs.forEach { (dtoItem, summary) ->
                         picked.add(
@@ -418,7 +460,7 @@ class HybridRecommendationCoordinator(
                         )
                     }
                 }
-                "because_you_enjoyed", "franchise_discovery" -> {
+                "because_you_enjoyed", "because_you_watched", "franchise_discovery" -> {
                     val anchorTitle = rail.title.removePrefix("Because You Enjoyed").trim().ifBlank { rail.title }
                     bywGroups.add(
                         BecauseYouWatchedGroup(
@@ -655,7 +697,12 @@ class HybridRecommendationCoordinator(
                 w.canonicalId?.takeIf { it.isNotBlank() }?.let(::add)
             }
         }
-        val validAnchorKeys = (watchedKeys + likedAnchorKeys) - allExcluded
+        val eligibleCompletedAnchorKeys = resolveCompletedKeysForCoordinator(validWatchedHistory) - allExcluded
+        val validAnchorKeys = if (validWatchedHistory.isNotEmpty()) {
+            eligibleCompletedAnchorKeys
+        } else {
+            (eligibleCompletedAnchorKeys + likedAnchorKeys) - allExcluded
+        }
 
         val lookup = LinkedHashMap<String, MovieTitleSummary>(candidatePool.size * 3)
         for (item in candidatePool) {
@@ -703,8 +750,13 @@ class HybridRecommendationCoordinator(
 
         val bywGroups = dto.becauseYouWatchedGroups.mapNotNull { g ->
             val anchorKey = g.anchorMediaKey.trim()
-            if (anchorKey.isNotBlank() && validAnchorKeys.isNotEmpty() && anchorKey !in validAnchorKeys) {
-                return@mapNotNull null
+            if (validWatchedHistory.isNotEmpty() || validAnchorKeys.isNotEmpty()) {
+                if (anchorKey.isNotBlank() && anchorKey !in validAnchorKeys) {
+                    return@mapNotNull null
+                }
+                if (anchorKey.isBlank() && validAnchorKeys.isEmpty()) {
+                    return@mapNotNull null
+                }
             }
             val items = g.items
                 .mapNotNull { r -> lookup[r.mediaKey] }

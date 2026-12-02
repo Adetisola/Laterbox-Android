@@ -380,6 +380,8 @@ class MoviesDiscoveryEngineTest {
                     titleId = "tv_time",
                     kind = MediaKind.TV_SERIES,
                     title = "Chrono Fracture",
+                    seasonNumber = 1,
+                    episodeNumber = 1,
                     positionMs = 1_800_000L,
                     durationMs = 1_800_000L,
                     lastWatchedAt = 10_000L,
@@ -387,7 +389,13 @@ class MoviesDiscoveryEngineTest {
                 )
             ),
             watchlist = listOf(sciFiSeriesAnchor),
-            candidatePool = listOf(sciFiSeriesAnchor, crossFormatMatch, unrelatedSeries)
+            candidatePool = listOf(sciFiSeriesAnchor, crossFormatMatch, unrelatedSeries),
+            anchorDetailsByKey = mapOf(
+                "moviebox:tv_time" to com.laterbox.app.movies.domain.model.MediaDetails(
+                    summary = sciFiSeriesAnchor,
+                    seasons = listOf(com.laterbox.app.movies.domain.model.SeasonSummary(seasonNumber = 1, episodeCount = 1, availableEpisodes = listOf(1)))
+                )
+            )
         )
         assertEquals(1, bywGroups.size)
         assertEquals(listOf("mov_time"), bywGroups[0].items.map { it.id })
@@ -421,6 +429,8 @@ class MoviesDiscoveryEngineTest {
                     titleId = "drama_a",
                     kind = MediaKind.TV_SERIES,
                     title = "Untitled Town",
+                    seasonNumber = 1,
+                    episodeNumber = 1,
                     positionMs = 1_800_000L,
                     durationMs = 1_800_000L,
                     lastWatchedAt = 20_000L,
@@ -428,7 +438,13 @@ class MoviesDiscoveryEngineTest {
                 )
             ),
             watchlist = listOf(genericDramaA),
-            candidatePool = listOf(genericDramaA, genericDramaB)
+            candidatePool = listOf(genericDramaA, genericDramaB),
+            anchorDetailsByKey = mapOf(
+                "moviebox:drama_a" to com.laterbox.app.movies.domain.model.MediaDetails(
+                    summary = genericDramaA,
+                    seasons = listOf(com.laterbox.app.movies.domain.model.SeasonSummary(seasonNumber = 1, episodeCount = 1, availableEpisodes = listOf(1)))
+                )
+            )
         )
         assertTrue(genericGroups.isEmpty())
     }

@@ -27,6 +27,7 @@ enum class ExperienceSignalType(
     PLAYBACK_COMPLETED("WATCH_COMPLETED"),
     STORY_COMPLETED("STORY_COMPLETED"),
     EPISODE_COMPLETED("EPISODE_COMPLETED"),
+    SERIES_COMPLETED("SERIES_COMPLETED"),
     TITLE_ABANDONED("EARLY_PLAYBACK_EXIT"),
     PLAYBACK_ABANDONED("PLAYBACK_ABANDONED"),
     AUTOPLAY_ACCEPTED("AUTOPLAY_ACCEPTED"),
@@ -203,13 +204,14 @@ enum class PlaybackProgressState {
     NEAR_COMPLETION,
     STORY_COMPLETED,
     PLAYBACK_COMPLETED,
+    EXPLICITLY_WATCHED,
     DISMISSED;
 
     val isContinueWatchingEligible: Boolean
         get() = this == IN_PROGRESS || this == NEAR_COMPLETION
 
     val isStoryOrPlaybackCompleted: Boolean
-        get() = this == STORY_COMPLETED || this == PLAYBACK_COMPLETED
+        get() = this == STORY_COMPLETED || this == PLAYBACK_COMPLETED || this == EXPLICITLY_WATCHED
 
     companion object {
         fun fromWire(value: String?): PlaybackProgressState =

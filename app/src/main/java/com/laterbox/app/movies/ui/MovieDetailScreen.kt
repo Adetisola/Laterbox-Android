@@ -771,10 +771,10 @@ fun MovieDetailScreen(
                                                             )
                                                             if (!uiState.isTitleCompleted) {
                                                                 DropdownMenuItem(
-                                                                    text = { Text("Mark as Watched", color = colors.textPrimary) },
+                                                                    text = { Text("Mark as watched", color = colors.textPrimary) },
                                                                     leadingIcon = {
                                                                         Icon(
-                                                                            painter = painterResource(LaterboxIcons.Check),
+                                                                            painter = painterResource(LaterboxIcons.Eye),
                                                                             contentDescription = null,
                                                                             tint = colors.textSecondary,
                                                                             modifier = Modifier.size(18.dp)
@@ -804,10 +804,10 @@ fun MovieDetailScreen(
                                                                     modifier = Modifier.testTag("detail_action_rewatch")
                                                                 )
                                                                 DropdownMenuItem(
-                                                                    text = { Text("Mark Unwatched", color = colors.textPrimary) },
+                                                                    text = { Text("Mark unwatched", color = colors.textPrimary) },
                                                                     leadingIcon = {
                                                                         Icon(
-                                                                            painter = painterResource(LaterboxIcons.Close),
+                                                                            painter = painterResource(LaterboxIcons.EyeOff),
                                                                             contentDescription = null,
                                                                             tint = colors.textSecondary,
                                                                             modifier = Modifier.size(18.dp)
@@ -865,7 +865,9 @@ fun MovieDetailScreen(
                                                                     },
                                                                     leadingIcon = {
                                                                         Icon(
-                                                                            painter = painterResource(LaterboxIcons.Bell),
+                                                                            painter = painterResource(
+                                                                                if (isMuted) LaterboxIcons.Bell else LaterboxIcons.BellOff
+                                                                            ),
                                                                             contentDescription = null,
                                                                             tint = colors.textSecondary,
                                                                             modifier = Modifier.size(18.dp)
@@ -1404,13 +1406,15 @@ fun MovieDetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(
-                                            painter = painterResource(LaterboxIcons.Check),
+                                            painter = painterResource(
+                                                if (uiState.isTitleCompleted) LaterboxIcons.EyeOff else LaterboxIcons.Eye
+                                            ),
                                             contentDescription = null,
                                             tint = if (uiState.isTitleCompleted) colors.accentPrimary else colors.textSecondary,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = if (uiState.isTitleCompleted) "Mark Unwatched" else "Mark Watched",
+                                            text = if (uiState.isTitleCompleted) "Mark unwatched" else "Mark as watched",
                                             style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
                                             color = colors.textPrimary
                                         )
@@ -2416,7 +2420,7 @@ private fun EpisodeRowCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            painter = painterResource(LaterboxIcons.Check),
+                            painter = painterResource(if (isWatched) LaterboxIcons.Eye else LaterboxIcons.EyeOff),
                             contentDescription = if (isWatched) "Mark episode unwatched" else "Mark episode watched",
                             tint = if (isWatched) colors.onAccentPrimary else colors.textTertiary,
                             modifier = Modifier.size(14.dp)
@@ -2432,23 +2436,6 @@ private fun EpisodeRowCard(
                 onSelectDownloadSource = onSelectDownloadSource,
                 onDismissResolutionPicker = onDismissResolutionPicker
             )
-            Surface(
-                shape = CircleShape,
-                color = colors.accentContainer,
-                border = BorderStroke(0.75.dp, colors.accentPrimary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("episode_play_button_${episode.seasonNumber}_${episode.episodeNumber}")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(LaterboxIcons.Play),
-                        contentDescription = "Play episode ${episode.episodeNumber}",
-                        tint = colors.accentPrimary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
         }
     }
 }

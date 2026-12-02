@@ -165,7 +165,7 @@ class OfflineAvailabilityUnifiedTest {
         // Movie matched directly and by canonical/alias (never by display title!)
         val movieAvail = index.availabilityForTitle("moviebox", "m_100", kind = MediaKind.MOVIE)
         assertEquals(OfflineAvailabilityStatus.MOVIE_READY, movieAvail.status)
-        assertEquals("Ready to watch", movieAvail.badgeText())
+        assertEquals("Downloaded", movieAvail.badgeText())
         assertTrue(index.hasMovieQuality("moviebox", "m_100", 1080))
         assertFalse(index.hasMovieQuality("moviebox", "m_100", 720))
 
@@ -192,7 +192,7 @@ class OfflineAvailabilityUnifiedTest {
         )
         assertEquals(OfflineAvailabilityStatus.SERIES_PARTIAL, partialSeries.status)
         assertFalse(partialSeries.isFullyReady)
-        assertEquals("2/10 ready", partialSeries.badgeText())
+        assertEquals("2/10 downloaded", partialSeries.badgeText())
 
         // Without total episode count known, still communicates partial episode count honestly
         val partialUnknownTotal = index.availabilityForTitle(
@@ -202,7 +202,7 @@ class OfflineAvailabilityUnifiedTest {
             kind = MediaKind.TV_SERIES
         )
         assertEquals(OfflineAvailabilityStatus.SERIES_PARTIAL, partialUnknownTotal.status)
-        assertEquals("2 eps ready", partialUnknownTotal.badgeText())
+        assertEquals("2 eps downloaded", partialUnknownTotal.badgeText())
 
         // Series with all 2 relevant episodes downloaded reports SERIES_COMPLETE
         val completeSeries = index.availabilityForTitle(
@@ -213,7 +213,7 @@ class OfflineAvailabilityUnifiedTest {
         )
         assertEquals(OfflineAvailabilityStatus.SERIES_COMPLETE, completeSeries.status)
         assertTrue(completeSeries.isFullyReady)
-        assertEquals("Ready to watch", completeSeries.badgeText())
+        assertEquals("Downloaded", completeSeries.badgeText())
 
         // Individual episodes vs non-downloaded episodes
         assertTrue(index.hasEpisode("moviebox", "s_200", 1, 1))
@@ -432,16 +432,16 @@ class OfflineAvailabilityUnifiedTest {
 
         composeTestRule.onNodeWithTag("hero_offline_badge_m_10", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Ready to watch")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
             .assertContentDescriptionContains("Ready to watch offline")
 
         composeTestRule.onNodeWithTag("poster_offline_badge_m_10", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Ready to watch")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
 
         composeTestRule.onNodeWithTag("poster_offline_badge_s_20", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("1/4 ready")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("1/4 downloaded")))
             .assertContentDescriptionContains("1 of 4 episodes ready to watch offline")
 
         composeTestRule.runOnUiThread { surfaceStepState.intValue = 1 }
@@ -449,18 +449,18 @@ class OfflineAvailabilityUnifiedTest {
 
         composeTestRule.onNodeWithTag("continue_watching_offline_m_10", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Ready to watch")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
 
         composeTestRule.onNodeWithTag("search_suggestion_offline_badge_m_10", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Ready to watch")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
 
         composeTestRule.runOnUiThread { surfaceStepState.intValue = 2 }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("collection_media_offline_m_10", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Ready to watch")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
     }
 
     @Test
@@ -590,7 +590,7 @@ class OfflineAvailabilityUnifiedTest {
 
         composeTestRule.onNodeWithTag("viewing_history_offline_moviebox:m_10:0:0", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Ready to watch")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
 
         composeTestRule.runOnUiThread { surfaceStepState.intValue = 1 }
         composeTestRule.waitForIdle()
@@ -598,11 +598,11 @@ class OfflineAvailabilityUnifiedTest {
         // Partial series badge on Series detail must NOT claim whole series is ready
         composeTestRule.onNodeWithTag("detail_offline_ready_badge", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("1/4 ready")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("1/4 downloaded")))
 
         composeTestRule.onNodeWithTag("episode_offline_badge_1_1", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Ready to watch")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
 
         composeTestRule.onNodeWithTag("episode_offline_badge_1_2", useUnmergedTree = true)
             .assertDoesNotExist()
@@ -612,14 +612,14 @@ class OfflineAvailabilityUnifiedTest {
 
         composeTestRule.onNodeWithTag("download_quality_ready_src_1080", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Ready to watch")))
+            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
 
         composeTestRule.runOnUiThread { surfaceStepState.intValue = 3 }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("player_offline_badge", useUnmergedTree = true)
             .assertIsDisplayed()
-        composeTestRule.onNodeWithText("Ready to watch", useUnmergedTree = true)
+        composeTestRule.onNodeWithText("Downloaded", useUnmergedTree = true)
             .assertIsDisplayed()
     }
 }

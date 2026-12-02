@@ -92,6 +92,15 @@ class MoviesRepositoryTest {
                           "data": {
                             "operatingList": [
                               {
+                                "type": "BANNER",
+                                "title": "Featured",
+                                "banner": {
+                                  "items": [
+                                    {"subjectId": "mb_home_1", "subjectType": 1, "title": "Live Movie", "cover": {"url": "https://cdn.example/1.jpg", "width": 1920, "height": 1080}}
+                                  ]
+                                }
+                              },
+                              {
                                 "type": "SUBJECTS_MOVIE",
                                 "title": "Featured",
                                 "subjects": [
@@ -199,6 +208,23 @@ class MoviesRepositoryTest {
                           "code": 0,
                           "data": {
                             "operatingList": [
+                              {
+                                "type": "BANNER",
+                                "title": "Featured",
+                                "banner": {
+                                  "items": [
+                                    {
+                                      "subjectId": "777",
+                                      "subjectType": 1,
+                                      "title": "MovieBox Feature",
+                                      "releaseDate": "2024-05-01",
+                                      "imdbRatingValue": "8.4",
+                                      "cover": {"url": "https://cdn.example/mb.jpg", "width": 1920, "height": 1080},
+                                      "detailPath": "moviebox-feature"
+                                    }
+                                  ]
+                                }
+                              },
                               {
                                 "type": "SUBJECTS_MOVIE",
                                 "title": "MovieBox Picks",
@@ -1278,7 +1304,7 @@ class MoviesRepositoryTest {
         )
 
         val feed = repo.getHomeFeed(forceRefresh = true).getOrThrow()
-        assertEquals(120, feed.featuredBanners.first { it.id == "dur_1" }.durationMinutes)
+        assertEquals(120, feed.sections.first().items.first { it.id == "dur_1" }.durationMinutes)
 
         val details = repo.getDetails("moviebox", "dur_1").getOrThrow()
         assertEquals(120, details.summary.durationMinutes)
@@ -1902,8 +1928,23 @@ class MoviesRepositoryTest {
         repo.saveWatchProgress(movie, positionMs = 120_000L, durationMs = 1_000_000L)
 
         val historyItem = repo.observeMovieWatchHistory().first().first { it.titleId == "perm_movie_1" }
-        assertTrue(historyItem.isCompleted)
+        assertFalse(historyItem.isCompleted)
+        assertEquals(com.laterbox.app.intelligence.model.PlaybackProgressState.IN_PROGRESS, historyItem.progressState)
         assertEquals(120_000L, historyItem.positionMs)
+
+        // Finishing the rewatch restores completed state and increments rewatchCount
+        fakeClockMs += 5_000L
+        repo.saveWatchProgressDetailed(
+            item = movie,
+            positionMs = 1_000_000L,
+            durationMs = 1_000_000L,
+            isPlaybackEnded = true,
+            cumulativeWatchedDeltaMs = 60_000L,
+            isGenuineTick = true
+        )
+        val rewatchedItem = repo.observeMovieWatchHistory().first().first { it.titleId == "perm_movie_1" }
+        assertTrue(rewatchedItem.isCompleted)
+        assertEquals(1, rewatchedItem.rewatchCount)
     }
 
     @Test

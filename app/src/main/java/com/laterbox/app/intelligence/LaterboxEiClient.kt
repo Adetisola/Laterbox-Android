@@ -206,7 +206,8 @@ class LaterboxEiClient(
         sessionExposureCounts: Map<String, Int>,
         surfaceKey: String = "movies_home",
         useCloudModels: Boolean = true,
-        seedProfile: CloudUserProfileDto? = null
+        seedProfile: CloudUserProfileDto? = null,
+        completedKeys: List<String>? = null
     ): Result<RecommendationV2ResponseDto> {
         if (candidates.isEmpty()) {
             return Result.failure(IllegalArgumentException("No candidates provided"))
@@ -214,6 +215,9 @@ class LaterboxEiClient(
         val body = JSONObject().apply {
             put("candidates", JSONArray().apply { candidates.take(160).forEach { put(it) } })
             put("watchHistoryKeys", JSONArray(watchHistoryKeys.take(200)))
+            if (completedKeys != null) {
+                put("completedKeys", JSONArray(completedKeys.take(200)))
+            }
             put("watchlistKeys", JSONArray(watchlistKeys.take(200)))
             put("hiddenKeys", JSONArray(hiddenKeys.take(200)))
             put("mutedKeys", JSONArray(mutedKeys.take(200)))

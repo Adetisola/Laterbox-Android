@@ -213,9 +213,11 @@ fun MoviePosterCard(
     isOfflineDownloaded: Boolean = false,
     offlineAvailability: OfflineMediaAvailability? = null,
     isInWatchlist: Boolean = false,
+    isWatched: Boolean = false,
     onToggleWatchlist: ((MovieTitleSummary) -> Unit)? = null,
     onAddToCollection: ((MovieTitleSummary) -> Unit)? = null,
     onMarkWatched: ((MovieTitleSummary) -> Unit)? = null,
+    onMarkUnwatched: ((MovieTitleSummary) -> Unit)? = null,
     onHideTitle: ((MovieTitleSummary) -> Unit)? = null,
     onRemoveFromViewed: ((MovieTitleSummary) -> Unit)? = null,
     onShareTitle: ((MovieTitleSummary) -> Unit)? = null,
@@ -232,6 +234,7 @@ fun MoviePosterCard(
     val hasContextualActions = onToggleWatchlist != null ||
         onAddToCollection != null ||
         onMarkWatched != null ||
+        onMarkUnwatched != null ||
         onHideTitle != null ||
         onRemoveFromViewed != null ||
         onShareTitle != null ||
@@ -391,12 +394,12 @@ fun MoviePosterCard(
                                             }
                                         )
                                     }
-                                    onMarkWatched?.let { mark ->
+                                    if (isWatched && onMarkUnwatched != null) {
                                         DropdownMenuItem(
-                                            text = { Text("Mark Watched", color = colors.textPrimary) },
+                                            text = { Text("Mark unwatched", color = colors.textPrimary) },
                                             leadingIcon = {
                                                 Icon(
-                                                    painter = painterResource(LaterboxIcons.Check),
+                                                    painter = painterResource(LaterboxIcons.EyeOff),
                                                     contentDescription = null,
                                                     tint = colors.textSecondary,
                                                     modifier = Modifier.size(18.dp)
@@ -404,9 +407,27 @@ fun MoviePosterCard(
                                             },
                                             onClick = {
                                                 menuExpanded = false
-                                                mark(item)
+                                                onMarkUnwatched(item)
                                             }
                                         )
+                                    } else {
+                                        onMarkWatched?.let { mark ->
+                                            DropdownMenuItem(
+                                                text = { Text("Mark as watched", color = colors.textPrimary) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        painter = painterResource(LaterboxIcons.Eye),
+                                                        contentDescription = null,
+                                                        tint = colors.textSecondary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    mark(item)
+                                                }
+                                            )
+                                        }
                                     }
                                     onShareTitle?.let { share ->
                                         DropdownMenuItem(
@@ -842,10 +863,10 @@ fun ContinueWatchingCard(
                                 }
                                 onMarkWatched?.let { mark ->
                                     DropdownMenuItem(
-                                        text = { Text("Mark Watched", color = colors.textPrimary) },
+                                        text = { Text("Mark as watched", color = colors.textPrimary) },
                                         leadingIcon = {
                                             Icon(
-                                                painter = painterResource(LaterboxIcons.Check),
+                                                painter = painterResource(LaterboxIcons.Eye),
                                                 contentDescription = null,
                                                 tint = colors.textSecondary,
                                                 modifier = Modifier.size(18.dp)

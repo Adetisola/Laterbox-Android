@@ -514,7 +514,8 @@ class HybridRecommendationsAndMediaProfileTest {
             positionMs = 1_000L,
             durationMs = 5_000L,
             lastWatchedAt = 99_000L,
-            historyKey = "moviebox:m1:0:0"
+            historyKey = "moviebox:m1:0:0",
+            isCompleted = true
         )
 
         val recJson = JSONObject().apply {

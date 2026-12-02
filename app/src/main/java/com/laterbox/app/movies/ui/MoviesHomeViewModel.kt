@@ -2131,15 +2131,16 @@ class MoviesHomeViewModel(
                         }
                     }
                     if (markedCount <= 0) {
-                        moviesRepository.markWatched(
-                            item = item,
-                            durationMs = (item.durationMinutes ?: 45) * 60_000L
+                        _markingWatchedState.value = MarkingWatchedToastState.Failed(
+                            requestId = reqId,
+                            message = "No episode list available to mark watched."
+                        )
+                    } else {
+                        _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                            requestId = reqId,
+                            message = "Series marked as watched."
                         )
                     }
-                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
-                        requestId = reqId,
-                        message = "Series marked as watched."
-                    )
                 } else {
                     moviesRepository.markWatched(
                         item = item,
@@ -2519,12 +2520,17 @@ class MoviesHomeViewModel(
                     sessionExposureCounts = exposureSnapshot
                 )
 
+                val eligibleCompletedKeys = runCatching {
+                    moviesRepository.getEligibleCompletedTitleKeys()
+                }.getOrDefault(emptySet())
+
                 val byw = MoviesDiscoveryEngine.buildBecauseYouWatchedGroups(
                     watchHistory = historySnapshot,
                     watchlist = watchlistSnapshot,
                     candidatePool = candidatePool,
                     hiddenMediaKeys = hidden,
-                    profile = profile
+                    profile = profile,
+                    completedKeysOverride = eligibleCompletedKeys
                 )
                 val forYou = MoviesDiscoveryEngine.buildPersonalizedForYouRail(
                     watchHistory = historySnapshot,
@@ -2561,9 +2567,7 @@ class MoviesHomeViewModel(
                     hiddenKeys = hidden,
                     watchlist = watchlistSnapshot
                 )
-                val completedKeys = historySnapshot
-                    .filter { it.isCompleted || it.progressState.isStoryOrPlaybackCompleted }
-                    .flatMapTo(mutableSetOf()) { listOf(it.stableMediaKey, it.compositeId) }
+                val completedKeys = eligibleCompletedKeys
 
                 val followedSeriesKeys = (
                     historySnapshot.filter { it.kind == MediaKind.TV_SERIES || it.kind == MediaKind.SHORT_DRAMA }
@@ -2588,7 +2592,9 @@ class MoviesHomeViewModel(
                 val recRanker = recommendationRanker
                 val rankedCandidates = if (candGen != null && recRanker != null && personalizationActive) {
                     val anchorTitles = candidatePool.filter { item ->
-                        historySnapshot.any { h -> h.compositeId == item.compositeId || h.canonicalId == item.canonicalId }
+                        item.stableMediaKey in eligibleCompletedKeys ||
+                            item.compositeId in eligibleCompletedKeys ||
+                            (!item.canonicalId.isNullOrBlank() && item.canonicalId in eligibleCompletedKeys)
                     }.take(4)
                     val cands = candGen.generate(
                         com.laterbox.app.movies.domain.engine.CandidateGenerationInput(
@@ -2749,7 +2755,6 @@ class MoviesHomeViewModel(
                 }
 
                 val dedupedForYou = forYou.filterNot { matchesExcludedKeys(it.item, heroDedupeKeys) }
-                    .let { if (it.isNotEmpty()) it else forYou }
                     .let { initial ->
                         if (initial.isEmpty() || initial.size >= 8) {
                             initial.take(10)

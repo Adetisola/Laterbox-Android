@@ -268,10 +268,21 @@ class ContextualNotificationEngine(
         if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
 
         val dao = database.moviesDao()
-        val mutedKeys = dao.getAllSeriesPreferencesSnapshot()
+        val rawMutedKeys = dao.getAllSeriesPreferencesSnapshot()
             .filter { it.remindersMuted }
             .map { it.mediaKey }
             .toSet()
+        val linksByCanon = dao.getAllProviderLinks().groupBy { it.canonicalId }
+        val mutedKeys = buildSet {
+            addAll(rawMutedKeys)
+            for ((canonId, links) in linksByCanon) {
+                val compositeKeys = links.map { "${it.providerId}:${it.providerTitleId}" }
+                if (canonId in rawMutedKeys || compositeKeys.any { it in rawMutedKeys }) {
+                    add(canonId)
+                    addAll(compositeKeys)
+                }
+            }
+        }
 
         fun isMuted(canonicalId: String?, compositeId: String): Boolean =
             (canonicalId != null && canonicalId in mutedKeys) || compositeId in mutedKeys

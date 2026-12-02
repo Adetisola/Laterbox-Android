@@ -26,6 +26,9 @@ object LaterboxIcons {
     @DrawableRes val Copy = R.drawable.ic_huge_copy
     @DrawableRes val Share = R.drawable.ic_huge_share
     @DrawableRes val Bell = R.drawable.ic_huge_bell
+    @DrawableRes val BellOff = R.drawable.ic_huge_bell_off
+    @DrawableRes val Eye = R.drawable.ic_huge_eye
+    @DrawableRes val EyeOff = R.drawable.ic_huge_eye_off
     @DrawableRes val Clock = R.drawable.ic_huge_clock
     @DrawableRes val ChevronDown = R.drawable.ic_huge_chevron_down
     @DrawableRes val ChevronRight = R.drawable.ic_huge_chevron_right

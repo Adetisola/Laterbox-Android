@@ -654,15 +654,16 @@ class MoviesCatalogueViewModel(
                         }
                     }
                     if (markedCount <= 0) {
-                        moviesRepository.markWatched(
-                            item = item,
-                            durationMs = (item.durationMinutes ?: 45) * 60_000L
+                        _markingWatchedState.value = MarkingWatchedToastState.Failed(
+                            requestId = reqId,
+                            message = "No episode list available to mark watched."
+                        )
+                    } else {
+                        _markingWatchedState.value = MarkingWatchedToastState.Completed(
+                            requestId = reqId,
+                            message = "Series marked as watched."
                         )
                     }
-                    _markingWatchedState.value = MarkingWatchedToastState.Completed(
-                        requestId = reqId,
-                        message = "Series marked as watched."
-                    )
                 } else {
                     moviesRepository.markWatched(
                         item = item,

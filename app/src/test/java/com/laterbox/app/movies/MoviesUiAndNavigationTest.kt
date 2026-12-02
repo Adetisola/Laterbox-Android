@@ -1593,9 +1593,9 @@ class MoviesUiAndNavigationTest {
         }
 
         composeTestRule.onNodeWithTag("poster_offline_badge_${sampleMovie.id}", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Ready to watch", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Downloaded", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("poster_actions_${sampleMovie.id}").performClick()
-        composeTestRule.onNodeWithText("Mark Watched").performClick()
+        composeTestRule.onNodeWithText("Mark as watched").performClick()
         assertEquals(sampleMovie.id, markedWatchedItem?.id)
 
         composeTestRule.onNodeWithTag("poster_actions_${sampleMovie.id}").performClick()
@@ -2762,7 +2762,7 @@ class MoviesUiAndNavigationTest {
         // Long-pressing anywhere on the poster card opens the More menu
         composeTestRule.onNodeWithTag("movie_card_${item.providerId}_${item.id}")
             .performTouchInput { longClick() }
-        composeTestRule.onNodeWithText("Mark Watched").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Mark as watched").assertIsDisplayed().performClick()
         assertTrue(markedWatched)
     }
 

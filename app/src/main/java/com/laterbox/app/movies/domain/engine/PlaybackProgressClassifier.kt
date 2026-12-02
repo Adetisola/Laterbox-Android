@@ -117,8 +117,9 @@ object PlaybackProgressClassifier {
 
         val wasStoryDone = input.previousStoryCompletedAt != null ||
             input.previousState == PlaybackProgressState.STORY_COMPLETED
-        val wasPlaybackDone = input.previousPlaybackCompletedAt != null ||
-            input.previousState == PlaybackProgressState.PLAYBACK_COMPLETED
+        val wasPlaybackDone = (input.previousPlaybackCompletedAt != null && !likelyForwardSeekJump) ||
+            input.previousState == PlaybackProgressState.PLAYBACK_COMPLETED ||
+            input.previousState == PlaybackProgressState.EXPLICITLY_WATCHED
 
         // Rewind back into mid-content starts an active rewatch cleanly in Continue Watching
         val rewoundIntoContent = (wasStoryDone || wasPlaybackDone) &&

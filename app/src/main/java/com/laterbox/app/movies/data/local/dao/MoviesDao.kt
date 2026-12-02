@@ -25,6 +25,9 @@ interface MoviesDao {
     @Query("SELECT * FROM movie_cache_entries WHERE cache_key = :cacheKey LIMIT 1")
     suspend fun getCacheEntry(cacheKey: String): MovieCacheEntryEntity?
 
+    @Query("SELECT * FROM movie_cache_entries WHERE cache_key LIKE 'details:%'")
+    suspend fun getAllDetailsCacheEntriesSnapshot(): List<MovieCacheEntryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCacheEntry(entry: MovieCacheEntryEntity)
 
@@ -99,7 +102,7 @@ interface MoviesDao {
         WHERE w.is_trailer = 0
           AND w.hidden_from_continue_watching = 0
           AND w.is_hidden_title = 0
-          AND w.progress_state NOT IN ('STORY_COMPLETED', 'PLAYBACK_COMPLETED', 'DISMISSED')
+          AND w.progress_state NOT IN ('STORY_COMPLETED', 'PLAYBACK_COMPLETED', 'EXPLICITLY_WATCHED', 'DISMISSED')
           AND (
               w.progress_state IN ('IN_PROGRESS', 'NEAR_COMPLETION')
               OR (w.is_completed = 0 AND w.position_ms > 10000 AND w.duration_ms > 0)

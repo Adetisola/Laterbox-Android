@@ -1023,17 +1023,46 @@ class ChatViewModel(
                         actionSucceeded = false
                         "I couldn't find \"${action.title}\". Nothing was changed."
                     } else {
-                        val episodeLabel = if (action.seasonNumber != null && action.episodeNumber != null) {
-                            "S${action.seasonNumber}E${action.episodeNumber}"
-                        } else null
-                        repo.markWatchedWithSignalPolicy(
-                            item = summary,
-                            seasonNumber = action.seasonNumber,
-                            episodeNumber = action.episodeNumber,
-                            episodeLabel = episodeLabel,
-                            recordSignal = false
-                        )
-                        "Marked \"${summary.title}\"$epSuffix as watched in your viewing history."
+                        if (summary.kind.isEpisodic && (action.seasonNumber == null || action.episodeNumber == null)) {
+                            val details = repo.getDetails(summary.providerId, summary.id, forceRefresh = false).getOrNull()
+                            val seasons = details?.seasons.orEmpty()
+                            val markedCount = if (seasons.isNotEmpty()) {
+                                repo.markSeriesWatched(item = summary, seasons = seasons)
+                            } else {
+                                val s1Eps = repo.getEpisodes(summary.providerId, summary.id, 1).getOrNull().orEmpty()
+                                if (s1Eps.isNotEmpty()) {
+                                    repo.markSeriesWatched(
+                                        item = summary,
+                                        seasons = listOf(
+                                            com.laterbox.app.movies.domain.model.SeasonSummary(
+                                                seasonNumber = 1,
+                                                episodeCount = s1Eps.size,
+                                                availableEpisodes = s1Eps.map { it.episodeNumber }
+                                            )
+                                        ),
+                                        episodesBySeason = mapOf(1 to s1Eps)
+                                    )
+                                } else 0
+                            }
+                            if (markedCount <= 0) {
+                                actionSucceeded = false
+                                "I couldn't load an episode list for \"${summary.title}\". Nothing was changed."
+                            } else {
+                                "Marked \"${summary.title}\" as watched in your viewing history."
+                            }
+                        } else {
+                            val episodeLabel = if (action.seasonNumber != null && action.episodeNumber != null) {
+                                "S${action.seasonNumber}E${action.episodeNumber}"
+                            } else null
+                            repo.markWatchedWithSignalPolicy(
+                                item = summary,
+                                seasonNumber = action.seasonNumber,
+                                episodeNumber = action.episodeNumber,
+                                episodeLabel = episodeLabel,
+                                recordSignal = false
+                            )
+                            "Marked \"${summary.title}\"$epSuffix as watched in your viewing history."
+                        }
                     }
                 } else {
                     repo.markUnwatched(

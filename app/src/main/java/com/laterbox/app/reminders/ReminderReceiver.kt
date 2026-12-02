@@ -251,8 +251,22 @@ class ReminderReceiver : BroadcastReceiver() {
                             if (reminder == null || reminder.isDismissed) {
                                 return@withTimeoutOrNull
                             }
-                            val seriesPrefs = moviesDao.getSeriesPreferences(mediaKey)
-                            if (seriesPrefs?.remindersMuted == true) {
+                            val resolvedPid = reminder.providerId.ifBlank { providerId }
+                            val resolvedTid = reminder.titleId.ifBlank { titleId }
+                            val resolver = com.laterbox.app.movies.data.resolver.MediaResolver(moviesDao)
+                            val cid = resolver.resolveCanonicalIdForProvider(resolvedPid, resolvedTid)
+                            val linkedKeys = resolver.getLinksForTitle(resolvedPid, resolvedTid)
+                                .map { "${it.providerId}:${it.providerTitleId}" }
+                            val keysToCheck = buildSet {
+                                add(mediaKey)
+                                if (resolvedPid.isNotBlank() && resolvedTid.isNotBlank()) {
+                                    add("$resolvedPid:$resolvedTid")
+                                }
+                                if (!cid.isNullOrBlank()) add(cid)
+                                addAll(linkedKeys)
+                            }
+                            val isMuted = keysToCheck.any { k -> moviesDao.getSeriesPreferences(k)?.remindersMuted == true }
+                            if (isMuted) {
                                 return@withTimeoutOrNull
                             }
 

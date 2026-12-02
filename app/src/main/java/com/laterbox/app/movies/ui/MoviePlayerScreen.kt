@@ -691,6 +691,7 @@ private fun ActiveVideoPlayerContent(
     var playerErrorText by remember { mutableStateOf<String?>(null) }
 
     val latestSaveEpisodeProgress by rememberUpdatedState(onSaveProgressForEpisode)
+    val latestSaveProgressWithState by rememberUpdatedState(onSaveProgressWithState)
     val latestSelectedSpeed by rememberUpdatedState(selectedSpeed)
     val latestIsLocked by rememberUpdatedState(isLocked)
     val latestShowControls by rememberUpdatedState(showControls)
@@ -1252,7 +1253,12 @@ private fun ActiveVideoPlayerContent(
                         exoPlayer.seekTo(safeSeekTarget)
                         if (wasPlaying) exoPlayer.playWhenReady = true
                         clockState.positionMs = safeSeekTarget
-                        latestSaveEpisodeProgress(safeSeekTarget, dur, snapshotEpisodeKey)
+                        val withState = latestSaveProgressWithState
+                        if (withState != null) {
+                            withState(safeSeekTarget, dur, snapshotEpisodeKey, false, false)
+                        } else {
+                            latestSaveEpisodeProgress(safeSeekTarget, dur, snapshotEpisodeKey)
+                        }
                         latestOnLogSegmentSkipped?.invoke(
                             autoTarget.segmentType.wireName,
                             cur,
@@ -1423,11 +1429,13 @@ private fun ActiveVideoPlayerContent(
                     exoPlayer.seekTo(finalTargetMs)
                     clockState.positionMs = finalTargetMs
                     isHorizontalScrubbing = false
-                    latestSaveEpisodeProgress(
-                        finalTargetMs,
-                        exoPlayer.duration.coerceAtLeast(0L),
-                        playbackEpisodeKey
-                    )
+                    val dur = exoPlayer.duration.coerceAtLeast(0L)
+                    val withState = latestSaveProgressWithState
+                    if (withState != null) {
+                        withState(finalTargetMs, dur, playbackEpisodeKey, false, false)
+                    } else {
+                        latestSaveEpisodeProgress(finalTargetMs, dur, playbackEpisodeKey)
+                    }
                 },
                 onHorizontalScrubCancel = {
                     isHorizontalScrubbing = false
@@ -1743,7 +1751,7 @@ private fun ActiveVideoPlayerContent(
                                 border = BorderStroke(0.75.dp, Color(0xFF81C784).copy(alpha = 0.7f)),
                                 modifier = Modifier
                                     .padding(end = 6.dp)
-                                    .semantics { contentDescription = "Ready to watch offline" }
+                                    .semantics { contentDescription = "Downloaded offline" }
                                     .testTag("player_offline_badge")
                             ) {
                                 Text(
@@ -2092,6 +2100,14 @@ private fun ActiveVideoPlayerContent(
                             onSeekingChange = { seeking -> isSeeking = seeking },
                             onSaveProgress = { posMs, durMs ->
                                 latestSaveEpisodeProgress(posMs, durMs, playbackEpisodeKey)
+                            },
+                            onSaveNonGenuineSeekProgress = { posMs, durMs ->
+                                val withState = latestSaveProgressWithState
+                                if (withState != null) {
+                                    withState(posMs, durMs, playbackEpisodeKey, false, false)
+                                } else {
+                                    latestSaveEpisodeProgress(posMs, durMs, playbackEpisodeKey)
+                                }
                             }
                         )
 
@@ -2994,7 +3010,7 @@ private fun ActiveVideoPlayerContent(
                                         shape = RoundedCornerShape(6.dp),
                                         color = Color(0xFF1B5E20).copy(alpha = 0.16f),
                                         border = BorderStroke(0.75.dp, Color(0xFF4CAF50).copy(alpha = 0.55f)),
-                                        modifier = Modifier.semantics { contentDescription = "Ready to watch offline" }
+                                        modifier = Modifier.semantics { contentDescription = "Downloaded offline" }
                                     ) {
                                         Text(
                                             text = OfflineMediaAvailability.READY_LABEL,
@@ -3291,6 +3307,7 @@ private fun PlayerTimelineBar(
     isSeeking: Boolean,
     onSeekingChange: (Boolean) -> Unit,
     onSaveProgress: (posMs: Long, durMs: Long) -> Unit,
+    onSaveNonGenuineSeekProgress: ((posMs: Long, durMs: Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -3333,7 +3350,7 @@ private fun PlayerTimelineBar(
                 exoPlayer.seekTo(target)
                 clockState.positionMs = target
                 onSeekingChange(false)
-                onSaveProgress(target, durationMs)
+                (onSaveNonGenuineSeekProgress ?: onSaveProgress)(target, durationMs)
             },
             colors = SliderDefaults.colors(
                 thumbColor = colors.accentPrimary,

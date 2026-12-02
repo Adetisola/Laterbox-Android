@@ -352,9 +352,11 @@ class EiSyncCoordinator(
         val historyDao = database.moviesDao()
         val recentHistory = runCatching { historyDao.getWatchHistorySnapshot(limit = 80) }.getOrDefault(emptyList())
         val watchHistoryKeys = recentHistory.map { "${it.providerId}:${it.titleId}" }.distinct().take(100)
-        val completedKeys = recentHistory
-            .filter { com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.isEntityCompleted(it) }
-            .map { "${it.providerId}:${it.titleId}" }
+        val completedKeysSet = com.laterbox.app.movies.domain.engine.WatchCompletionEligibilityResolver
+            .resolveEligibleCompletedTitleKeys(historyDao, limit = 500)
+        val completedKeys = completedKeysSet
+            .filter { ':' in it && !it.startsWith("canonical:") }
+            .ifEmpty { completedKeysSet.toList() }
             .distinct()
             .take(100)
 
@@ -796,6 +798,10 @@ class EiSyncCoordinator(
                         put("rewatchCount", h.rewatchCount)
                         put("hiddenFromContinueWatching", h.hiddenFromContinueWatching)
                         put("isHiddenTitle", h.isHiddenTitle)
+                        put("progressState", h.progressState)
+                        put("storyCompletedAt", h.storyCompletedAt ?: JSONObject.NULL)
+                        put("playbackCompletedAt", h.playbackCompletedAt ?: JSONObject.NULL)
+                        put("cumulativeWatchedMs", h.cumulativeWatchedMs)
                     }
                 )
             }
@@ -1100,6 +1106,16 @@ class EiSyncCoordinator(
                     } else {
                         val lastWatched = p.optLong("lastWatchedAt", item.updatedAtMs)
                         if (existing == null || lastWatched > existing.lastWatchedAt) {
+                            val pulledCompleted = p.optBoolean("isCompleted", false)
+                            val fallbackProgressState = if (pulledCompleted) {
+                                com.laterbox.app.intelligence.model.PlaybackProgressState.PLAYBACK_COMPLETED.name
+                            } else {
+                                com.laterbox.app.intelligence.model.PlaybackProgressState.NOT_STARTED.name
+                            }
+                            val pulledProgressState = optNullableString(p, "progressState")
+                                ?: fallbackProgressState
+                            val pulledStoryAt = if (p.has("storyCompletedAt") && !p.isNull("storyCompletedAt")) p.optLong("storyCompletedAt") else null
+                            val pulledPlaybackAt = if (p.has("playbackCompletedAt") && !p.isNull("playbackCompletedAt")) p.optLong("playbackCompletedAt") else null
                             mDao.upsertWatchHistory(
                                 MovieWatchHistoryEntity(
                                     historyKey = key,
@@ -1118,11 +1134,15 @@ class EiSyncCoordinator(
                                     lastWatchedAt = lastWatched,
                                     canonicalId = optNullableString(p, "canonicalId"),
                                     isTrailer = p.optBoolean("isTrailer", false),
-                                    isCompleted = p.optBoolean("isCompleted", false),
+                                    isCompleted = pulledCompleted,
                                     completedAt = if (p.has("completedAt") && !p.isNull("completedAt")) p.optLong("completedAt") else null,
                                     rewatchCount = p.optInt("rewatchCount", 0),
                                     hiddenFromContinueWatching = p.optBoolean("hiddenFromContinueWatching", false),
-                                    isHiddenTitle = p.optBoolean("isHiddenTitle", false)
+                                    isHiddenTitle = p.optBoolean("isHiddenTitle", false),
+                                    progressState = pulledProgressState,
+                                    storyCompletedAt = pulledStoryAt,
+                                    playbackCompletedAt = pulledPlaybackAt,
+                                    cumulativeWatchedMs = p.optLong("cumulativeWatchedMs", 0L)
                                 )
                             )
                         }
