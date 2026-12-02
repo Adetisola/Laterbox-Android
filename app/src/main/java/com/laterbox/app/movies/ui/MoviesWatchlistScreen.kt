@@ -81,6 +81,7 @@ fun MoviesWatchlistScreen(
     val typography = LaterboxTheme.typography
     var kindFilter by remember { mutableStateOf(WatchlistKindFilter.ALL) }
     var collectionPickerTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
+    var shareSheetTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
 
     val offlineLookup = remember(offlineMatches) { OfflineMediaLookup.from(offlineMatches) }
 
@@ -91,6 +92,13 @@ fun MoviesWatchlistScreen(
             WatchlistKindFilter.TV_SERIES -> watchlist.filter { it.kind == MediaKind.TV_SERIES }
             WatchlistKindFilter.SHORT_DRAMAS -> watchlist.filter { it.kind == MediaKind.SHORT_DRAMA }
         }
+    }
+
+    shareSheetTarget?.let { target ->
+        com.laterbox.app.media.share.LaterboxTitleShareBottomSheet(
+            item = target,
+            onDismiss = { shareSheetTarget = null }
+        )
     }
 
     collectionPickerTarget?.let { target ->
@@ -255,7 +263,6 @@ fun MoviesWatchlistScreen(
                 ) {
                     items(filteredItems, key = { "wl_grid_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                         val offlineAvail = offlineLookup.availabilityForTitle(item)
-                        val watchlistContext = androidx.compose.ui.platform.LocalContext.current
                         MoviePosterCard(
                             item = item,
                             onClick = { onOpenDetail(item.providerId, item.id) },
@@ -270,7 +277,7 @@ fun MoviesWatchlistScreen(
                             onMarkWatched = onMarkWatched,
                             onMarkUnwatched = onMarkUnwatched,
                             onHideTitle = onHideTitle,
-                            onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(watchlistContext, it) },
+                            onShareTitle = { shareSheetTarget = it },
                             titleReaction = titleReactions[item.stableMediaKey]
                                 ?: item.canonicalId?.let { titleReactions[it] }
                                 ?: titleReactions[item.compositeId],

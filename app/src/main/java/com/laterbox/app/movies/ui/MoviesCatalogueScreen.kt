@@ -121,6 +121,14 @@ fun MoviesCatalogueScreen(
     val focusManager = LocalFocusManager.current
     var showExpandedFilters by remember { mutableStateOf(false) }
     var collectionPickerTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
+    var shareSheetTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
+
+    shareSheetTarget?.let { target ->
+        com.laterbox.app.media.share.LaterboxTitleShareBottomSheet(
+            item = target,
+            onDismiss = { shareSheetTarget = null }
+        )
+    }
 
     collectionPickerTarget?.let { target ->
         val memberIds by (observeMemberCollectionIds?.invoke(target) ?: remember { kotlinx.coroutines.flow.emptyFlow() })
@@ -735,7 +743,6 @@ fun MoviesCatalogueScreen(
                             }
                         }
                         val offlineAvail = offlineLookup.availabilityForTitle(item)
-                        val catContext = androidx.compose.ui.platform.LocalContext.current
                         MoviePosterCard(
                             item = item,
                             onClick = { onOpenDetail(item.providerId, item.id) },
@@ -748,7 +755,7 @@ fun MoviesCatalogueScreen(
                             onMarkWatched = onMarkWatched,
                             onMarkUnwatched = onMarkUnwatched,
                             onHideTitle = onHideTitle,
-                            onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(catContext, it) },
+                            onShareTitle = { shareSheetTarget = it },
                             titleReaction = uiState.reactionFor(item),
                             onSetTitleReaction = onSetTitleReaction
                         )
@@ -799,7 +806,6 @@ fun MoviesCatalogueScreen(
                                 }
                             }
                             val offlineAvail = offlineLookup.availabilityForTitle(item)
-                            val suppContext = androidx.compose.ui.platform.LocalContext.current
                             MoviePosterCard(
                                 item = item,
                                 onClick = { onOpenDetail(item.providerId, item.id) },
@@ -812,7 +818,7 @@ fun MoviesCatalogueScreen(
                                 onMarkWatched = onMarkWatched,
                                 onMarkUnwatched = onMarkUnwatched,
                                 onHideTitle = onHideTitle,
-                                onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(suppContext, it) },
+                                onShareTitle = { shareSheetTarget = it },
                                 titleReaction = uiState.reactionFor(item),
                                 onSetTitleReaction = onSetTitleReaction,
                                 showSourceStatusBadge = true

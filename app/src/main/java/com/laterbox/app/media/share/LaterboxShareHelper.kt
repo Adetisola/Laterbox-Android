@@ -1,11 +1,22 @@
 package com.laterbox.app.media.share
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey
 import com.laterbox.app.media.domain.model.MediaAsset
@@ -18,7 +29,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import kotlin.coroutines.resume
 
 sealed interface LaterboxShareTarget {
     data class TitleDeepLink(
@@ -225,11 +242,279 @@ object LaterboxShareHelper {
         }
     }
 
+    sealed interface CardExportOutcome {
+        data class Shared(
+            val uri: Uri,
+            val savedToPublicGallery: Boolean,
+        ) : CardExportOutcome
+
+        data class SavedButShareFailed(
+            val uri: Uri,
+            val savedToPublicGallery: Boolean,
+            val errorMessage: String,
+        ) : CardExportOutcome
+
+        data class Failed(
+            val errorMessage: String,
+        ) : CardExportOutcome
+    }
+
+    @VisibleForTesting
+    internal data class SavedShareImage(
+        val uri: Uri,
+        val savedToPublicGallery: Boolean,
+    )
+
+    fun buildTitleShareCaption(title: String, url: String): String =
+        "Watch \"$title\" on Laterbox\n$url"
+
+    suspend fun exportAndShareTitleCard(
+        context: Context,
+        item: MovieTitleSummary,
+        theme: ShareCardTheme,
+        nowMs: Long = System.currentTimeMillis(),
+    ): CardExportOutcome {
+        val shareUrl = resolveTitleShareUrl(item)
+            ?: return CardExportOutcome.Failed("Unable to create share link for this title.")
+        val cardData = TitleShareCardMetadataMapper.fromSummary(item)
+
+        val bitmap = try {
+            LaterboxShareCardRenderer.renderCardBitmap(
+                context = context,
+                card = cardData,
+                theme = theme
+            )
+        } catch (t: Throwable) {
+            return CardExportOutcome.Failed(
+                t.message?.takeIf { it.isNotBlank() } ?: "Unable to render share card."
+            )
+        }
+
+        val savedImage = try {
+            val filename = buildShareCardFilename(item.title, theme, nowMs)
+            saveBitmapToShareUri(
+                context = context,
+                bitmap = bitmap,
+                filename = filename
+            )
+        } catch (t: Throwable) {
+            return CardExportOutcome.Failed(
+                t.message?.takeIf { it.isNotBlank() } ?: "Unable to save share card image."
+            )
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+
+        val shareIntent = buildCardShareIntent(
+            title = item.title,
+            url = shareUrl,
+            contentUri = savedImage.uri
+        )
+        val launched = launchChooser(
+            context = context,
+            sendIntent = shareIntent,
+            chooserTitle = "Share ${item.title}",
+            showFailureToast = false
+        )
+        return if (launched) {
+            recordShareIntelligenceSignal(context, item)
+            CardExportOutcome.Shared(
+                uri = savedImage.uri,
+                savedToPublicGallery = savedImage.savedToPublicGallery
+            )
+        } else {
+            val preservationNote = if (savedImage.savedToPublicGallery) {
+                "Card saved to Pictures/Laterbox, but no app was found to share it."
+            } else {
+                "Card exported, but no app was found to share it."
+            }
+            CardExportOutcome.SavedButShareFailed(
+                uri = savedImage.uri,
+                savedToPublicGallery = savedImage.savedToPublicGallery,
+                errorMessage = preservationNote
+            )
+        }
+    }
+
+    @VisibleForTesting
+    internal fun buildCardShareIntent(
+        title: String,
+        url: String,
+        contentUri: Uri,
+    ): Intent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_SUBJECT, title)
+        putExtra(Intent.EXTRA_TEXT, buildTitleShareCaption(title = title, url = url))
+        putExtra(Intent.EXTRA_STREAM, contentUri)
+        clipData = ClipData.newRawUri(title, contentUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    internal fun buildShareCardFilename(
+        title: String,
+        theme: ShareCardTheme,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val cleanBase = title
+            .replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
+            .trim()
+            .replace(Regex("\\s+"), "_")
+            .take(56)
+            .ifBlank { "Laterbox_Card" }
+        val themeTag = theme.name.lowercase(Locale.US)
+        return "Laterbox_${cleanBase}_${themeTag}_${nowMs}.png"
+    }
+
+    @VisibleForTesting
+    internal suspend fun saveBitmapToShareUri(
+        context: Context,
+        bitmap: Bitmap,
+        filename: String,
+    ): SavedShareImage = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val uri = savePngToMediaStoreApi29Plus(context, bitmap, filename)
+            SavedShareImage(uri = uri, savedToPublicGallery = true)
+        } else {
+            savePngLegacyOrCache(context, bitmap, filename)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun savePngToMediaStoreApi29Plus(
+        context: Context,
+        bitmap: Bitmap,
+        filename: String,
+    ): Uri {
+        val resolver = context.contentResolver
+        val collectionUri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Laterbox")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+
+        val uri = resolver.insert(collectionUri, values)
+            ?: throw IllegalStateException("Failed to create MediaStore image entry")
+        if (uri.scheme != "content") {
+            resolver.delete(uri, null, null)
+            throw IllegalStateException("Unexpected non-content URI returned from MediaStore")
+        }
+
+        try {
+            val written = resolver.openOutputStream(uri)?.use { out ->
+                val encoded = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                out.flush()
+                encoded
+            } ?: throw IllegalStateException("Failed to open MediaStore output stream")
+
+            if (!written) {
+                throw IllegalStateException("Failed to encode share card PNG")
+            }
+
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun savePngLegacyOrCache(
+        context: Context,
+        bitmap: Bitmap,
+        filename: String,
+    ): SavedShareImage {
+        val hasLegacyWrite = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasLegacyWrite) {
+            val legacySaved = runCatching {
+                val publicDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "Laterbox"
+                )
+                if (!publicDir.exists()) {
+                    publicDir.mkdirs()
+                }
+                val destination = File(publicDir, filename)
+                FileOutputStream(destination).use { out ->
+                    val encoded = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    out.flush()
+                    if (!encoded) throw IllegalStateException("PNG encode failed")
+                }
+                if (!destination.exists() || destination.length() <= 0L) {
+                    throw IllegalStateException("Saved share card file is empty")
+                }
+                val scannedUri = withTimeoutOrNull(3_000L) {
+                    suspendCancellableCoroutine<Uri?> { cont ->
+                        MediaScannerConnection.scanFile(
+                            context.applicationContext,
+                            arrayOf(destination.absolutePath),
+                            arrayOf("image/png")
+                        ) { _, uri ->
+                            if (cont.isActive) cont.resume(uri)
+                        }
+                    }
+                }
+                scannedUri?.takeIf { it.scheme == "content" }
+            }.getOrNull()
+
+            if (legacySaved != null) {
+                return SavedShareImage(uri = legacySaved, savedToPublicGallery = true)
+            }
+        }
+
+        // Scoped fallback on Android 8-9 when legacy storage permission is absent:
+        // write into cache/share_cards and share strictly via FileProvider content:// URI.
+        val cacheDir = File(context.cacheDir, "share_cards")
+        if (!cacheDir.exists()) {
+            cacheDir.mkdirs()
+        }
+        pruneStaleShareCardCache(cacheDir)
+        val cacheFile = File(cacheDir, filename)
+        FileOutputStream(cacheFile).use { out ->
+            val encoded = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.flush()
+            if (!encoded) {
+                runCatching { cacheFile.delete() }
+                throw IllegalStateException("Failed to encode share card PNG")
+            }
+        }
+        if (!cacheFile.exists() || cacheFile.length() <= 0L) {
+            runCatching { cacheFile.delete() }
+            throw IllegalStateException("Share card cache file was not written")
+        }
+        val contentUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            cacheFile
+        )
+        check(contentUri.scheme == "content") { "Share card URI must use content:// scheme" }
+        return SavedShareImage(uri = contentUri, savedToPublicGallery = false)
+    }
+
+    private fun pruneStaleShareCardCache(cacheDir: File) {
+        val cutoffMs = System.currentTimeMillis() - (24L * 60L * 60L * 1000L)
+        cacheDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoffMs) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
     private fun launchTextShare(context: Context, title: String, url: String): Boolean {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, title)
-            putExtra(Intent.EXTRA_TEXT, "Watch \"$title\" on Laterbox\n$url")
+            putExtra(Intent.EXTRA_TEXT, buildTitleShareCaption(title = title, url = url))
         }
         return launchChooser(context, sendIntent, "Share $title")
     }
@@ -261,7 +546,12 @@ object LaterboxShareHelper {
         return launchChooser(context, sendIntent, "Share ${target.title}")
     }
 
-    private fun launchChooser(context: Context, sendIntent: Intent, chooserTitle: String): Boolean {
+    private fun launchChooser(
+        context: Context,
+        sendIntent: Intent,
+        chooserTitle: String,
+        showFailureToast: Boolean = true,
+    ): Boolean {
         val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
             if (context !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -275,11 +565,22 @@ object LaterboxShareHelper {
                 ?.trackFeatureUsed("media_share")
             true
         } catch (_: ActivityNotFoundException) {
-            com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
-                context,
-                "No app available to share with.",
-                com.laterbox.app.ui.components.LaterboxToastVariant.WARNING
-            )
+            if (showFailureToast) {
+                com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
+                    context,
+                    "No app available to share with.",
+                    com.laterbox.app.ui.components.LaterboxToastVariant.WARNING
+                )
+            }
+            false
+        } catch (_: SecurityException) {
+            if (showFailureToast) {
+                com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
+                    context,
+                    "Unable to open share sheet.",
+                    com.laterbox.app.ui.components.LaterboxToastVariant.ERROR
+                )
+            }
             false
         }
     }

@@ -305,6 +305,16 @@ fun MovieDetailScreen(
         )
     }
 
+    var shareSheetTarget by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<MovieTitleSummary?>(null)
+    }
+    shareSheetTarget?.let { target ->
+        com.laterbox.app.media.share.LaterboxTitleShareBottomSheet(
+            item = target,
+            onDismiss = { shareSheetTarget = null }
+        )
+    }
+
     if (showCollectionDialog && uiState.details != null) {
         MovieCollectionPickerBottomSheet(
             title = uiState.details.summary.title,
@@ -710,7 +720,6 @@ fun MovieDetailScreen(
                                                             onDismissRequest = { showMoreActionsMenu = false },
                                                             containerColor = colors.surfaceElevated
                                                         ) {
-                                                            val detailContext = androidx.compose.ui.platform.LocalContext.current
                                                             DropdownMenuItem(
                                                                 text = { Text("Share", color = colors.textPrimary) },
                                                                 leadingIcon = {
@@ -723,13 +732,7 @@ fun MovieDetailScreen(
                                                                 },
                                                                 onClick = {
                                                                     showMoreActionsMenu = false
-                                                                    com.laterbox.app.media.share.LaterboxShareHelper.shareMovieDetails(
-                                                                        context = detailContext,
-                                                                        providerId = summary.providerId,
-                                                                        titleId = summary.id,
-                                                                        title = summary.title,
-                                                                        kind = summary.kind
-                                                                    )
+                                                                    shareSheetTarget = summary
                                                                 },
                                                                 modifier = Modifier.testTag("detail_action_share")
                                                             )
@@ -1841,13 +1844,10 @@ fun MovieDetailScreen(
                                         contentType = { _, _ -> "related_card" }
                                     ) { _, rel ->
                                         val relOffline = offlineLookup.availabilityForTitle(rel)
-                                        val relContext = androidx.compose.ui.platform.LocalContext.current
                                         MoviePosterCard(
                                             item = rel,
                                             offlineAvailability = relOffline,
-                                            onShareTitle = {
-                                                com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(relContext, it)
-                                            },
+                                            onShareTitle = { shareSheetTarget = it },
                                             titleReaction = uiState.titleReactions[rel.stableMediaKey]
                                                 ?: rel.canonicalId?.let { uiState.titleReactions[it] }
                                                 ?: uiState.titleReactions[rel.compositeId],

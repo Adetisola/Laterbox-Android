@@ -174,9 +174,17 @@ fun MoviesScreen(
     var isGenresExpanded by rememberSaveable { mutableStateOf(false) }
     var isRegionsExpanded by rememberSaveable { mutableStateOf(false) }
     var collectionPickerTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
+    var shareSheetTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
     var pendingRemoveViewed by remember { mutableStateOf<MovieTitleSummary?>(null) }
     var prevIndex by remember(uiState.isFilteredMode) { mutableIntStateOf(0) }
     var prevOffset by remember(uiState.isFilteredMode) { mutableIntStateOf(0) }
+
+    shareSheetTarget?.let { target ->
+        com.laterbox.app.media.share.LaterboxTitleShareBottomSheet(
+            item = target,
+            onDismiss = { shareSheetTarget = null }
+        )
+    }
 
     collectionPickerTarget?.let { target ->
         val memberIds by (observeMemberCollectionIds?.invoke(target) ?: remember { emptyFlow() })
@@ -895,7 +903,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                         onHideTitle = onHideTitle,
-                                                        onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                        onShareTitle = { shareSheetTarget = it },
                                                         titleReaction = uiState.reactionFor(item),
                                                         onSetTitleReaction = onSetTitleReaction
                                                     )
@@ -1174,7 +1182,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                     onHideTitle = onHideTitle,
-                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    onShareTitle = { shareSheetTarget = it },
                                                                     titleReaction = uiState.reactionFor(item),
                                                                     onSetTitleReaction = onSetTitleReaction
                                                                 )
@@ -1222,7 +1230,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                     onHideTitle = onHideTitle,
-                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    onShareTitle = { shareSheetTarget = it },
                                                                     titleReaction = uiState.reactionFor(item),
                                                                     onSetTitleReaction = onSetTitleReaction
                                                                 )
@@ -1280,7 +1288,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                     onHideTitle = onHideTitle,
-                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    onShareTitle = { shareSheetTarget = it },
                                                                     titleReaction = uiState.reactionFor(item),
                                                                     onSetTitleReaction = onSetTitleReaction,
                                                                     modifier = Modifier.width(126.dp)
@@ -1332,7 +1340,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                             onHideTitle = onHideTitle,
-                                                                            onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                            onShareTitle = { shareSheetTarget = it },
                                                                             titleReaction = uiState.reactionFor(item),
                                                                             onSetTitleReaction = onSetTitleReaction
                                                                         )
@@ -1378,7 +1386,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                     onHideTitle = onHideTitle,
-                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    onShareTitle = { shareSheetTarget = it },
                                                                     titleReaction = uiState.reactionFor(item),
                                                                     onSetTitleReaction = onSetTitleReaction
                                                                 )
@@ -1422,7 +1430,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                     onHideTitle = onHideTitle,
-                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    onShareTitle = { shareSheetTarget = it },
                                                                     titleReaction = uiState.reactionFor(item),
                                                                     onSetTitleReaction = onSetTitleReaction
                                                                 )
@@ -1589,7 +1597,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                     onHideTitle = onHideTitle,
-                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    onShareTitle = { shareSheetTarget = it },
                                                                     titleReaction = uiState.reactionFor(item),
                                                                     onSetTitleReaction = onSetTitleReaction
                                                                 )
@@ -1637,7 +1645,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                     onHideTitle = onHideTitle,
-                                                                    onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                    onShareTitle = { shareSheetTarget = it },
                                                                     titleReaction = uiState.reactionFor(item),
                                                                     onSetTitleReaction = onSetTitleReaction
                                                                 )
@@ -1684,7 +1692,7 @@ fun MoviesScreen(
                                                                     onMarkWatched = onMarkWatched,
                                                                     onMarkUnwatched = onMarkUnwatched,
                                                                         onHideTitle = onHideTitle,
-                                                                        onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(moviesContext, it) },
+                                                                        onShareTitle = { shareSheetTarget = it },
                                                                         titleReaction = uiState.reactionFor(item),
                                                                         onSetTitleReaction = onSetTitleReaction
                                                                     )
