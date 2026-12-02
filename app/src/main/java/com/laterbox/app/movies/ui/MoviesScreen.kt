@@ -1693,15 +1693,19 @@ private fun MoviesHeroCarouselSection(
 ) {
     val state by (heroCarouselStateFlow?.collectAsStateWithLifecycle()
         ?: remember(fallbackState) { mutableStateOf(fallbackState) })
-    val cappedBanners by remember(state.banners, hiddenMediaKeys, maxItems) {
+    val enabledCustomSlides = remember(heroSlides, maxItems) {
+        heroSlides.filter { it.enabled }.sortedBy { it.order }.take(maxItems.coerceAtLeast(0))
+    }
+    val organicCapacity = (maxItems.coerceAtLeast(0) - enabledCustomSlides.size).coerceAtLeast(0)
+    val cappedBanners by remember(state.banners, hiddenMediaKeys, organicCapacity) {
         derivedStateOf {
             state.banners
                 .filterNot { it.stableMediaKey in hiddenMediaKeys }
-                .take(maxItems)
+                .take(organicCapacity)
         }
     }
     when {
-        heroSlides.any { it.enabled } || cappedBanners.isNotEmpty() -> {
+        enabledCustomSlides.isNotEmpty() || cappedBanners.isNotEmpty() -> {
             MoviesHeroCarousel(
                 banners = cappedBanners,
                 watchlistIds = watchlistIds,
@@ -1714,7 +1718,7 @@ private fun MoviesHeroCarouselSection(
                 onToggleWatchlist = onToggleWatchlist,
                 offlineLookup = offlineLookup,
                 autoAdvanceIntervalMs = autoAdvanceIntervalMs,
-                customSlides = heroSlides,
+                customSlides = enabledCustomSlides,
                 onCustomSlideAction = onRemoteAction,
             )
         }

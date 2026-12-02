@@ -214,11 +214,11 @@ class LaterboxContextEngine(
             false
         }
         val nonTrailerHistory = viewingHistory.filter { !it.isTrailer }
-        val inProgressHistory = nonTrailerHistory.filter { h ->
-            h.durationMs <= 0L || (h.positionMs.toDouble() / h.durationMs.toDouble()) < 0.96
+        val inProgressHistory = nonTrailerHistory.filterNot { h ->
+            com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.isEntityCompleted(h)
         }
         val completedHistory = nonTrailerHistory.filter { h ->
-            h.durationMs > 0L && (h.positionMs.toDouble() / h.durationMs.toDouble()) >= 0.96
+            com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.isEntityCompleted(h)
         }
         val quietHoursSummary = if (prefs.quietHoursEnabled) {
             "%02d:00–%02d:00".format(prefs.quietHoursStartHour, prefs.quietHoursEndHour)

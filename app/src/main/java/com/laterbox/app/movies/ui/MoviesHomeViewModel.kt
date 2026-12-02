@@ -2023,19 +2023,35 @@ class MoviesHomeViewModel(
                         state.topRatedRail.filterNot { matchesExcludedKeys(it, hidden) }.take(12)
                     }
 
+                val remoteSnapshot = remoteConfigManager?.currentConfig
+                val promotedKeys = com.laterbox.app.remoteconfig.RemoteConfigLayoutHelper
+                    .extractPromotedMediaKeys(remoteSnapshot)
+                val heroConfig = remoteSnapshot
+                    ?.componentsForSurface(com.laterbox.app.remoteconfig.RemoteUiSurface.MOVIES)
+                    ?.firstOrNull { it.type == com.laterbox.app.ai.RemoteCapabilities.TYPE_HERO_CAROUSEL }
+                val heroVisible = heroConfig?.visible ?: true
+                val configuredHeroMax = (heroConfig?.maxItems ?: 6).coerceIn(1, 15)
+                val enabledCustomSlidesCount = heroConfig?.slides?.count { it.enabled } ?: 0
+                val organicHeroLimit = (configuredHeroMax - enabledCustomSlidesCount).coerceAtLeast(0)
+                val organicExcludedKeys = hidden + promotedKeys
+
                 val heroSelector = heroSpotlightSelector
-                val rankedHeroBanners = if (heroSelector != null && personalizationActive) {
+                val rankedHeroBanners = if (!heroVisible || organicHeroLimit <= 0) {
+                    emptyList()
+                } else if (heroSelector != null && personalizationActive) {
                     val heroPool = (state.feed?.featuredBanners.orEmpty() + candidatePool).distinctBy { it.stableMediaKey }
                     heroSelector.selectOrganicSlides(
                         candidatePool = heroPool,
                         preferenceLayer = prefLayer,
                         completedKeys = completedKeys,
-                        excludedKeys = hidden,
+                        excludedKeys = organicExcludedKeys,
                         exposureCounts = exposureSnapshot,
-                        maxSlides = 6
+                        maxSlides = organicHeroLimit
                     ).slides
                 } else {
                     state.feed?.featuredBanners.orEmpty()
+                        .filterNot { it.stableMediaKey in organicExcludedKeys || it.compositeId in organicExcludedKeys }
+                        .take(organicHeroLimit)
                 }
 
                 val surprise = if (personalizationActive && surpriseMeSelector != null) {
@@ -2045,18 +2061,13 @@ class MoviesHomeViewModel(
                         preferenceLayer = prefLayer,
                         recentExposureKeys = exposureSnapshot.filterValues { it >= 2 }.keys,
                         recentCompletedKeys = completedKeys,
-                        rejectedSurpriseKeys = hidden,
+                        rejectedSurpriseKeys = organicExcludedKeys,
                         preferredKind = prefKind,
                         seed = seed
                     ) ?: surpriseFallback
                 } else {
                     surpriseFallback
                 }
-
-                val heroConfig = remoteConfigManager?.currentConfig
-                    ?.componentsForSurface(com.laterbox.app.remoteconfig.RemoteUiSurface.MOVIES)
-                    ?.firstOrNull { it.type == com.laterbox.app.ai.RemoteCapabilities.TYPE_HERO_CAROUSEL }
-                val heroVisible = heroConfig?.visible ?: true
                 val hpPlan = homepageComposer.compose(
                     com.laterbox.app.movies.domain.engine.HomepageCompositionInput(
                         sessionId = prefLayer.sessionIntent.sessionId.ifBlank { "default_session" },

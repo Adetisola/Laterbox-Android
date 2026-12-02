@@ -228,4 +228,86 @@ class HomepageComposerAndHeroTest {
         assertNotNull(surprise)
         assertNotEquals("hor_reject", surprise!!.pick.id)
     }
+
+    @Test
+    fun homepageComposerInvalidatesColdStartCacheWhenPersonalHistoryArrivesAndDeduplicatesMergedRails() {
+        val composer = HomepageComposer()
+        val coldPlan = composer.compose(
+            HomepageCompositionInput(
+                sessionId = "sess_cache_1",
+                heroVisible = true,
+                recommendationsEnabled = true,
+                pickedForYouCount = 4,
+                recentlyAddedCount = 4,
+                discoverySectionsCount = 2,
+                watchHistoryCount = 0,
+                preferenceLayer = UserPreferenceLayer()
+            )
+        )
+        // Cold-start places discovery_sections above picked_for_you
+        val coldOrder = coldPlan.sections.filter { it.isVisible }.map { it.type }
+        assertTrue(coldOrder.indexOf(HomepageSectionType.DISCOVERY_SECTIONS) < coldOrder.indexOf(HomepageSectionType.PICKED_FOR_YOU))
+
+        // Transitioning same counts to personalized history must NOT return stale cold-start plan
+        val warmPlan = composer.compose(
+            HomepageCompositionInput(
+                sessionId = "sess_cache_1",
+                heroVisible = true,
+                recommendationsEnabled = true,
+                pickedForYouCount = 4,
+                recentlyAddedCount = 4,
+                discoverySectionsCount = 2,
+                watchHistoryCount = 5,
+                preferenceLayer = UserPreferenceLayer(longTermFacetWeights = mapOf("thriller" to 1.8))
+            )
+        )
+        val warmOrder = warmPlan.sections.filter { it.isVisible }.map { it.type }
+        assertTrue(warmOrder.indexOf(HomepageSectionType.PICKED_FOR_YOU) < warmOrder.indexOf(HomepageSectionType.DISCOVERY_SECTIONS))
+
+        val dupRemoteSlots = listOf(
+            MoviesHomeRenderSlot(key = "hero", kind = MoviesHomeSlotKind.HERO_CAROUSEL, order = 0, maxItems = 4),
+            MoviesHomeRenderSlot(key = "r1", kind = MoviesHomeSlotKind.CONTENT_RAIL, order = 10, railId = "picked_for_you", maxItems = 8),
+            MoviesHomeRenderSlot(key = "r2", kind = MoviesHomeSlotKind.CONTENT_RAIL, order = 20, railId = "picked_for_you", maxItems = 8)
+        )
+        val merged = HomepageComposer.mergeSlotsWithPlan(dupRemoteSlots, warmPlan)
+        val railIds = merged.mapNotNull { it.railId }
+        assertEquals(railIds.distinct().size, railIds.size)
+    }
+
+    @Test
+    fun remoteConfigPromotedKeysPreventOrganicHeroOrRecommendationDuplication() {
+        val snapshot = com.laterbox.app.remoteconfig.RemoteConfigSnapshot(
+            ui = com.laterbox.app.remoteconfig.RemoteUiConfiguration(
+                components = listOf(
+                    com.laterbox.app.remoteconfig.RemoteUiComponent(
+                        id = "hero",
+                        type = com.laterbox.app.ai.RemoteCapabilities.TYPE_HERO_CAROUSEL,
+                        surface = com.laterbox.app.remoteconfig.RemoteUiSurface.MOVIES,
+                        visible = true,
+                        maxItems = 3,
+                        slides = listOf(
+                            com.laterbox.app.remoteconfig.RemoteHeroSlide(
+                                id = "s1",
+                                heading = "Featured Movie",
+                                actionDestination = "https://laterbox-website.vercel.app/movie/moviebox/hero99",
+                                enabled = true
+                            )
+                        )
+                    ),
+                    com.laterbox.app.remoteconfig.RemoteUiComponent(
+                        id = "callout",
+                        type = com.laterbox.app.ai.RemoteCapabilities.TYPE_FEATURED_CALLOUT_CARD,
+                        surface = com.laterbox.app.remoteconfig.RemoteUiSurface.MOVIES,
+                        visible = true,
+                        actionDestination = "https://laterbox-website.vercel.app/series/moviebox/callout77"
+                    )
+                )
+            )
+        )
+        val promoted = com.laterbox.app.remoteconfig.RemoteConfigLayoutHelper.extractPromotedMediaKeys(snapshot)
+        assertTrue("moviebox:hero99" in promoted)
+        assertTrue("hero99" in promoted)
+        assertTrue("moviebox:callout77" in promoted)
+        assertTrue("callout77" in promoted)
+    }
 }

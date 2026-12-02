@@ -97,24 +97,74 @@ object RemoteConfigLayoutHelper {
             )
         }
 
-        // Core catalogue rails stay consistently accessible in their native sequence
+        val railOverridesById = moviesComponents
+            .asSequence()
+            .filter { it.type == RemoteCapabilities.TYPE_CONTENT_RAIL && !it.railId.isNullOrBlank() }
+            .associateBy { it.railId!!.trim().lowercase() }
+
+        // Core catalogue rails stay consistently accessible in their native sequence unless explicitly configured
         var railOrder = 100
         for ((id, kind) in defaultMoviesOrder) {
             if (kind != MoviesHomeSlotKind.CONTENT_RAIL) continue
             if (!recommendationsEnabled && id == "because_you_watched") {
                 continue
             }
+            val override = railOverridesById[id]
+            if (override != null && !override.visible && id == "because_you_watched") {
+                continue
+            }
             railOrder += 10
             slots += MoviesHomeRenderSlot(
                 key = "rail_$id",
                 kind = MoviesHomeSlotKind.CONTENT_RAIL,
-                order = railOrder,
+                order = override?.order?.takeIf { it > 0 } ?: railOrder,
                 railId = id,
-                maxItems = 15,
+                customTitle = override?.title.orEmpty(),
+                maxItems = (override?.maxItems ?: 15).coerceIn(1, 50),
+                component = override,
             )
         }
 
-        return slots.sortedBy { it.order }
+        return slots.distinctBy { it.railId ?: it.key }.sortedBy { it.order }
+    }
+
+    /** Extracts canonical/composite/title IDs referenced in enabled Hero custom slides or featured callouts to prevent organic duplication. */
+    fun extractPromotedMediaKeys(snapshot: RemoteConfigSnapshot?): Set<String> {
+        if (snapshot == null) return emptySet()
+        val out = linkedSetOf<String>()
+        val components = snapshot.componentsForSurface(RemoteUiSurface.MOVIES)
+        for (comp in components) {
+            if (!comp.visible) continue
+            if (comp.type == RemoteCapabilities.TYPE_FEATURED_CALLOUT_CARD) {
+                extractTitleKeysFromDestination(comp.actionDestination).forEach { out.add(it) }
+            } else if (comp.type == RemoteCapabilities.TYPE_HERO_CAROUSEL) {
+                for (slide in comp.slides) {
+                    if (!slide.enabled) continue
+                    extractTitleKeysFromDestination(slide.actionDestination).forEach { out.add(it) }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun extractTitleKeysFromDestination(rawDest: String?): List<String> {
+        val dest = rawDest?.trim().orEmpty()
+        if (dest.isBlank()) return emptyList()
+        val results = mutableListOf<String>()
+        // Match laterbox/https deep links like .../movie/moviebox/12345 or .../series/tmdb/999 or composite moviebox:12345
+        val path = dest.substringBefore('?').trimEnd('/')
+        val segments = path.split('/').filter { it.isNotBlank() }
+        val kindIdx = segments.indexOfFirst { it == "movie" || it == "series" || it == "title" }
+        if (kindIdx >= 0 && kindIdx + 2 < segments.size) {
+            val prov = segments[kindIdx + 1]
+            val id = segments[kindIdx + 2]
+            results.add("$prov:$id")
+            results.add(id)
+        } else if (":" in dest && !dest.startsWith("http")) {
+            results.add(dest)
+            results.add(dest.substringAfter(':'))
+        }
+        return results
     }
 
     enum class AdaptiveUpdateModalMode {

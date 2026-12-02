@@ -2240,7 +2240,7 @@ class MoviesRepositoryImpl(
                 ?: watchlist?.backdropUrl
             val cleanDur = dl.durationMs.coerceAtLeast(0L)
             val cleanPos = dl.positionMs.coerceAtLeast(0L)
-            val completed = cleanDur > 0L && (cleanPos.toFloat() / cleanDur.toFloat()) >= 0.96f
+            val completed = false
             val epLabel = if (parts.seasonNumber != null && parts.episodeNumber != null) {
                 "S${parts.seasonNumber} · E${parts.episodeNumber}"
             } else null
@@ -2559,7 +2559,7 @@ class MoviesRepositoryImpl(
                 for (entry in entries) {
                     val se = entry.seasonNumber ?: continue
                     val ep = entry.episodeNumber ?: continue
-                    val completed = entry.isCompleted || (entry.durationMs > 0L && entry.positionMs.toFloat() / entry.durationMs.toFloat() >= 0.96f)
+                    val completed = com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.isEntityCompleted(entry)
                     epStates[se to ep] = EpisodeProgressState(
                         seasonNumber = se,
                         episodeNumber = ep,
@@ -2601,9 +2601,7 @@ class MoviesRepositoryImpl(
         val cid = mediaResolver.resolveCanonicalIdForProvider(providerId, titleId)
         val entries = moviesDao.getHistoryListForTitle("$resolvedProviderId:$resolvedTitleId", cid)
         val completedKeys = entries
-            .filter {
-                it.isCompleted || (it.durationMs > 0L && it.positionMs.toFloat() / it.durationMs.toFloat() >= 0.96f)
-            }
+            .filter { com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.isEntityCompleted(it) }
             .mapNotNull { e ->
                 val se = e.seasonNumber ?: return@mapNotNull null
                 val ep = e.episodeNumber ?: return@mapNotNull null
@@ -3355,7 +3353,7 @@ class MoviesRepositoryImpl(
         emitAll(
             moviesDao.observeHistoryForTitle(compositeId, cid).map { entries ->
                 entries.any { entry ->
-                    entry.isCompleted || (entry.durationMs > 0L && entry.positionMs.toFloat() / entry.durationMs.toFloat() >= 0.96f)
+                    com.laterbox.app.movies.domain.engine.PlaybackProgressClassifier.isEntityCompleted(entry)
                 }
             }
         )

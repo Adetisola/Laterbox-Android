@@ -1615,13 +1615,34 @@ class MovieBoxProvider(
                 }
             }
 
+            val provAttrArr = root.optJSONArray("providerAttributions")
+            val providerAttributions = mutableListOf<com.laterbox.app.intelligence.model.ProviderAttribution>()
+            if (provAttrArr != null) {
+                for (i in 0 until provAttrArr.length()) {
+                    val pobj = provAttrArr.optJSONObject(i) ?: continue
+                    val providerIdStr = pobj.optCleanString("provider") ?: continue
+                    val text = pobj.optCleanString("attributionText") ?: continue
+                    providerAttributions.add(
+                        com.laterbox.app.intelligence.model.ProviderAttribution(
+                            provider = providerIdStr,
+                            providerName = pobj.optCleanString("providerName") ?: providerIdStr,
+                            attributionText = text,
+                            licenseId = pobj.optCleanString("licenseId") ?: "",
+                            licenseUrl = pobj.optCleanString("licenseUrl"),
+                            sourceUrl = pobj.optCleanString("sourceUrl")
+                        )
+                    )
+                }
+            }
+
             val result = com.laterbox.app.intelligence.model.TitleSegmentMarkers(
                 subjectId = root.optString("subjectId", titleId),
                 imdbId = root.optCleanString("imdbId"),
                 mappingVerified = root.optBoolean("mappingVerified", false),
                 markers = parsedMarkers,
                 confirmedAbsent = absentSet,
-                attribution = attributions
+                attribution = attributions,
+                providerAttributions = providerAttributions
             )
             if (segmentMarkersCache.size >= 64) segmentMarkersCache.clear()
             segmentMarkersCache[cacheKey] = (now + 30L * 60L * 1000L) to result

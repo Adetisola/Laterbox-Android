@@ -48,6 +48,12 @@ object PlaybackProgressClassifier {
         val cumulativeWatchedMs: Long
     )
 
+    fun isHistoryItemCompleted(item: com.laterbox.app.movies.domain.model.WatchHistoryItem): Boolean =
+        item.isCompleted || item.progressState.isStoryOrPlaybackCompleted
+
+    fun isEntityCompleted(entity: com.laterbox.app.movies.data.local.entity.MovieWatchHistoryEntity): Boolean =
+        entity.isCompleted || PlaybackProgressState.fromWire(entity.progressState).isStoryOrPlaybackCompleted
+
     fun classify(input: Input): ClassificationResult {
         val cleanPos = input.positionMs.coerceAtLeast(0L)
         val cleanDur = input.durationMs.coerceAtLeast(0L)

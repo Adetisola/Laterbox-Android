@@ -499,13 +499,15 @@ class MoviesRepositoryTest {
         // 1. Record movie, episode, and trailer separately
         repo.saveWatchProgress(movie, positionMs = 300_000L, durationMs = 1_000_000L)
         fakeClockMs += 1_000L
-        repo.saveWatchProgress(
+        repo.saveWatchProgressDetailed(
             series,
             positionMs = 980_000L,
             durationMs = 1_000_000L,
             seasonNumber = 1,
             episodeNumber = 1,
-            episodeLabel = "S1 · E1"
+            episodeLabel = "S1 · E1",
+            isPlaybackEnded = true,
+            cumulativeWatchedDeltaMs = 500_000L
         )
         fakeClockMs += 1_000L
         repo.saveWatchProgress(

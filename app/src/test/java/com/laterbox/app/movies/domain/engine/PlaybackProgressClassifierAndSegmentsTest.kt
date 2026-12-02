@@ -268,4 +268,208 @@ class PlaybackProgressClassifierAndSegmentsTest {
         assertEquals(PlaybackProgressState.NEAR_COMPLETION, cwAt96.first().progressState)
         assertFalse(cwAt96.first().isCompleted)
     }
+
+    @Test
+    fun recommendationExclusionAndClassifierAgreeAcrossTenCompletionCases() {
+        val dur = 6_000_000L // 100m movie
+        val contentEngine = ContentUnderstandingEngine()
+        val intentTracker = com.laterbox.app.intelligence.SessionIntentTracker()
+        val candidateGen = RecommendationCandidateGenerator(contentEngine, intentTracker)
+
+        data class CaseSpec(
+            val label: String,
+            val kind: MediaKind,
+            val posMs: Long,
+            val durMs: Long,
+            val previousState: PlaybackProgressState = PlaybackProgressState.IN_PROGRESS,
+            val previousPosMs: Long = 3_000_000L,
+            val prevWatchedMs: Long = 1_500_000L,
+            val isEnded: Boolean = false,
+            val manualCompleted: Boolean = false,
+            val outroStartMs: Long? = null,
+            val expectedState: PlaybackProgressState,
+            val expectedExcluded: Boolean
+        )
+
+        val cases = listOf(
+            CaseSpec("94_pct", MediaKind.MOVIE, 5_640_000L, dur, expectedState = PlaybackProgressState.IN_PROGRESS, expectedExcluded = false),
+            CaseSpec("95_pct", MediaKind.MOVIE, 5_700_000L, dur, expectedState = PlaybackProgressState.NEAR_COMPLETION, expectedExcluded = false),
+            CaseSpec("96_pct", MediaKind.MOVIE, 5_760_000L, dur, expectedState = PlaybackProgressState.NEAR_COMPLETION, expectedExcluded = false),
+            CaseSpec("99_pct", MediaKind.MOVIE, 5_940_000L, dur, expectedState = PlaybackProgressState.NEAR_COMPLETION, expectedExcluded = false),
+            CaseSpec("100_pct_not_ended", MediaKind.MOVIE, dur, dur, expectedState = PlaybackProgressState.NEAR_COMPLETION, expectedExcluded = false),
+            CaseSpec(
+                "short_form_video_96_pct",
+                MediaKind.SHORT_DRAMA,
+                96_000L,
+                100_000L,
+                previousPosMs = 50_000L,
+                prevWatchedMs = 45_000L,
+                expectedState = PlaybackProgressState.NEAR_COMPLETION,
+                expectedExcluded = false
+            ),
+            CaseSpec(
+                "missing_duration_tick",
+                MediaKind.MOVIE,
+                120_000L,
+                0L,
+                previousState = PlaybackProgressState.NOT_STARTED,
+                previousPosMs = 0L,
+                prevWatchedMs = 0L,
+                expectedState = PlaybackProgressState.NOT_STARTED,
+                expectedExcluded = false
+            ),
+            CaseSpec(
+                "accidental_forward_seek_to_end",
+                MediaKind.MOVIE,
+                dur,
+                dur,
+                previousState = PlaybackProgressState.NOT_STARTED,
+                previousPosMs = 10_000L,
+                prevWatchedMs = 10_000L,
+                isEnded = true,
+                expectedState = PlaybackProgressState.NEAR_COMPLETION,
+                expectedExcluded = false
+            ),
+            CaseSpec(
+                "genuine_playback_completion",
+                MediaKind.MOVIE,
+                dur,
+                dur,
+                isEnded = true,
+                expectedState = PlaybackProgressState.PLAYBACK_COMPLETED,
+                expectedExcluded = true
+            ),
+            CaseSpec(
+                "manually_marked_watched",
+                MediaKind.MOVIE,
+                0L,
+                dur,
+                manualCompleted = true,
+                expectedState = PlaybackProgressState.PLAYBACK_COMPLETED,
+                expectedExcluded = true
+            ),
+            CaseSpec(
+                "story_completed_at_outro",
+                MediaKind.MOVIE,
+                5_450_000L,
+                dur,
+                outroStartMs = 5_400_000L,
+                expectedState = PlaybackProgressState.STORY_COMPLETED,
+                expectedExcluded = true
+            )
+        )
+
+        for (c in cases) {
+            val classified = PlaybackProgressClassifier.classify(
+                PlaybackProgressClassifier.Input(
+                    kind = c.kind,
+                    positionMs = c.posMs,
+                    durationMs = c.durMs,
+                    previousState = c.previousState,
+                    previousPositionMs = c.previousPosMs,
+                    previousCumulativeWatchedMs = c.prevWatchedMs,
+                    isPlaybackEnded = c.isEnded,
+                    manualCompleted = c.manualCompleted,
+                    outroStartMs = c.outroStartMs
+                )
+            )
+            assertEquals("Classifier state mismatch for ${c.label}", c.expectedState, classified.progressState)
+            assertEquals("Classifier isCompleted mismatch for ${c.label}", c.expectedExcluded, classified.isCompleted)
+
+            val candidate = MovieTitleSummary(
+                id = "cand_${c.label}",
+                providerId = "moviebox",
+                kind = c.kind,
+                title = "Candidate ${c.label}",
+                genres = listOf("Sci-Fi"),
+                sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+            )
+            val historyItem = com.laterbox.app.movies.domain.model.WatchHistoryItem(
+                historyKey = "moviebox:cand_${c.label}",
+                compositeId = "moviebox:cand_${c.label}",
+                providerId = "moviebox",
+                titleId = "cand_${c.label}",
+                kind = c.kind,
+                title = candidate.title,
+                positionMs = c.posMs,
+                durationMs = c.durMs,
+                isCompleted = classified.isCompleted,
+                progressState = classified.progressState,
+                cumulativeWatchedMs = classified.cumulativeWatchedMs,
+                lastWatchedAt = 1_000_000L
+            )
+            assertEquals(c.expectedExcluded, PlaybackProgressClassifier.isHistoryItemCompleted(historyItem))
+
+            val generated = candidateGen.generate(
+                CandidateGenerationInput(
+                    catalogTitles = listOf(candidate),
+                    preferenceLayer = com.laterbox.app.intelligence.model.UserPreferenceLayer(
+                        longTermFacetWeights = mapOf("sci_fi" to 2.0)
+                    ),
+                    watchHistory = listOf(historyItem)
+                )
+            )
+            val stillRecommended = generated.any { it.item.id == candidate.id }
+            assertEquals("Recommendation exclusion mismatch for ${c.label}", !c.expectedExcluded, stillRecommended)
+        }
+    }
+
+    @Test
+    fun skipDbAttributionAndSafeVsManualSegmentSelectionAreParsedAccurately() = runTest {
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            org.robolectric.RuntimeEnvironment.getApplication(),
+            com.laterbox.app.data.local.LaterboxDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val server = okhttp3.mockwebserver.MockWebServer()
+            server.enqueue(
+                okhttp3.mockwebserver.MockResponse()
+                    .setResponseCode(200)
+                    .setBody(
+                        """
+                        {
+                          "subjectId": "title_skip",
+                          "imdbId": "tt1234567",
+                          "mappingVerified": true,
+                          "segments": [
+                            {
+                              "segmentType": "intro",
+                              "startMs": 12000,
+                              "endMs": 82000,
+                              "source": "skipdb",
+                              "confidence": 0.78,
+                              "matchType": "shifted",
+                              "adjusted": true,
+                              "safeForAutoSeek": false
+                            }
+                          ],
+                          "attribution": ["Contains data from SkipDB (skipdb.tv), available under ODbL 1.0."],
+                          "providerAttributions": [
+                            {
+                              "provider": "skipdb",
+                              "providerName": "SkipDB",
+                              "attributionText": "Contains data from SkipDB (skipdb.tv), available under ODbL 1.0.",
+                              "licenseId": "ODbL-1.0",
+                              "licenseUrl": "https://skipdb.tv/license",
+                              "sourceUrl": "https://skipdb.tv"
+                            }
+                          ]
+                        }
+                        """.trimIndent()
+                    )
+            )
+            val baseUrl = server.url("/").toString().trimEnd('/')
+            val okHttp = OkHttpClient()
+            val mb = MovieBoxProvider(okHttpClient = okHttp, baseUrlProvider = { baseUrl })
+            val res = mb.fetchSegmentMarkers(titleId = "title_skip", durationMs = 5_400_000L)
+            assertNotNull(res)
+            assertEquals(1, res!!.providerAttributions.size)
+            assertEquals("ODbL-1.0", res.providerAttributions[0].licenseId)
+            assertNotNull("Manual skip UI must still see shifted valid marker", res.introMarker)
+            assertEquals(null, res.autoSeekMarkerFor(com.laterbox.app.intelligence.model.SegmentType.INTRO))
+            server.shutdown()
+        } finally {
+            db.close()
+        }
+    }
 }

@@ -276,16 +276,39 @@ data class SegmentMarker(
         isValidWindow && positionMs in startMs until endMs
 }
 
+data class ProviderAttribution(
+    val provider: String,
+    val providerName: String,
+    val attributionText: String,
+    val licenseId: String = "",
+    val licenseUrl: String? = null,
+    val sourceUrl: String? = null
+)
+
 data class TitleSegmentMarkers(
     val subjectId: String,
     val imdbId: String? = null,
     val mappingVerified: Boolean = false,
     val markers: List<SegmentMarker> = emptyList(),
     val confirmedAbsent: Set<SegmentType> = emptySet(),
-    val attribution: List<String> = emptyList()
+    val attribution: List<String> = emptyList(),
+    val providerAttributions: List<ProviderAttribution> = emptyList()
 ) {
+    /** Returns a valid detected segment for UI / manual skip or post-credits protection (preferring safe-for-auto-seek markers first). */
     fun markerFor(type: SegmentType): SegmentMarker? =
         markers.firstOrNull { it.segmentType == type && it.isValidWindow && it.safeForAutoSeek }
+            ?: markers.firstOrNull { it.segmentType == type && it.isValidWindow }
+
+    /** Strict selector for automatic playback seeking: never includes POST_CREDITS, PREVIEW, or unverified/shifted markers. */
+    fun autoSeekMarkerFor(type: SegmentType): SegmentMarker? {
+        if (type == SegmentType.POST_CREDITS || type == SegmentType.PREVIEW) return null
+        return markers.firstOrNull {
+            it.segmentType == type &&
+                it.isValidWindow &&
+                it.safeForAutoSeek &&
+                !it.adjusted
+        }
+    }
 
     val introMarker: SegmentMarker? get() = markerFor(SegmentType.INTRO)
     val recapMarker: SegmentMarker? get() = markerFor(SegmentType.RECAP)

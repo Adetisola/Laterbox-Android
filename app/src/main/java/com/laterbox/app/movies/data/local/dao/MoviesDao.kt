@@ -102,7 +102,7 @@ interface MoviesDao {
           AND w.progress_state NOT IN ('STORY_COMPLETED', 'PLAYBACK_COMPLETED', 'DISMISSED')
           AND (
               w.progress_state IN ('IN_PROGRESS', 'NEAR_COMPLETION')
-              OR (w.is_completed = 0 OR (w.position_ms > 10000 AND w.duration_ms > 0 AND (w.position_ms * 1.0 / w.duration_ms) < 0.96))
+              OR (w.is_completed = 0 AND w.position_ms > 10000 AND w.duration_ms > 0)
           )
           AND NOT EXISTS (
               SELECT 1 FROM hidden_titles h

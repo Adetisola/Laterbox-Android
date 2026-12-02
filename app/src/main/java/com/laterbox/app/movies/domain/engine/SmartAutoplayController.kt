@@ -93,6 +93,54 @@ object SmartAutoplayController {
         return null
     }
 
+    /**
+     * Conservative automatic seeking guard: never triggers without reliable duration,
+     * verified/exact classification, !adjusted, confidence >= 0.75, and non-protected segment type.
+     */
+    fun evaluateAutoSeekTarget(
+        positionMs: Long,
+        durationMs: Long,
+        segmentMarkers: TitleSegmentMarkers?,
+        autoSkipEnabled: Boolean,
+        isLocked: Boolean,
+        isInPip: Boolean,
+        hasError: Boolean,
+        isScrubbing: Boolean
+    ): SkipPillTarget? {
+        if (!autoSkipEnabled || durationMs <= 0L || isLocked || isInPip || hasError || isScrubbing) {
+            return null
+        }
+        val intro = segmentMarkers?.autoSeekMarkerFor(SegmentType.INTRO)
+        if (isSafeForAutoSeek(intro, durationMs) && intro!!.contains(positionMs)) {
+            return SkipPillTarget(
+                segmentType = SegmentType.INTRO,
+                label = "Skip Intro",
+                targetSeekMs = intro.endMs.coerceAtMost(durationMs - 1_500L).coerceAtLeast(0L),
+                testTag = "player_skip_intro_button"
+            )
+        }
+        val recap = segmentMarkers?.autoSeekMarkerFor(SegmentType.RECAP)
+        if (isSafeForAutoSeek(recap, durationMs) && recap!!.contains(positionMs)) {
+            return SkipPillTarget(
+                segmentType = SegmentType.RECAP,
+                label = "Skip Recap",
+                targetSeekMs = recap.endMs.coerceAtMost(durationMs - 1_500L).coerceAtLeast(0L),
+                testTag = "player_skip_recap_button"
+            )
+        }
+        return null
+    }
+
+    fun isSafeForAutoSeek(marker: SegmentMarker?, durationMs: Long): Boolean {
+        if (marker == null || durationMs <= 0L) return false
+        if (!marker.safeForAutoSeek || marker.adjusted) return false
+        if (marker.segmentType == SegmentType.POST_CREDITS || marker.segmentType == SegmentType.PREVIEW) return false
+        if (!marker.isValidWindow || marker.startMs < 0L || marker.endMs > durationMs + 5_000L) return false
+        if (marker.confidence < 0.75) return false
+        return marker.matchType == com.laterbox.app.intelligence.model.SegmentMatchClassification.EXACT ||
+            marker.matchType == com.laterbox.app.intelligence.model.SegmentMatchClassification.VERIFIED
+    }
+
     fun hasPostCreditsOrPreviewAfterOutro(segmentMarkers: TitleSegmentMarkers?): Boolean {
         val outro = segmentMarkers?.outroMarker ?: return false
         return findEarliestPostCreditsOrPreviewStart(segmentMarkers, afterMs = outro.startMs) != null

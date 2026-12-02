@@ -38,10 +38,7 @@ class RecommendationCandidateGenerator(
         val watchlistKeys = input.watchlistTitles.flatMapTo(mutableSetOf()) { listOf(it.stableMediaKey, it.compositeId) }
 
         val completedFromHistory = input.watchHistory
-            .filter {
-                val ratio = if (it.durationMs > 0L) it.positionMs.toFloat() / it.durationMs.toFloat() else 0f
-                it.isCompleted || it.progressState.isStoryOrPlaybackCompleted || ratio >= 0.96f
-            }
+            .filter { PlaybackProgressClassifier.isHistoryItemCompleted(it) }
             .flatMapTo(mutableSetOf()) { listOf(it.stableMediaKey, it.compositeId) }
 
         val allExcludedKeys = buildSet {

@@ -140,6 +140,11 @@ fun AboutLaterboxSection(
                     style = typography.bodySecondary,
                     color = colors.textSecondary
                 )
+                Text(
+                    text = "Playback segment data is provided by IntroDB and SkipDB, helping power Laterbox's intelligent intro, recap and credits skipping.",
+                    style = typography.bodySecondary,
+                    color = colors.textSecondary
+                )
 
                 Spacer(modifier = Modifier.height(spacing.xs))
 
@@ -397,7 +402,7 @@ fun AboutLaterboxSection(
                     )
                     Spacer(modifier = Modifier.height(spacing.xs))
                     Text(
-                        text = "Open Source Libraries & Data Attribution:\n• AndroidX Jetpack & Compose (Apache 2.0)\n• AndroidX Media3 / ExoPlayer (Apache 2.0)\n• Room Persistence Library (Apache 2.0)\n• Coil Image Loading (Apache 2.0)\n• Jsoup HTML Parser (MIT License)\n• Kotlin & Coroutines (Apache 2.0)\n• yt-dlp (The Unlicense)\n• QuickJS (MIT License)\n• FFmpeg (LGPL / GPL)\n• Segment Timestamps: Contains data from IntroDB (introdb.app), available under the ODbL.",
+                        text = "Open Source Libraries & Data Attribution:\n• AndroidX Jetpack & Compose (Apache 2.0)\n• AndroidX Media3 / ExoPlayer (Apache 2.0)\n• Room Persistence Library (Apache 2.0)\n• Coil Image Loading (Apache 2.0)\n• Jsoup HTML Parser (MIT License)\n• Kotlin & Coroutines (Apache 2.0)\n• yt-dlp (The Unlicense)\n• QuickJS (MIT License)\n• FFmpeg (LGPL / GPL)\n• Segment Timestamps (IntroDB): Contains data from IntroDB (introdb.app), available under ODbL 1.0.\n• Segment Timestamps (SkipDB): Contains data from SkipDB (skipdb.tv), available under ODbL 1.0 with Service Provider Reciprocity for derivative databases.",
                         style = typography.bodySecondary,
                         color = colors.textSecondary
                     )

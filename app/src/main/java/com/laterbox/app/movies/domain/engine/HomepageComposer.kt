@@ -47,6 +47,14 @@ class HomepageComposer(
         input: HomepageCompositionInput,
         forceRecompute: Boolean = false
     ): HomepageCompositionPlan {
+        val layer = input.preferenceLayer
+        val hasPersonalHistory = input.watchHistoryCount > 0 ||
+            layer.longTermFacetWeights.isNotEmpty() ||
+            layer.recentBehavioralWeights.isNotEmpty() ||
+            layer.explicitLikedMediaKeys.isNotEmpty()
+        val isColdStart = !hasPersonalHistory && !layer.sessionIntent.hasIntentSignals
+        val hasIntent = layer.sessionIntent.hasIntentSignals
+
         val availabilityKey = buildString {
             append(if (input.heroVisible) '1' else '0')
             append(if (input.recommendationsEnabled) '1' else '0')
@@ -61,6 +69,8 @@ class HomepageComposer(
             append(if (input.recentlyAddedCount > 0) '1' else '0')
             append(if (input.topRatedCount > 0) '1' else '0')
             append(if (input.discoverySectionsCount > 0) '1' else '0')
+            append(if (hasPersonalHistory) '1' else '0')
+            append(if (hasIntent) '1' else '0')
         }
 
         if (!forceRecompute) {
@@ -70,14 +80,6 @@ class HomepageComposer(
                 }
             }
         }
-
-        val layer = input.preferenceLayer
-        val hasPersonalHistory = input.watchHistoryCount > 0 ||
-            layer.longTermFacetWeights.isNotEmpty() ||
-            layer.recentBehavioralWeights.isNotEmpty() ||
-            layer.explicitLikedMediaKeys.isNotEmpty()
-        val isColdStart = !hasPersonalHistory && !layer.sessionIntent.hasIntentSignals
-        val hasIntent = layer.sessionIntent.hasIntentSignals
 
         val sections = mutableListOf<ComposedHomepageSection>()
 
@@ -345,7 +347,7 @@ class HomepageComposer(
             while (dynamicQueue.isNotEmpty()) {
                 result.add(dynamicQueue.removeFirst())
             }
-            return result
+            return result.distinctBy { it.railId ?: it.key }
         }
     }
 }

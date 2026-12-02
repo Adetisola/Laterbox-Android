@@ -252,4 +252,106 @@ class SmartAutoplayAndSkipTest {
             )
         )
     }
+
+    @Test
+    fun evaluateAutoSeekTargetRequiresSafeVerifiedMarkerAndReliableDurationWhileManualPillStaysAvailable() {
+        val shiftedMarkers = TitleSegmentMarkers(
+            subjectId = "s_shift",
+            mappingVerified = true,
+            markers = listOf(
+                SegmentMarker(
+                    segmentType = SegmentType.INTRO,
+                    startMs = 5_000L,
+                    endMs = 65_000L,
+                    source = "skipdb",
+                    confidence = 0.80,
+                    matchType = SegmentMatchClassification.SHIFTED,
+                    adjusted = true,
+                    safeForAutoSeek = false
+                ),
+                SegmentMarker(
+                    segmentType = SegmentType.POST_CREDITS,
+                    startMs = 1_300_000L,
+                    endMs = 1_350_000L,
+                    source = "introdb",
+                    confidence = 0.95,
+                    matchType = SegmentMatchClassification.VERIFIED,
+                    adjusted = false,
+                    safeForAutoSeek = true
+                )
+            )
+        )
+
+        // Shifted/non-safe marker: manual skip pill STILL works, auto-seek MUST NOT fire
+        val manualPill = SmartAutoplayController.evaluateActiveSkipPill(
+            positionMs = 20_000L,
+            durationMs = 1_400_000L,
+            segmentMarkers = shiftedMarkers,
+            legacyIntro = null,
+            legacyRecap = null,
+            introSkipEnabled = true,
+            isLocked = false,
+            isInPip = false,
+            hasError = false,
+            isScrubbing = false,
+            showNextEpisodeCard = false,
+            showMovieEndCard = false
+        )
+        assertNotNull(manualPill)
+        assertEquals(65_000L, manualPill!!.targetSeekMs)
+
+        val autoSeekBlockedForShifted = SmartAutoplayController.evaluateAutoSeekTarget(
+            positionMs = 20_000L,
+            durationMs = 1_400_000L,
+            segmentMarkers = shiftedMarkers,
+            autoSkipEnabled = true,
+            isLocked = false,
+            isInPip = false,
+            hasError = false,
+            isScrubbing = false
+        )
+        assertNull(autoSeekBlockedForShifted)
+
+        // Exact/verified safe marker: blocked without reliable duration, allowed when duration > 0
+        val exactMarkers = TitleSegmentMarkers(
+            subjectId = "s_exact",
+            mappingVerified = true,
+            markers = listOf(
+                SegmentMarker(
+                    segmentType = SegmentType.INTRO,
+                    startMs = 10_000L,
+                    endMs = 80_000L,
+                    source = "introdb",
+                    confidence = 0.92,
+                    matchType = SegmentMatchClassification.EXACT,
+                    adjusted = false,
+                    safeForAutoSeek = true
+                )
+            )
+        )
+        assertNull(
+            SmartAutoplayController.evaluateAutoSeekTarget(
+                positionMs = 20_000L,
+                durationMs = 0L,
+                segmentMarkers = exactMarkers,
+                autoSkipEnabled = true,
+                isLocked = false,
+                isInPip = false,
+                hasError = false,
+                isScrubbing = false
+            )
+        )
+        val autoTarget = SmartAutoplayController.evaluateAutoSeekTarget(
+            positionMs = 20_000L,
+            durationMs = 1_400_000L,
+            segmentMarkers = exactMarkers,
+            autoSkipEnabled = true,
+            isLocked = false,
+            isInPip = false,
+            hasError = false,
+            isScrubbing = false
+        )
+        assertNotNull(autoTarget)
+        assertEquals(80_000L, autoTarget!!.targetSeekMs)
+    }
 }
