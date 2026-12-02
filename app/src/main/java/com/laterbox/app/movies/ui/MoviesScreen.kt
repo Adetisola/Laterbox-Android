@@ -1767,13 +1767,21 @@ private fun MoviesHeroCarouselSection(
         derivedStateOf {
             state.banners
                 .filterNot { it.stableMediaKey in hiddenMediaKeys }
-                .take(organicCapacity)
+                .take(organicCapacity.coerceAtMost(10))
+        }
+    }
+    val visibleEiHeroPicks by remember(state.eiHeroPicks, hiddenMediaKeys) {
+        derivedStateOf {
+            state.eiHeroPicks
+                .filterNot { it.item.stableMediaKey in hiddenMediaKeys }
+                .take(2)
         }
     }
     when {
-        enabledCustomSlides.isNotEmpty() || cappedBanners.isNotEmpty() -> {
+        enabledCustomSlides.isNotEmpty() || cappedBanners.isNotEmpty() || visibleEiHeroPicks.isNotEmpty() -> {
             MoviesHeroCarousel(
                 banners = cappedBanners,
+                eiHeroPicks = visibleEiHeroPicks,
                 watchlistIds = watchlistIds,
                 onBannerClick = { item -> onOpenDetail(item.providerId, item.id) },
                 onPlayClick = { item ->

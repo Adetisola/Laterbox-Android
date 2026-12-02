@@ -84,7 +84,7 @@ object RemoteConfigLayoutHelper {
                 key = "hero_carousel",
                 kind = MoviesHomeSlotKind.HERO_CAROUSEL,
                 order = heroConfig?.order ?: 10,
-                maxItems = heroConfig?.maxItems ?: 8,
+                maxItems = heroConfig?.maxItems ?: 10,
                 component = heroConfig,
             )
         }

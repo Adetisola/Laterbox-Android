@@ -216,21 +216,25 @@ class MovieBoxProvider(
                             val bannerH = bannerImageObj?.optIntOrNull("height")?.takeIf { it > 0 }
                             val bannerIsPortrait = bannerW != null && bannerH != null && bannerH > bannerW
                             val sub = entry.optJSONObject("subject")
-                            val subStillsObj = sub?.optJSONObject("stills")
+                            val entryStillsObj = entry.optJSONObject("stills")
+                            val subStillsObj = sub?.optJSONObject("stills") ?: entryStillsObj
                             val subStillsUrl = subStillsObj?.optCleanString("url")
                             val subStillsW = subStillsObj?.optIntOrNull("width")?.takeIf { it > 0 }
                             val subStillsH = subStillsObj?.optIntOrNull("height")?.takeIf { it > 0 }
-                            val subStillsIsPortrait = subStillsW != null && subStillsH != null && subStillsH > subStillsW
+                            val subStillsIsNonLandscape = subStillsW != null && subStillsH != null &&
+                                (subStillsW.toDouble() / subStillsH.toDouble()) < MovieTitleSummary.MIN_HERO_LANDSCAPE_ASPECT
+                            val bannerIsNonLandscape = bannerW != null && bannerH != null &&
+                                (bannerW.toDouble() / bannerH.toDouble()) < MovieTitleSummary.MIN_HERO_LANDSCAPE_ASPECT
                             val useSubStillsInstead = !subStillsUrl.isNullOrBlank() &&
-                                !subStillsIsPortrait &&
-                                (bannerImageRaw.isNullOrBlank() || bannerIsPortrait)
+                                !subStillsIsNonLandscape &&
+                                (bannerImageRaw.isNullOrBlank() || bannerIsNonLandscape)
                             val selectedBannerUrl = if (useSubStillsInstead) subStillsUrl else bannerImageRaw
                             val selectedBannerW = if (useSubStillsInstead) subStillsW else bannerW
                             val selectedBannerH = if (useSubStillsInstead) subStillsH else bannerH
                             val selectedBannerBlurHash = if (useSubStillsInstead) {
-                                subStillsObj?.optCleanString("blurHash")
+                                subStillsObj?.optCleanString("blurHash") ?: subStillsObj?.optCleanString("blur_hash")
                             } else {
-                                bannerImageObj?.optCleanString("blurHash")
+                                bannerImageObj?.optCleanString("blurHash") ?: bannerImageObj?.optCleanString("blur_hash")
                             }
                             val trailerUrl = (sub ?: entry)
                                 .optJSONObject("trailer")
@@ -250,21 +254,29 @@ class MovieBoxProvider(
                                     trailerOverride = trailerUrl
                                 )?.let { banners.add(it) }
                             } else {
-                                val id = (entry.optCleanString("subjectId") ?: entry.optCleanString("id"))
+                                val id = (entry.optCleanString("subjectId")
+                                    ?: entry.optCleanString("subject_id")
+                                    ?: entry.optCleanString("id"))
                                     ?.takeUnless { it == "0" }
-                                val subjectType = entry.optIntOrNull("subjectType")
-                                if (subjectType != null && subjectType !in VALID_SUBJECT_TYPES) continue
+                                val subjectType = entry.optIntOrNull("subjectType") ?: entry.optIntOrNull("subject_type")
+                                if (isExcludedSubjectType(subjectType)) continue
                                 val title = entry.optCleanString("title") ?: opTitle
                                 if (id != null && title != null) {
-                                    val dp = entry.optCleanString("detailPath")
+                                    val dp = entry.optCleanString("detailPath") ?: entry.optCleanString("detail_path")
                                     cacheMetadata(id, title, dp, trailerUrl)
                                     val coverObj = entry.optJSONObject("cover")
-                                    val cover = coverObj?.optCleanString("url") ?: entry.optCleanString("cover") ?: selectedBannerUrl
+                                    val cover = coverObj?.optCleanString("url") ?: entry.optCleanString("cover")
                                     val coverBlurHash = coverObj?.optCleanString("blurHash") ?: entry.optCleanString("cover_blur_hash")
                                     val releaseDateStr = entry.optCleanString("releaseDate") ?: entry.optCleanString("release_date")
+                                    val durationMins = parseSummaryDurationMinutes(entry)
+                                    val genres = parseGenres(entry.optCleanString("genre"))
+                                    val hasEpisodicHints = hasEpisodicPayloadHints(entry)
                                     val itemKind = parseMediaKind(
-                                        subjectType,
-                                        entry.optCleanString("type")
+                                        subjectType = subjectType,
+                                        typeLabel = entry.optCleanString("type"),
+                                        genreRaw = entry.optCleanString("genre"),
+                                        durationMinutes = durationMins,
+                                        hasEpisodicHints = hasEpisodicHints
                                     )
                                     banners.add(
                                         MovieTitleSummary(
@@ -273,9 +285,12 @@ class MovieBoxProvider(
                                             kind = itemKind,
                                             title = title,
                                             releaseYear = parseYear(releaseDateStr, entry.optCleanString("year")),
-                                            durationMinutes = parseSummaryDurationMinutes(entry),
+                                            durationMinutes = durationMins,
+                                            rating = entry.optRating("imdbRatingValue", "imdb_rating", "rating"),
                                             posterUrl = cover,
                                             backdropUrl = selectedBannerUrl,
+                                            genres = genres,
+                                            summary = entry.optCleanString("description"),
                                             language = entry.optCleanString("language"),
                                             country = entry.optCleanString("countryName") ?: entry.optCleanString("country"),
                                             detailPath = dp,
@@ -342,14 +357,7 @@ class MovieBoxProvider(
                 }
             }
 
-            val finalBanners = (if (banners.isNotEmpty()) {
-                banners
-            } else {
-                sections.firstOrNull()?.items
-                    ?.filterNot { it.hasExplicitPortraitBackdrop }
-                    ?.take(5)
-                    .orEmpty()
-            }).distinctBy { it.id }
+            val finalBanners = banners.distinctBy { it.id }
 
             val apiGenres = buildList {
                 val arr = data.optJSONArray("genres") ?: JSONArray()
@@ -442,9 +450,10 @@ class MovieBoxProvider(
             val parsed = buildList {
                 for (i in 0 until rawItems.length()) {
                     val obj = rawItems.optJSONObject(i) ?: continue
-                    val id = obj.optCleanString("subject_id")?.takeUnless { it == "0" } ?: continue
-                    val subjectType = obj.optIntOrNull("subject_type")
-                    if (subjectType != null && subjectType !in VALID_SUBJECT_TYPES) continue
+                    val id = (obj.optCleanString("subject_id") ?: obj.optCleanString("subjectId") ?: obj.optCleanString("id"))
+                        ?.takeUnless { it == "0" } ?: continue
+                    val subjectType = obj.optIntOrNull("subject_type") ?: obj.optIntOrNull("subjectType")
+                    if (isExcludedSubjectType(subjectType)) continue
                     val title = obj.optCleanString("title") ?: continue
                     val dp = obj.optCleanString("detail_path")
                     cacheMetadata(id, title, dp)
@@ -454,7 +463,17 @@ class MovieBoxProvider(
                     val stillsObj = obj.optJSONObject("stills")
                     val stillsUrl = stillsObj?.optCleanString("url")
                     val stillsBlurHash = parseBlurHash(stillsObj, obj, "stills_blur_hash")
-                    val itemKind = subjectType?.let { parseMediaKind(it, null) } ?: kind
+                    val stillsW = stillsObj?.optIntOrNull("width")?.takeIf { it > 0 }
+                    val stillsH = stillsObj?.optIntOrNull("height")?.takeIf { it > 0 }
+                    val durationMins = parseSummaryDurationMinutes(obj)
+                    val itemKind = parseMediaKind(
+                        subjectType = subjectType,
+                        typeLabel = obj.optCleanString("type"),
+                        genreRaw = obj.optCleanString("genre"),
+                        durationMinutes = durationMins,
+                        hasEpisodicHints = hasEpisodicPayloadHints(obj),
+                        fallbackKind = kind
+                    )
                     val releaseDateStr = obj.optCleanString("release_date")
                     val description = obj.optCleanString("description")
                     val imdbId = obj.optCleanString("imdbId") ?: obj.optCleanString("imdb_id")
@@ -466,7 +485,7 @@ class MovieBoxProvider(
                             title = title,
                             releaseYear = parseYear(releaseDateStr, obj.optCleanString("year")),
                             rating = obj.optRating("rating", "imdb_rating"),
-                            durationMinutes = parseSummaryDurationMinutes(obj),
+                            durationMinutes = durationMins,
                             posterUrl = cover,
                             backdropUrl = stillsUrl,
                             genres = parseGenres(obj.optCleanString("genre")),
@@ -480,7 +499,9 @@ class MovieBoxProvider(
                             releaseDate = releaseDateStr,
                             subjectType = subjectType ?: inferSubjectType(itemKind),
                             posterBlurHash = coverBlurHash,
-                            backdropBlurHash = stillsBlurHash
+                            backdropBlurHash = stillsBlurHash,
+                            backdropWidth = stillsW,
+                            backdropHeight = stillsH
                         )
                     )
                 }
@@ -591,9 +612,10 @@ class MovieBoxProvider(
 
                 for (i in 0 until rawResults.length()) {
                     val obj = rawResults.optJSONObject(i) ?: continue
-                    val id = obj.optCleanString("subject_id")?.takeUnless { it == "0" } ?: continue
-                    val subjectType = obj.optIntOrNull("subject_type")
-                    if (subjectType != null && subjectType !in VALID_SUBJECT_TYPES) continue
+                    val id = (obj.optCleanString("subject_id") ?: obj.optCleanString("subjectId") ?: obj.optCleanString("id"))
+                        ?.takeUnless { it == "0" } ?: continue
+                    val subjectType = obj.optIntOrNull("subject_type") ?: obj.optIntOrNull("subjectType")
+                    if (isExcludedSubjectType(subjectType)) continue
                     val title = obj.optCleanString("title") ?: continue
                     val dp = obj.optCleanString("detail_path")
                     cacheMetadata(id, title, dp)
@@ -603,9 +625,16 @@ class MovieBoxProvider(
                     val stillsObj = obj.optJSONObject("stills")
                     val stillsUrl = stillsObj?.optCleanString("url")
                     val stillsBlurHash = parseBlurHash(stillsObj, obj, "stills_blur_hash")
+                    val stillsW = stillsObj?.optIntOrNull("width")?.takeIf { it > 0 }
+                    val stillsH = stillsObj?.optIntOrNull("height")?.takeIf { it > 0 }
+                    val durationMins = parseSummaryDurationMinutes(obj)
+                    val genreStr = obj.optCleanString("genre")
                     val itemKind = parseMediaKind(
-                        subjectType,
-                        obj.optCleanString("type")
+                        subjectType = subjectType,
+                        typeLabel = obj.optCleanString("type"),
+                        genreRaw = genreStr,
+                        durationMinutes = durationMins,
+                        hasEpisodicHints = hasEpisodicPayloadHints(obj)
                     )
                     if (kind != null && itemKind != kind) continue
                     if (!seenIds.add(id)) continue
@@ -618,10 +647,10 @@ class MovieBoxProvider(
                             title = title,
                             releaseYear = parseYear(releaseDateStr),
                             rating = obj.optRating("imdb_rating", "rating"),
-                            durationMinutes = parseSummaryDurationMinutes(obj),
+                            durationMinutes = durationMins,
                             posterUrl = cover,
                             backdropUrl = stillsUrl,
-                            genres = parseGenres(obj.optCleanString("genre")),
+                            genres = parseGenres(genreStr),
                             language = obj.optCleanString("language"),
                             country = obj.optCleanString("country"),
                             detailPath = dp,
@@ -631,7 +660,9 @@ class MovieBoxProvider(
                             releaseDate = releaseDateStr,
                             subjectType = subjectType ?: inferSubjectType(itemKind),
                             posterBlurHash = coverBlurHash,
-                            backdropBlurHash = stillsBlurHash
+                            backdropBlurHash = stillsBlurHash,
+                            backdropWidth = stillsW,
+                            backdropHeight = stillsH
                         )
                     )
                 }
@@ -682,7 +713,7 @@ class MovieBoxProvider(
                 for (i in 0 until raw.length()) {
                     val obj = raw.optJSONObject(i) ?: continue
                     val title = obj.optCleanString("title") ?: continue
-                    val rawId = obj.optCleanString("subject_id")
+                    val rawId = (obj.optCleanString("subject_id") ?: obj.optCleanString("subjectId") ?: obj.optCleanString("id"))
                         ?.takeUnless { it == "0" }
                         .orEmpty()
                     val slug = obj.optCleanString("slug")
@@ -691,15 +722,21 @@ class MovieBoxProvider(
                     } else if (rawId.isNotBlank()) {
                         titleCache[rawId] = title
                     }
-                    val subjectType = obj.optIntOrNull("subject_type")
+                    val subjectType = obj.optIntOrNull("subject_type") ?: obj.optIntOrNull("subjectType")
                     val typeLabel = obj.optCleanString("type")
-                    val hasValidSubjectType = subjectType == null || subjectType in VALID_SUBJECT_TYPES
+                    val hasValidSubjectType = !isExcludedSubjectType(subjectType)
                     val navigableId = if (hasValidSubjectType) rawId else ""
                     val resolvedKind = if (
                         navigableId.isNotBlank() &&
-                        (subjectType != null || typeLabel != null)
+                        (subjectType != null || typeLabel != null || !obj.optCleanString("genre").isNullOrBlank())
                     ) {
-                        parseMediaKind(subjectType, typeLabel)
+                        parseMediaKind(
+                            subjectType = subjectType,
+                            typeLabel = typeLabel,
+                            genreRaw = obj.optCleanString("genre"),
+                            durationMinutes = parseSummaryDurationMinutes(obj),
+                            hasEpisodicHints = hasEpisodicPayloadHints(obj)
+                        )
                     } else {
                         null
                     }
@@ -751,10 +788,16 @@ class MovieBoxProvider(
                 .ifEmpty { trailerHeadersCache[id].orEmpty() }
             cacheMetadata(id, title, dp, trailerUrl, trailerHeaders)
 
-            val rawSubjectType = root.optIntOrNull("subject_type")
+            val rawSubjectType = root.optIntOrNull("subject_type") ?: root.optIntOrNull("subjectType")
+            val detailSeasons = parseSeasonsArray(root.optJSONArray("seasons"))
+            val durationMins = parseSummaryDurationMinutes(root)
+            val genreStr = root.optCleanString("genre")
             val kind = parseMediaKind(
-                rawSubjectType,
-                root.optCleanString("type")
+                subjectType = rawSubjectType,
+                typeLabel = root.optCleanString("type"),
+                genreRaw = genreStr,
+                durationMinutes = durationMins,
+                hasEpisodicHints = detailSeasons.isNotEmpty() || hasEpisodicPayloadHints(root)
             )
             val coverObj = root.optJSONObject("cover")
             val cover = coverObj?.optCleanString("url") ?: root.optCleanString("cover")
@@ -762,6 +805,8 @@ class MovieBoxProvider(
             val stillsObj = root.optJSONObject("stills")
             val stillsUrl = stillsObj?.optCleanString("url")
             val stillsBlurHash = parseBlurHash(stillsObj, root, "stills_blur_hash")
+            val stillsW = stillsObj?.optIntOrNull("width")?.takeIf { it > 0 }
+            val stillsH = stillsObj?.optIntOrNull("height")?.takeIf { it > 0 }
             val description = root.optCleanString("description").orEmpty()
 
             val dubs = buildList {
@@ -808,7 +853,6 @@ class MovieBoxProvider(
                 }
             }
 
-            val detailSeasons = parseSeasonsArray(root.optJSONArray("seasons"))
             val seasons = if (kind.isEpisodic) {
                 detailSeasons.ifEmpty { getSeasons(id).getOrDefault(emptyList()) }
             } else {
@@ -837,10 +881,10 @@ class MovieBoxProvider(
                 title = title,
                 releaseYear = parseYear(releaseDateStr, root.optCleanString("year")),
                 rating = root.optRating("imdb_rating", "rating"),
-                durationMinutes = parseSummaryDurationMinutes(root),
+                durationMinutes = durationMins,
                 posterUrl = cover,
                 backdropUrl = stillsUrl,
-                genres = parseGenres(root.optCleanString("genre")),
+                genres = parseGenres(genreStr),
                 summary = description.takeIf { it.isNotBlank() },
                 language = root.optCleanString("language"),
                 country = root.optCleanString("country"),
@@ -853,7 +897,9 @@ class MovieBoxProvider(
                 releaseDate = releaseDateStr,
                 subjectType = rawSubjectType ?: inferSubjectType(kind),
                 posterBlurHash = coverBlurHash,
-                backdropBlurHash = stillsBlurHash
+                backdropBlurHash = stillsBlurHash,
+                backdropWidth = stillsW,
+                backdropHeight = stillsH
             )
             summary.imdbId?.takeIf { it.isNotBlank() }?.let { imdbIdCache[id] = it }
 
@@ -1092,9 +1138,10 @@ class MovieBoxProvider(
     }
 
     private fun parseFlatItemSummary(obj: JSONObject): MovieTitleSummary? {
-        val id = obj.optCleanString("subject_id")?.takeUnless { it == "0" } ?: return null
-        val subjectType = obj.optIntOrNull("subject_type")
-        if (subjectType != null && subjectType !in VALID_SUBJECT_TYPES) return null
+        val id = (obj.optCleanString("subject_id") ?: obj.optCleanString("subjectId") ?: obj.optCleanString("id"))
+            ?.takeUnless { it == "0" } ?: return null
+        val subjectType = obj.optIntOrNull("subject_type") ?: obj.optIntOrNull("subjectType")
+        if (isExcludedSubjectType(subjectType)) return null
         val title = obj.optCleanString("title") ?: return null
         val dp = obj.optCleanString("detail_path")
         cacheMetadata(id, title, dp)
@@ -1104,9 +1151,16 @@ class MovieBoxProvider(
         val stillsObj = obj.optJSONObject("stills")
         val stillsUrl = stillsObj?.optCleanString("url")
         val stillsBlurHash = parseBlurHash(stillsObj, obj, "stills_blur_hash")
+        val stillsW = stillsObj?.optIntOrNull("width")?.takeIf { it > 0 }
+        val stillsH = stillsObj?.optIntOrNull("height")?.takeIf { it > 0 }
+        val durationMins = parseSummaryDurationMinutes(obj)
+        val genreStr = obj.optCleanString("genre")
         val kind = parseMediaKind(
-            subjectType,
-            obj.optCleanString("type")
+            subjectType = subjectType,
+            typeLabel = obj.optCleanString("type"),
+            genreRaw = genreStr,
+            durationMinutes = durationMins,
+            hasEpisodicHints = hasEpisodicPayloadHints(obj)
         )
         val releaseDateStr = obj.optCleanString("release_date") ?: obj.optCleanString("releaseDate")
         return MovieTitleSummary(
@@ -1116,10 +1170,10 @@ class MovieBoxProvider(
             title = title,
             releaseYear = parseYear(releaseDateStr, obj.optCleanString("year")),
             rating = obj.optRating("imdb_rating", "rating"),
-            durationMinutes = parseSummaryDurationMinutes(obj),
+            durationMinutes = durationMins,
             posterUrl = cover,
             backdropUrl = stillsUrl,
-            genres = parseGenres(obj.optCleanString("genre")),
+            genres = parseGenres(genreStr),
             language = obj.optCleanString("language"),
             country = obj.optCleanString("country"),
             detailPath = dp,
@@ -1129,7 +1183,9 @@ class MovieBoxProvider(
             releaseDate = releaseDateStr,
             subjectType = subjectType ?: inferSubjectType(kind),
             posterBlurHash = coverBlurHash,
-            backdropBlurHash = stillsBlurHash
+            backdropBlurHash = stillsBlurHash,
+            backdropWidth = stillsW,
+            backdropHeight = stillsH
         )
     }
 
@@ -1429,10 +1485,10 @@ class MovieBoxProvider(
         backdropHeightOverride: Int? = null,
         trailerOverride: String? = null
     ): MovieTitleSummary? {
-        val id = (obj.optCleanString("subjectId") ?: obj.optCleanString("subject_id"))
+        val id = (obj.optCleanString("subjectId") ?: obj.optCleanString("subject_id") ?: obj.optCleanString("id"))
             ?.takeUnless { it == "0" } ?: return null
         val subjectType = obj.optIntOrNull("subjectType") ?: obj.optIntOrNull("subject_type")
-        if (subjectType != null && subjectType !in VALID_SUBJECT_TYPES) return null
+        if (isExcludedSubjectType(subjectType)) return null
         val title = obj.optCleanString("title") ?: return null
         val dp = obj.optCleanString("detailPath") ?: obj.optCleanString("detail_path")
 
@@ -1458,8 +1514,16 @@ class MovieBoxProvider(
         cacheMetadata(id, title, dp, trailerUrl, trailerHeaders)
         val hasResource = if (obj.has("hasResource")) obj.optBoolean("hasResource", true) else true
         val releaseDateStr = obj.optCleanString("releaseDate") ?: obj.optCleanString("release_date")
+        val durationMins = parseSummaryDurationMinutes(obj)
+        val genreStr = obj.optCleanString("genre")
 
-        val kind = parseMediaKind(subjectType, obj.optCleanString("type"))
+        val kind = parseMediaKind(
+            subjectType = subjectType,
+            typeLabel = obj.optCleanString("type"),
+            genreRaw = genreStr,
+            durationMinutes = durationMins,
+            hasEpisodicHints = hasEpisodicPayloadHints(obj)
+        )
         return MovieTitleSummary(
             id = id,
             providerId = PROVIDER_ID,
@@ -1467,10 +1531,10 @@ class MovieBoxProvider(
             title = title,
             releaseYear = parseYear(releaseDateStr, obj.optCleanString("year")),
             rating = obj.optRating("imdbRatingValue", "imdb_rating", "rating"),
-            durationMinutes = parseSummaryDurationMinutes(obj),
+            durationMinutes = durationMins,
             posterUrl = coverUrl,
             backdropUrl = backdropOverride ?: stillsUrl,
-            genres = parseGenres(obj.optCleanString("genre")),
+            genres = parseGenres(genreStr),
             summary = obj.optCleanString("description"),
             language = obj.optCleanString("language"),
             country = obj.optCleanString("countryName") ?: obj.optCleanString("country"),
@@ -2017,15 +2081,52 @@ class MovieBoxProvider(
     private fun isBlockingFirstPaintPath(path: String): Boolean =
         path.startsWith("/detail/") || path.startsWith("/home")
 
-    private fun parseMediaKind(subjectType: Int?, typeLabel: String?): MediaKind = when {
-        subjectType == 1 -> MediaKind.MOVIE
-        subjectType == 2 -> MediaKind.TV_SERIES
-        subjectType == 7 -> MediaKind.SHORT_DRAMA
-        typeLabel != null && (typeLabel.contains("short", ignoreCase = true) ||
-            typeLabel.contains("mini", ignoreCase = true)) -> MediaKind.SHORT_DRAMA
-        typeLabel != null && (typeLabel.contains("series", ignoreCase = true) ||
-            typeLabel.contains("tv", ignoreCase = true)) -> MediaKind.TV_SERIES
-        else -> MediaKind.MOVIE
+    private fun isExcludedSubjectType(subjectType: Int?): Boolean =
+        subjectType != null && (subjectType <= 0 || subjectType in EXCLUDED_SUBJECT_TYPES)
+
+    private fun hasEpisodicPayloadHints(obj: JSONObject): Boolean {
+        val seasonsArr = obj.optJSONArray("seasons")
+        if (seasonsArr != null && seasonsArr.length() > 0) return true
+        val epCount = obj.optIntOrNull("total_episode")
+            ?: obj.optIntOrNull("totalEpisode")
+            ?: obj.optIntOrNull("episode_count")
+            ?: obj.optIntOrNull("episodeCount")
+        if (epCount != null && epCount > 1) return true
+        return obj.optBoolean("has_seasons", false) || obj.optBoolean("hasSeasons", false)
+    }
+
+    private fun parseMediaKind(
+        subjectType: Int?,
+        typeLabel: String?,
+        genreRaw: String? = null,
+        durationMinutes: Int? = null,
+        hasEpisodicHints: Boolean = false,
+        fallbackKind: MediaKind? = null
+    ): MediaKind {
+        when (subjectType) {
+            1 -> return MediaKind.MOVIE
+            2 -> return MediaKind.TV_SERIES
+            7 -> return MediaKind.SHORT_DRAMA
+        }
+        if (hasEpisodicHints) return MediaKind.TV_SERIES
+        val lbl = typeLabel?.trim()?.lowercase(Locale.US).orEmpty()
+        if (lbl.contains("short") || lbl.contains("mini")) return MediaKind.SHORT_DRAMA
+        val isExplicitSeriesLabel = lbl.contains("series") || lbl.contains("tv") ||
+            lbl.contains("show") || lbl.contains("episode") || lbl.contains("ova") || lbl.contains("ona")
+        val isExplicitMovieLabel = lbl.contains("movie") || lbl.contains("film")
+        if (isExplicitSeriesLabel && !isExplicitMovieLabel) return MediaKind.TV_SERIES
+        if (isExplicitMovieLabel && !isExplicitSeriesLabel) return MediaKind.MOVIE
+
+        val isAnimeLike = genreRaw?.contains("anime", ignoreCase = true) == true ||
+            lbl.contains("anime") ||
+            subjectType in setOf(3, 4, 8)
+        if (isAnimeLike) {
+            if (durationMinutes != null && durationMinutes >= 55) return MediaKind.MOVIE
+            if (durationMinutes != null && durationMinutes in 1..45) return MediaKind.TV_SERIES
+            if (fallbackKind != null) return fallbackKind
+            if (subjectType == 4 || lbl.contains("anime")) return MediaKind.TV_SERIES
+        }
+        return fallbackKind ?: MediaKind.MOVIE
     }
 
     private fun inferSubjectType(kind: MediaKind): Int = when (kind) {
@@ -2126,7 +2227,7 @@ class MovieBoxProvider(
     companion object {
         private const val TAG = "MovieBoxProvider"
         const val PROVIDER_ID = "moviebox"
-        private val VALID_SUBJECT_TYPES = setOf(1, 2, 7)
+        private val EXCLUDED_SUBJECT_TYPES = setOf(0, 9)
         private val YEAR_REGEX = Regex("^\\d{4}$")
 
         val VERIFIED_GENRES = listOf(

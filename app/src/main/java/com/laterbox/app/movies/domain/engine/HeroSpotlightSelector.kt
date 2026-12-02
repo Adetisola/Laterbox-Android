@@ -44,11 +44,10 @@ class HeroSpotlightSelector(
             .filter { item ->
                 val keys = listOfNotNull(item.stableMediaKey, item.compositeId, item.canonicalId)
                 keys.none { it in allExcluded } &&
-                    !item.hasExplicitPortraitBackdrop &&
-                    (!item.backdropUrl.isNullOrBlank() || !item.posterUrl.isNullOrBlank())
+                    item.hasValidHeroBackdrop
             }
-        val eligible = if (baseEligible.any { it.hasValidHeroBackdrop }) {
-            baseEligible.filter { it.hasValidHeroBackdrop }
+        val eligible = if (baseEligible.any { it.hasVerifiedLandscapeHeroBackdrop }) {
+            baseEligible.filter { it.hasVerifiedLandscapeHeroBackdrop }
         } else {
             baseEligible
         }

@@ -76,6 +76,7 @@ data class ContinueWatchingSectionState(
 data class HeroCarouselSectionState(
     val isLoading: Boolean = true,
     val banners: List<MovieTitleSummary> = emptyList(),
+    val eiHeroPicks: List<PersonalizedTitleRecommendation> = emptyList(),
     val errorMessage: String? = null
 )
 
@@ -551,16 +552,41 @@ class MoviesHomeViewModel(
             items = current.continueWatching
         )
         val fallbackHeroBanners = current.feed?.featuredBanners.orEmpty().let { raw ->
-            val nonPortrait = raw.filterNot { it.hasExplicitPortraitBackdrop }
-            if (nonPortrait.any { it.hasValidHeroBackdrop }) {
-                nonPortrait.filter { it.hasValidHeroBackdrop }
-            } else {
-                nonPortrait
+            HeroImageAspectCache.shared.seedFromSummaries(raw)
+            val nonRejected = raw.filter {
+                it.hasValidHeroBackdrop && !HeroImageAspectCache.shared.isRejectedOrBroken(it)
             }
+            if (nonRejected.any { HeroImageAspectCache.shared.isVerifiedLandscape(it) }) {
+                nonRejected.filter { HeroImageAspectCache.shared.isVerifiedLandscape(it) }
+            } else {
+                nonRejected
+            }
+        }.take(10)
+        val activeHeroBanners = if (current.homepagePlan != null) {
+            current.rankedHeroBanners
+                .filterNot { HeroImageAspectCache.shared.isRejectedOrBroken(it) }
+                .take(10)
+        } else {
+            fallbackHeroBanners
+        }
+        val activeHeroKeys = activeHeroBanners.flatMapTo(mutableSetOf()) {
+            listOfNotNull(it.stableMediaKey, it.compositeId, it.canonicalId)
+        }
+        val activeEiHeroPicks = if (current.isPersonalizationActive) {
+            current.eiHeroPicks
+                .asSequence()
+                .filter { HeroImageAspectCache.shared.isCandidateAcceptedForHero(it.item, requireVerifiedLandscape = true) }
+                .filterNot { matchesExcludedKeys(it.item, activeHeroKeys) }
+                .distinctBy { it.item.compositeId }
+                .take(2)
+                .toList()
+        } else {
+            emptyList()
         }
         _heroCarouselState.value = HeroCarouselSectionState(
             isLoading = current.isHeroCarouselLoading,
-            banners = if (current.homepagePlan != null) current.rankedHeroBanners else fallbackHeroBanners,
+            banners = activeHeroBanners,
+            eiHeroPicks = activeEiHeroPicks,
             errorMessage = if (current.feed == null) current.errorMessage else null
         )
         _catalogueRowsState.value = CatalogueRowsSectionState(
@@ -642,6 +668,11 @@ class MoviesHomeViewModel(
                     topRatedJob?.cancel()
                     newestJob?.cancel()
                 }
+                syncSectionFlowsFromUiState()
+            }
+        }
+        viewModelScope.launch {
+            HeroImageAspectCache.shared.revision.collect {
                 syncSectionFlowsFromUiState()
             }
         }
@@ -2620,20 +2651,29 @@ class MoviesHomeViewModel(
                     ?.componentsForSurface(com.laterbox.app.remoteconfig.RemoteUiSurface.MOVIES)
                     ?.firstOrNull { it.type == com.laterbox.app.ai.RemoteCapabilities.TYPE_HERO_CAROUSEL }
                 val heroVisible = heroConfig?.visible ?: true
-                val configuredHeroMax = (heroConfig?.maxItems ?: 6).coerceIn(1, 15)
+                val configuredHeroMax = (heroConfig?.maxItems ?: 10).coerceIn(1, 15)
                 val enabledCustomSlidesCount = heroConfig?.slides?.count { it.enabled } ?: 0
-                val organicHeroLimit = (configuredHeroMax - enabledCustomSlidesCount).coerceAtLeast(0)
+                val organicHeroLimit = (configuredHeroMax - enabledCustomSlidesCount).coerceAtLeast(0).coerceAtMost(10)
                 val organicExcludedKeys = hidden + promotedKeys
 
+                val rawNativeBanners = state.feed?.featuredBanners.orEmpty()
+                HeroImageAspectCache.shared.seedFromSummaries(rawNativeBanners + candidatePool)
+                HeroImageAspectCache.shared.probeMissingInBackground(
+                    items = rawNativeBanners + candidatePool.take(16),
+                    scope = viewModelScope
+                )
+
                 val heroSelector = heroSpotlightSelector
-                val providerHeroPool = state.feed?.featuredBanners.orEmpty()
+                val providerHeroPool = rawNativeBanners
                     .filterNot { it.stableMediaKey in organicExcludedKeys || it.compositeId in organicExcludedKeys }
-                    .filterNot { it.hasExplicitPortraitBackdrop }
-                    .let { nonPortrait ->
-                        if (nonPortrait.any { it.hasValidHeroBackdrop }) {
-                            nonPortrait.filter { it.hasValidHeroBackdrop }
-                        } else {
-                            nonPortrait
+                    .filterNot { it.hasExplicitNonLandscapeBackdrop || HeroImageAspectCache.shared.isRejectedOrBroken(it) }
+                    .let { nonRejected ->
+                        when {
+                            nonRejected.any { HeroImageAspectCache.shared.isVerifiedLandscape(it) } ->
+                                nonRejected.filter { HeroImageAspectCache.shared.isVerifiedLandscape(it) }
+                            nonRejected.any { it.hasValidHeroBackdrop } ->
+                                nonRejected.filter { it.hasValidHeroBackdrop }
+                            else -> nonRejected
                         }
                     }
                     .distinctBy { it.stableMediaKey }
@@ -2653,7 +2693,7 @@ class MoviesHomeViewModel(
                         excludedKeys = organicExcludedKeys,
                         exposureCounts = exposureSnapshot,
                         maxSlides = organicHeroLimit,
-                        preserveProviderOrderWeight = 0.45
+                        preserveProviderOrderWeight = 0.80
                     ).slides
                 } else {
                     providerHeroPool.take(organicHeroLimit)
@@ -2661,6 +2701,27 @@ class MoviesHomeViewModel(
 
                 val heroDedupeKeys = rankedHeroBanners
                     .flatMapTo(mutableSetOf()) { listOfNotNull(it.stableMediaKey, it.compositeId, it.canonicalId) }
+                val localEiHeroPicks = if (!heroVisible || !personalizationActive || !hasRealHeroSignals) {
+                    emptyList()
+                } else {
+                    rankedCandidates
+                        .asSequence()
+                        .map { scored ->
+                            PersonalizedTitleRecommendation(
+                                item = scored.candidate.item,
+                                score = scored.breakdown.finalScore,
+                                rationale = "For You"
+                            )
+                        }
+                        .filterNot {
+                            matchesExcludedKeys(it.item, organicExcludedKeys + heroDedupeKeys + completedKeys) ||
+                                HeroImageAspectCache.shared.isRejectedOrBroken(it.item)
+                        }
+                        .filter { HeroImageAspectCache.shared.isVerifiedLandscape(it.item) }
+                        .distinctBy { it.item.compositeId }
+                        .take(2)
+                        .toList()
+                }
                 val railExcludeKeys = hidden + heroDedupeKeys
 
                 fun backfillSummaries(
@@ -2813,6 +2874,7 @@ class MoviesHomeViewModel(
                     recommendedDiscoveriesRail = dedupedDiscoveries,
                     popularInInterestsRail = dedupedPopular,
                     rankedHeroBanners = rankedHeroBanners,
+                    eiHeroPicks = localEiHeroPicks,
                     homepagePlan = hpPlan
                 ).also { fresh ->
                     lastComputedSignature = signature
@@ -3084,14 +3146,20 @@ class MoviesHomeViewModel(
             ?: bundle.newEpisodesRail.filterNot { matchesExcludedKeys(it, excluded) }
         val mergedSurprise = effectiveOverlay?.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excluded) }
             ?: bundle.surprisePick
-        val mergedHeroPicks = (effectiveOverlay?.eiHeroPicks ?: bundle.eiHeroPicks)
-            .filterNot {
-                matchesExcludedKeys(it.item, railExcluded) ||
-                    it.item.stableMediaKey in usedRailKeys ||
-                    it.item.compositeId in usedRailKeys
-            }
-            .distinctBy { it.item.compositeId }
-            .take(2)
+        val personalizationActiveNow = bundle.isPersonalizationActive || (effectiveOverlay?.v3Composition?.personalized == true)
+        val mergedHeroPicks = if (!personalizationActiveNow) {
+            emptyList()
+        } else {
+            val rawHeroPicks = (effectiveOverlay?.eiHeroPicks?.takeIf { it.isNotEmpty() } ?: bundle.eiHeroPicks)
+            rawHeroPicks
+                .filterNot {
+                    matchesExcludedKeys(it.item, railExcluded) ||
+                        HeroImageAspectCache.shared.isRejectedOrBroken(it.item)
+                }
+                .filter { HeroImageAspectCache.shared.isVerifiedLandscape(it.item) }
+                .distinctBy { it.item.compositeId }
+                .take(2)
+        }
         val v3Comp = effectiveOverlay?.v3Composition
         val heroVisible = bundle.homepagePlan?.sections?.any {
             it.type == com.laterbox.app.intelligence.model.HomepageSectionType.HERO_SPOTLIGHT && it.isVisible

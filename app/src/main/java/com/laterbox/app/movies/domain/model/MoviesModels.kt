@@ -116,19 +116,44 @@ data class MovieTitleSummary(
 ) {
     val compositeId: String get() = "$providerId:$id"
     val stableMediaKey: String get() = canonicalId?.takeIf { it.isNotBlank() } ?: compositeId
+    val backdropAspectRatio: Double?
+        get() {
+            val w = backdropWidth ?: return null
+            val h = backdropHeight ?: return null
+            if (w <= 0 || h <= 0) return null
+            return w.toDouble() / h.toDouble()
+        }
     val hasExplicitPortraitBackdrop: Boolean
         get() {
             val w = backdropWidth ?: return false
             val h = backdropHeight ?: return false
             return w > 0 && h > 0 && h > w
         }
+    val hasExplicitNonLandscapeBackdrop: Boolean
+        get() {
+            val w = backdropWidth ?: return false
+            val h = backdropHeight ?: return false
+            return w <= 0 || h <= 0 || (w.toDouble() / h.toDouble()) < MIN_HERO_LANDSCAPE_ASPECT
+        }
+    val hasVerifiedLandscapeHeroBackdrop: Boolean
+        get() {
+            val url = backdropUrl?.trim().orEmpty()
+            val isHttpUrl = url.startsWith("http://", ignoreCase = true) ||
+                url.startsWith("https://", ignoreCase = true)
+            val aspect = backdropAspectRatio ?: return false
+            return isHttpUrl && aspect >= MIN_HERO_LANDSCAPE_ASPECT
+        }
     val hasValidHeroBackdrop: Boolean
         get() {
             val url = backdropUrl?.trim().orEmpty()
             val isHttpUrl = url.startsWith("http://", ignoreCase = true) ||
                 url.startsWith("https://", ignoreCase = true)
-            return isHttpUrl && !hasExplicitPortraitBackdrop
+            return isHttpUrl && !hasExplicitNonLandscapeBackdrop
         }
+
+    companion object {
+        const val MIN_HERO_LANDSCAPE_ASPECT = 1.4
+    }
 }
 
 data class ProviderLinkRecord(

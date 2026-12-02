@@ -59,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -572,7 +573,11 @@ fun BackdropArtworkBox(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     blurPosterFallback: Boolean = false,
-    blurHash: String? = null
+    blurHash: String? = null,
+    allowPosterFallback: Boolean = true,
+    rejectBelowAspectRatio: Double? = null,
+    aspectCache: HeroImageAspectCache = HeroImageAspectCache.shared,
+    onArtworkRejected: ((String) -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val blurBitmap = rememberDecodedBlurHash(
@@ -580,11 +585,17 @@ fun BackdropArtworkBox(
         width = 32,
         height = 18
     )
+    var rejectedByMeasure by remember(backdropUrl, rejectBelowAspectRatio) {
+        val status = backdropUrl?.let { aspectCache.statusFor(it) }
+        val preRejected = rejectBelowAspectRatio != null &&
+            (status is HeroImageAspectCache.Entry.RejectedAspect || status is HeroImageAspectCache.Entry.Broken)
+        mutableStateOf(preRejected)
+    }
     Box(
         modifier = modifier.background(colors.surfaceSecondary),
         contentAlignment = Alignment.Center
     ) {
-        if (blurBitmap != null) {
+        if (blurBitmap != null && !rejectedByMeasure) {
             Image(
                 bitmap = blurBitmap,
                 contentDescription = null,
@@ -593,7 +604,7 @@ fun BackdropArtworkBox(
             )
         }
         when {
-            !backdropUrl.isNullOrBlank() -> {
+            !backdropUrl.isNullOrBlank() && !rejectedByMeasure -> {
                 val artContext = androidx.compose.ui.platform.LocalContext.current
                 val backdropRequest = remember(backdropUrl) {
                     LaterboxImageRequests.backdrop(artContext, backdropUrl)
@@ -602,10 +613,39 @@ fun BackdropArtworkBox(
                     model = backdropRequest,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        if (rejectBelowAspectRatio != null) {
+                            val d = state.result.drawable
+                            val w = d.intrinsicWidth
+                            val h = d.intrinsicHeight
+                            if (w > 0 && h > 0) {
+                                aspectCache.recordDimensions(backdropUrl, w, h)
+                                if ((w.toDouble() / h.toDouble()) < rejectBelowAspectRatio) {
+                                    rejectedByMeasure = true
+                                    onArtworkRejected?.invoke(backdropUrl)
+                                }
+                            } else {
+                                aspectCache.recordBroken(backdropUrl)
+                                rejectedByMeasure = true
+                                onArtworkRejected?.invoke(backdropUrl)
+                            }
+                        }
+                    },
+                    onError = { err ->
+                        if (rejectBelowAspectRatio != null) {
+                            val t = err.result.throwable
+                            val isPermanentBroken = t is coil.network.HttpException || t !is java.io.IOException
+                            if (isPermanentBroken) {
+                                aspectCache.recordBroken(backdropUrl)
+                                rejectedByMeasure = true
+                                onArtworkRejected?.invoke(backdropUrl)
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            !posterUrl.isNullOrBlank() -> {
+            allowPosterFallback && !posterUrl.isNullOrBlank() -> {
                 // Gradient/alpha scrim instead of .blur(20.dp) to avoid GPU/SW blur allocations on API<=31 scrolling cards.
                 val imageModifier = if (blurPosterFallback) {
                     Modifier
@@ -640,7 +680,7 @@ fun BackdropArtworkBox(
                     )
                 }
             }
-            blurBitmap == null -> {
+            blurBitmap == null || rejectedByMeasure -> {
                 Icon(
                     painter = painterResource(LaterboxIcons.Movies),
                     contentDescription = null,
@@ -1064,14 +1104,46 @@ fun MoviesHeroCarousel(
     onPlayClick: (MovieTitleSummary) -> Unit,
     onToggleWatchlist: (MovieTitleSummary) -> Unit,
     modifier: Modifier = Modifier,
+    eiHeroPicks: List<com.laterbox.app.movies.domain.model.PersonalizedTitleRecommendation> = emptyList(),
+    aspectCache: HeroImageAspectCache = HeroImageAspectCache.shared,
     offlineLookup: OfflineAvailabilityIndex = OfflineAvailabilityIndex.EMPTY,
     autoAdvanceIntervalMs: Long = 6_000L,
     customSlides: List<com.laterbox.app.remoteconfig.RemoteHeroSlide> = emptyList(),
     onCustomSlideAction: (String) -> Unit = {},
 ) {
-    val combinedEntries = remember(banners, customSlides) {
+    val aspectRevision by aspectCache.revision.collectAsState()
+    val filteredNative = remember(banners, aspectRevision) {
+        banners.asSequence()
+            .filterNot { aspectCache.isRejectedOrBroken(it) }
+            .distinctBy { it.stableMediaKey }
+            .take(10)
+            .toList()
+    }
+    val nativeKeys = remember(filteredNative) {
+        filteredNative.flatMapTo(mutableSetOf()) {
+            listOfNotNull(it.stableMediaKey, it.compositeId, it.canonicalId)
+        }
+    }
+    val filteredEiPicks = remember(eiHeroPicks, nativeKeys, aspectRevision) {
+        eiHeroPicks.asSequence()
+            .filter { aspectCache.isCandidateAcceptedForHero(it.item, requireVerifiedLandscape = true) }
+            .filter {
+                val itemKeys = listOfNotNull(it.item.stableMediaKey, it.item.compositeId, it.item.canonicalId)
+                itemKeys.none { key -> key in nativeKeys }
+            }
+            .distinctBy { it.item.compositeId }
+            .take(2)
+            .toList()
+    }
+    val eiPickIds = remember(filteredEiPicks) {
+        filteredEiPicks.mapTo(mutableSetOf()) { it.item.compositeId }
+    }
+    val effectiveBanners = remember(filteredNative, filteredEiPicks) {
+        (filteredNative + filteredEiPicks.map { it.item }).distinctBy { it.compositeId }
+    }
+    val combinedEntries = remember(effectiveBanners, customSlides) {
         com.laterbox.app.remoteconfig.RemoteConfigLayoutHelper.buildCombinedHeroEntries(
-            defaultBanners = banners,
+            defaultBanners = effectiveBanners,
             customSlides = customSlides,
             keyForBanner = { _, item -> item.compositeId },
         )
@@ -1244,6 +1316,7 @@ fun MoviesHeroCarousel(
                 is com.laterbox.app.remoteconfig.HeroCarouselEntry.CatalogueBanner -> {
                     val item = entry.item
                     val isSaved = item.compositeId in watchlistIds
+                    val isForYouPick = item.compositeId in eiPickIds
 
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -1256,9 +1329,12 @@ fun MoviesHeroCarousel(
                         Box(modifier = Modifier.fillMaxSize()) {
                             BackdropArtworkBox(
                                 backdropUrl = item.backdropUrl,
-                                posterUrl = item.posterUrl,
+                                posterUrl = null,
                                 contentDescription = item.title,
-                                blurHash = item.backdropBlurHash ?: item.posterBlurHash,
+                                blurHash = item.backdropBlurHash,
+                                allowPosterFallback = false,
+                                rejectBelowAspectRatio = MovieTitleSummary.MIN_HERO_LANDSCAPE_ASPECT,
+                                aspectCache = aspectCache,
                                 modifier = Modifier.fillMaxSize()
                             )
 
@@ -1288,6 +1364,24 @@ fun MoviesHeroCarousel(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (isForYouPick) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Black.copy(alpha = 0.62f),
+                                            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f)),
+                                            modifier = Modifier.testTag("hero_for_you_pill_${item.id}")
+                                        ) {
+                                            Text(
+                                                text = "For You",
+                                                style = typography.caption.copy(
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
                                     item.rating?.takeIf { it > 0.0 && !it.isNaN() }?.let { rating ->
                                         Box(
                                             modifier = Modifier
