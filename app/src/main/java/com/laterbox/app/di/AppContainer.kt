@@ -70,6 +70,7 @@ interface AppContainer {
     val heroSpotlightSelector: com.laterbox.app.movies.domain.engine.HeroSpotlightSelector
     val surpriseMeSelector: com.laterbox.app.movies.domain.engine.SurpriseMeSelector
     val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator
+    val homepageCompositionSnapshotStore: com.laterbox.app.movies.data.local.HomepageCompositionSnapshotStore
     suspend fun resolveBackendBaseUrl(): String
     suspend fun getBackendAppCheckToken(forceRefresh: Boolean = false): String?
     suspend fun getBackendAuthHeader(forceRefresh: Boolean = false): Pair<String, String>?
@@ -618,6 +619,13 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                     cfg.isFeatureEnabled(com.laterbox.app.ai.RemoteCapabilities.KEY_EXPERIENCE_INTELLIGENCE)
             },
             moviesDao = database.moviesDao()
+        )
+    }
+
+    override val homepageCompositionSnapshotStore: com.laterbox.app.movies.data.local.HomepageCompositionSnapshotStore by lazy {
+        com.laterbox.app.movies.data.local.RoomHomepageCompositionSnapshotStore(
+            intelligenceDao = database.intelligenceDao(),
+            userPreferencesRepository = userPreferencesRepository
         )
     }
 

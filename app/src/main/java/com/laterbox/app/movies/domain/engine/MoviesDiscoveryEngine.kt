@@ -550,11 +550,12 @@ object MoviesDiscoveryEngine {
 
         val analyzedProfiles = HashMap<String, MediaContentProfile>(uniquePool.size)
         val detailByKey = linkedMapOf<String, CandidateProfileScore>()
+        val backfillCandidates = mutableListOf<Pair<MovieTitleSummary, Double>>()
         val scored = uniquePool.mapNotNull { candidate ->
             val contentProf = MediaContentAnalyzer.analyze(candidate)
             analyzedProfiles[candidate.stableMediaKey] = contentProf
             val pScore = scoreCandidateWithProfile(candidate, profile, behaviorVector, contentProf)
-            if (pScore.hasTitleDislike || pScore.positiveSignalScore < MIN_FOR_YOU_RELEVANCE) {
+            if (pScore.hasTitleDislike) {
                 return@mapNotNull null
             }
             detailByKey[candidate.stableMediaKey] = pScore
@@ -563,17 +564,36 @@ object MoviesDiscoveryEngine {
             if (candidate.isPlayableHint) total += 0.75
             if (candidate.stableMediaKey in watchlistKeys) total += 0.55
             if (contentProf.metadataQuality < 0.35) total -= 0.65
+            if (pScore.positiveSignalScore < MIN_FOR_YOU_RELEVANCE) {
+                backfillCandidates.add(candidate to total)
+                return@mapNotNull null
+            }
             candidate to total
         }
 
         if (scored.isEmpty()) return emptyList()
 
-        return rerankWithMmr(
+        val primary = rerankWithMmr(
             scored = scored,
             limit = maxItems,
             lambda = 0.66,
             analyzedProfiles = analyzedProfiles
-        ).map { (item, score) ->
+        )
+        val minTarget = minOf(8, maxItems)
+        val combined = if (primary.size < minTarget && backfillCandidates.isNotEmpty()) {
+            val usedKeys = primary.mapTo(mutableSetOf()) { it.first.stableMediaKey }
+            val extras = rerankWithMmr(
+                scored = backfillCandidates.filter { it.first.stableMediaKey !in usedKeys },
+                limit = minTarget - primary.size,
+                lambda = 0.70,
+                analyzedProfiles = analyzedProfiles
+            )
+            primary + extras
+        } else {
+            primary
+        }
+
+        return combined.take(maxItems).map { (item, score) ->
             val detail = detailByKey[item.stableMediaKey]
             PersonalizedTitleRecommendation(
                 item = item,
@@ -663,6 +683,7 @@ object MoviesDiscoveryEngine {
 
             val profileDetails = linkedMapOf<String, CandidateProfileScore>()
             val contentReasons = linkedMapOf<String, List<String>>()
+            val secondaryBackfill = mutableListOf<Pair<MovieTitleSummary, Double>>()
             val scoredPairs = uniquePool.mapNotNull { candidate ->
                 val cKey = candidate.stableMediaKey
                 if (cKey == anchor.stableMediaKey || cKey in watchedKeys || cKey in usedCandidateKeys) {
@@ -670,13 +691,7 @@ object MoviesDiscoveryEngine {
                 }
                 val candidateProfile = analyzedPool.getOrPut(cKey) { MediaContentAnalyzer.analyze(candidate) }
                 val sim = MediaContentAnalyzer.computeContentSimilarity(anchorProfile, candidateProfile)
-                if (!sim.hasMeaningfulSignal) {
-                    return@mapNotNull null
-                }
-
-                // Content similarity is the foundation (0..1 -> 0..10), not MediaKind + generic genre
-                var score = sim.score * 10.0
-                score += (candidate.rating ?: 5.5) * 0.14
+                var score = sim.score * 10.0 + (candidate.rating ?: 5.5) * 0.14
                 if (usePersonalization) {
                     val pScore = scoreCandidateWithProfile(candidate, profile, behaviorVector, candidateProfile)
                     profileDetails[cKey] = pScore
@@ -685,6 +700,11 @@ object MoviesDiscoveryEngine {
                     } else {
                         return@mapNotNull null
                     }
+                }
+                if (!sim.hasMeaningfulSignal) {
+                    val kindBonus = if (candidate.kind == anchorSummary.kind) 1.5 else 0.0
+                    secondaryBackfill.add(candidate to (score + kindBonus))
+                    return@mapNotNull null
                 }
                 contentReasons[cKey] = sim.sharedReasons
                 candidate to score
@@ -696,7 +716,20 @@ object MoviesDiscoveryEngine {
                 lambda = 0.72,
                 analyzedProfiles = analyzedPool
             )
-            val scored = finalPairs.map { it.first }
+            val minGroupTarget = minOf(8, maxItemsPerGroup)
+            val mergedPairs = if (finalPairs.isNotEmpty() && finalPairs.size < minGroupTarget && secondaryBackfill.isNotEmpty()) {
+                val chosenKeys = finalPairs.mapTo(mutableSetOf()) { it.first.stableMediaKey }
+                val extras = rerankWithMmr(
+                    scored = secondaryBackfill.filter { it.first.stableMediaKey !in chosenKeys },
+                    limit = minGroupTarget - finalPairs.size,
+                    lambda = 0.72,
+                    analyzedProfiles = analyzedPool
+                )
+                finalPairs + extras
+            } else {
+                finalPairs
+            }
+            val scored = mergedPairs.take(maxItemsPerGroup).map { it.first }
 
             if (scored.isNotEmpty()) {
                 scored.forEach { usedCandidateKeys.add(it.stableMediaKey) }

@@ -256,7 +256,7 @@ object MoviesCacheJsonCodec {
         }
     }.getOrNull()
 
-    private fun encodeSection(sec: BrowseSection): JSONObject = JSONObject().apply {
+    internal fun encodeSection(sec: BrowseSection): JSONObject = JSONObject().apply {
         put("id", sec.id)
         put("title", sec.title)
         put("subtitle", sec.subtitle ?: JSONObject.NULL)
@@ -264,7 +264,7 @@ object MoviesCacheJsonCodec {
         put("items", JSONArray().apply { sec.items.forEach { put(encodeSummary(it)) } })
     }
 
-    private fun encodeSummary(item: MovieTitleSummary): JSONObject = JSONObject().apply {
+    internal fun encodeSummary(item: MovieTitleSummary): JSONObject = JSONObject().apply {
         put("id", item.id)
         put("providerId", item.providerId)
         put("kind", item.kind.wireValue)
@@ -299,7 +299,7 @@ object MoviesCacheJsonCodec {
         put("backdropHeight", item.backdropHeight ?: JSONObject.NULL)
     }
 
-    private fun decodeSummary(o: JSONObject): MovieTitleSummary {
+    internal fun decodeSummary(o: JSONObject): MovieTitleSummary {
         val trailerHeadersObj = o.optJSONObject("trailerHeaders")
         val trailerHeaders = buildMap<String, String> {
             if (trailerHeadersObj != null) {

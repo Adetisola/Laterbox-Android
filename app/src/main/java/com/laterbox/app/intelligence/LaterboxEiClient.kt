@@ -476,15 +476,52 @@ class LaterboxEiClient(
                         .header("Content-Type", "application/json")
                 }
             }
+            val call = okHttpClient.newCall(reqBuilder.build())
             return try {
-                okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    RawResponse(
-                        code = resp.code,
-                        body = resp.body?.string().orEmpty(),
-                        isGuestAuth = authHeader?.first == LaterboxBackendAuthProvider.HEADER_GUEST_AUTH
-                    )
+                kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                    cont.invokeOnCancellation { runCatching { call.cancel() } }
+                    call.enqueue(object : okhttp3.Callback {
+                        override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                            if (cont.isActive) {
+                                cont.resumeWith(
+                                    Result.success(
+                                        RawResponse(
+                                            code = 0,
+                                            body = e.message.orEmpty(),
+                                            isGuestAuth = false,
+                                            error = e
+                                        )
+                                    )
+                                )
+                            }
+                        }
+
+                        override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                            try {
+                                response.use { resp ->
+                                    val raw = RawResponse(
+                                        code = resp.code,
+                                        body = resp.body?.string().orEmpty(),
+                                        isGuestAuth = authHeader?.first == LaterboxBackendAuthProvider.HEADER_GUEST_AUTH
+                                    )
+                                    if (cont.isActive) {
+                                        cont.resumeWith(Result.success(raw))
+                                    }
+                                }
+                            } catch (t: Throwable) {
+                                if (cont.isActive) {
+                                    cont.resumeWith(
+                                        Result.success(
+                                            RawResponse(code = 0, body = t.message.orEmpty(), isGuestAuth = false, error = t)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    })
                 }
             } catch (ce: CancellationException) {
+                runCatching { call.cancel() }
                 throw ce
             } catch (t: Throwable) {
                 RawResponse(code = 0, body = t.message.orEmpty(), isGuestAuth = false, error = t)

@@ -25,6 +25,7 @@ data class HybridHomeDiscoveryOverlay(
     val recommendedDiscoveries: List<MovieTitleSummary> = emptyList(),
     val popularInInterests: List<MovieTitleSummary> = emptyList(),
     val newEpisodes: List<MovieTitleSummary> = emptyList(),
+    val eiHeroPicks: List<PersonalizedTitleRecommendation> = emptyList(),
     val v3Composition: HomepageCompositionV3Dto? = null,
     val refreshStatus: String = "",
     val usedCloudModel: Boolean = false,
@@ -334,6 +335,7 @@ class HybridRecommendationCoordinator(
         // Batch-resolve any items missing from local candidatePool when they lack detailPath or metadata
         val allDtoItems = buildList {
             comp.rails.forEach { addAll(it.items) }
+            addAll(comp.eiHeroPicks)
             comp.surpriseMe?.let(::add)
         }
         val keysNeedingResolve = allDtoItems
@@ -344,7 +346,7 @@ class HybridRecommendationCoordinator(
             }
             .map { it.mediaKey }
             .distinct()
-            .take(40)
+            .take(60)
         val batchResolved = if (!fromCache && keysNeedingResolve.isNotEmpty() && isNetworkAvailable()) {
             runCatching { eiClient.resolveCatalogBatchV3(keysNeedingResolve).getOrNull() }.getOrNull().orEmpty()
         } else {
@@ -352,13 +354,39 @@ class HybridRecommendationCoordinator(
         }
 
         fun resolveItem(item: HomepageRailItemV3Dto): MovieTitleSummary? {
-            val effectiveDto = batchResolved[item.mediaKey] ?: item
-            if (!effectiveDto.available || effectiveDto.streamStatus.equals("UNAVAILABLE", ignoreCase = true)) {
+            val resolvedMeta = batchResolved[item.mediaKey]
+            val availabilityDto = resolvedMeta ?: item
+            if (!availabilityDto.available || availabilityDto.streamStatus.equals("UNAVAILABLE", ignoreCase = true)) {
                 return null
             }
-            val summary = candidateByKey[effectiveDto.mediaKey]
-                ?: effectiveDto.canonicalId.takeIf { it.isNotBlank() }?.let { candidateByKey[it] }
-                ?: effectiveDto.toSummary()
+            val metaDto = if (resolvedMeta != null) {
+                resolvedMeta.copy(
+                    confidence = item.confidence,
+                    recommendationId = item.recommendationId.ifBlank { resolvedMeta.recommendationId },
+                    reason = item.reason.ifBlank { resolvedMeta.reason },
+                    matchedThemes = item.matchedThemes.ifEmpty { resolvedMeta.matchedThemes },
+                    matchedDimensions = item.matchedDimensions.ifEmpty { resolvedMeta.matchedDimensions },
+                    backdropWidth = resolvedMeta.backdropWidth ?: item.backdropWidth,
+                    backdropHeight = resolvedMeta.backdropHeight ?: item.backdropHeight,
+                    posterWidth = resolvedMeta.posterWidth ?: item.posterWidth,
+                    posterHeight = resolvedMeta.posterHeight ?: item.posterHeight
+                )
+            } else {
+                item
+            }
+            val baseSummary = candidateByKey[metaDto.mediaKey]
+                ?: metaDto.canonicalId.takeIf { it.isNotBlank() }?.let { candidateByKey[it] }
+                ?: metaDto.toSummary()
+            val summary = if (baseSummary.backdropWidth == null && metaDto.backdropWidth != null &&
+                baseSummary.backdropHeight == null && metaDto.backdropHeight != null
+            ) {
+                baseSummary.copy(
+                    backdropWidth = metaDto.backdropWidth,
+                    backdropHeight = metaDto.backdropHeight
+                )
+            } else {
+                baseSummary
+            }
             if (summary.stableMediaKey in allExcluded ||
                 summary.compositeId in allExcluded ||
                 (!summary.canonicalId.isNullOrBlank() && summary.canonicalId in allExcluded)
@@ -396,7 +424,7 @@ class HybridRecommendationCoordinator(
                         BecauseYouWatchedGroup(
                             anchorTitle = anchorTitle,
                             anchorKind = resolvedPairs.first().second.kind,
-                            items = resolvedPairs.map { it.second }.distinctBy { it.compositeId },
+                            items = resolvedPairs.map { it.second }.distinctBy { it.compositeId }.take(10),
                             rationale = rail.reasoning.ifBlank { "Matches your viewing tastes" }
                         )
                     )
@@ -417,10 +445,96 @@ class HybridRecommendationCoordinator(
             }
         }
 
-        val dedupPicked = picked.distinctBy { it.item.compositeId }
-        val filteredPicked = dedupPicked.filterNot { rec ->
-            rec.item.stableMediaKey in watchedKeys || rec.item.compositeId in watchedKeys
-        }.ifEmpty { dedupPicked }
+        fun summaryMatches(s: MovieTitleSummary, keys: Set<String>): Boolean =
+            s.stableMediaKey in keys ||
+                s.compositeId in keys ||
+                (!s.canonicalId.isNullOrBlank() && s.canonicalId in keys)
+
+        val usedAcrossRails = mutableSetOf<String>()
+        fun markUsed(s: MovieTitleSummary) {
+            usedAcrossRails.add(s.stableMediaKey)
+            usedAcrossRails.add(s.compositeId)
+            s.canonicalId?.takeIf { it.isNotBlank() }?.let { usedAcrossRails.add(it) }
+        }
+
+        fun backfillSummaries(
+            existing: List<MovieTitleSummary>,
+            minTarget: Int = 8,
+            maxCap: Int = 10,
+            allowWatched: Boolean = false
+        ): List<MovieTitleSummary> {
+            val out = existing.distinctBy { it.compositeId }.take(maxCap).toMutableList()
+            out.forEach(::markUsed)
+            if (out.size >= minTarget) return out
+            for (cand in candidatePool) {
+                if (out.size >= minTarget) break
+                if (summaryMatches(cand, allExcluded) || summaryMatches(cand, usedAcrossRails)) continue
+                if (!allowWatched && summaryMatches(cand, watchedKeys)) continue
+                out.add(cand)
+                markUsed(cand)
+            }
+            return out
+        }
+
+        val dedupPickedRaw = picked.distinctBy { it.item.compositeId }
+        val basePicked = dedupPickedRaw.filterNot { rec ->
+            summaryMatches(rec.item, watchedKeys)
+        }.ifEmpty { dedupPickedRaw }.take(10).toMutableList()
+        basePicked.forEach { markUsed(it.item) }
+        if (basePicked.isNotEmpty() && basePicked.size < 8) {
+            for (cand in candidatePool) {
+                if (basePicked.size >= 8) break
+                if (summaryMatches(cand, allExcluded) ||
+                    summaryMatches(cand, watchedKeys) ||
+                    summaryMatches(cand, usedAcrossRails)
+                ) continue
+                basePicked.add(
+                    PersonalizedTitleRecommendation(
+                        item = cand,
+                        score = (cand.popularityScore ?: 50.0),
+                        rationale = "Matches your viewing profile"
+                    )
+                )
+                markUsed(cand)
+            }
+        }
+
+        val paddedBywGroups = bywGroups.map { grp ->
+            val deduped = grp.items.filterNot { summaryMatches(it, usedAcrossRails) }
+                .ifEmpty { grp.items }
+            val backfilled = backfillSummaries(deduped, minTarget = 8, maxCap = 10, allowWatched = false)
+            grp.copy(items = backfilled)
+        }
+
+        val paddedDiscoveries = if (discoveries.isEmpty()) emptyList() else {
+            backfillSummaries(
+                discoveries.filterNot { summaryMatches(it, usedAcrossRails) }.ifEmpty { discoveries },
+                minTarget = 8,
+                maxCap = 10
+            )
+        }
+        val paddedTrending = if (trending.isEmpty()) emptyList() else {
+            backfillSummaries(
+                trending.filterNot { summaryMatches(it, usedAcrossRails) }.ifEmpty { trending },
+                minTarget = 8,
+                maxCap = 10
+            )
+        }
+
+        val heroPicks = comp.eiHeroPicks
+            .mapNotNull { dtoItem ->
+                val summary = resolveItem(dtoItem) ?: return@mapNotNull null
+                if (summaryMatches(summary, watchedKeys) || summaryMatches(summary, usedAcrossRails)) {
+                    return@mapNotNull null
+                }
+                PersonalizedTitleRecommendation(
+                    item = summary,
+                    score = dtoItem.confidence * 100.0,
+                    rationale = dtoItem.reason.ifBlank { "Picked for you" }
+                )
+            }
+            .distinctBy { it.item.compositeId }
+            .take(2)
 
         val surprise = comp.surpriseMe?.let { s ->
             resolveItem(s)?.let { summary ->
@@ -432,20 +546,21 @@ class HybridRecommendationCoordinator(
             }
         }
 
-        if (filteredPicked.isEmpty() && bywGroups.isEmpty() && discoveries.isEmpty() &&
-            trending.isEmpty() && newEpisodes.isEmpty() && recentAdded.isEmpty() && surprise == null
+        if (basePicked.isEmpty() && paddedBywGroups.isEmpty() && paddedDiscoveries.isEmpty() &&
+            paddedTrending.isEmpty() && newEpisodes.isEmpty() && recentAdded.isEmpty() && surprise == null
         ) {
             return null
         }
 
         return HybridHomeDiscoveryOverlay(
-            pickedForYou = filteredPicked,
-            becauseYouWatchedGroups = bywGroups,
+            pickedForYou = basePicked,
+            becauseYouWatchedGroups = paddedBywGroups,
             surprisePick = surprise,
-            recentlyAdded = recentAdded.distinctBy { it.compositeId },
-            recommendedDiscoveries = discoveries.distinctBy { it.compositeId },
-            popularInInterests = trending.distinctBy { it.compositeId },
-            newEpisodes = newEpisodes.distinctBy { it.compositeId },
+            recentlyAdded = recentAdded.distinctBy { it.compositeId }.take(10),
+            recommendedDiscoveries = paddedDiscoveries,
+            popularInInterests = paddedTrending,
+            newEpisodes = newEpisodes.distinctBy { it.compositeId }.take(10),
+            eiHeroPicks = heroPicks,
             v3Composition = comp,
             refreshStatus = comp.refreshStatus,
             usedCloudModel = comp.usedCloudModel,

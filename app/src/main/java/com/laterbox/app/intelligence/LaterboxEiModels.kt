@@ -994,6 +994,10 @@ data class HomepageRailItemV3Dto(
     val title: String = "",
     val posterUrl: String = "",
     val backdropUrl: String = "",
+    val posterWidth: Int? = null,
+    val posterHeight: Int? = null,
+    val backdropWidth: Int? = null,
+    val backdropHeight: Int? = null,
     val releaseDate: String = "",
     val releaseYear: Int? = null,
     val runtimeMinutes: Int? = null,
@@ -1023,6 +1027,10 @@ data class HomepageRailItemV3Dto(
         put("title", title)
         put("posterUrl", posterUrl)
         if (backdropUrl.isNotBlank()) put("backdropUrl", backdropUrl)
+        posterWidth?.let { put("posterWidth", it) }
+        posterHeight?.let { put("posterHeight", it) }
+        backdropWidth?.let { put("backdropWidth", it) }
+        backdropHeight?.let { put("backdropHeight", it) }
         put("releaseDate", releaseDate)
         releaseYear?.let { put("releaseYear", it) }
         runtimeMinutes?.let { put("runtimeMinutes", it) }
@@ -1062,6 +1070,8 @@ data class HomepageRailItemV3Dto(
             durationMinutes = runtimeMinutes,
             posterUrl = posterUrl.takeIf { it.isNotBlank() },
             backdropUrl = backdropUrl.takeIf { it.isNotBlank() },
+            backdropWidth = backdropWidth,
+            backdropHeight = backdropHeight,
             genres = genres,
             summary = overview.takeIf { it.isNotBlank() },
             language = originalLanguageName.ifBlank { originalLanguageCode }.takeIf { it.isNotBlank() },
@@ -1082,6 +1092,9 @@ data class HomepageRailItemV3Dto(
                 }
             }
         }
+
+        private fun optPositiveInt(obj: JSONObject, key: String): Int? =
+            if (obj.has(key) && !obj.isNull(key)) obj.optInt(key, -1).takeIf { it > 0 } else null
 
         fun fromJson(obj: JSONObject): HomepageRailItemV3Dto? {
             val mk = obj.optString("mediaKey", "").trim()
@@ -1106,6 +1119,10 @@ data class HomepageRailItemV3Dto(
                 title = obj.optString("title", ""),
                 posterUrl = obj.optString("posterUrl", ""),
                 backdropUrl = obj.optString("backdropUrl", ""),
+                posterWidth = optPositiveInt(obj, "posterWidth"),
+                posterHeight = optPositiveInt(obj, "posterHeight"),
+                backdropWidth = optPositiveInt(obj, "backdropWidth"),
+                backdropHeight = optPositiveInt(obj, "backdropHeight"),
                 releaseDate = obj.optString("releaseDate", ""),
                 releaseYear = yearVal,
                 runtimeMinutes = runtimeVal,
@@ -1196,6 +1213,7 @@ data class HomepageCompositionV3Dto(
     val fallbackUsed: Boolean = false,
     val catalogSource: String = "cloud_catalog",
     val rails: List<HomepageRailV3Dto> = emptyList(),
+    val eiHeroPicks: List<HomepageRailItemV3Dto> = emptyList(),
     val surpriseMe: HomepageRailItemV3Dto? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -1217,6 +1235,7 @@ data class HomepageCompositionV3Dto(
         put("fallbackUsed", fallbackUsed)
         put("catalogSource", catalogSource)
         put("rails", JSONArray().apply { rails.forEach { put(it.toJson()) } })
+        put("eiHeroPicks", JSONArray().apply { eiHeroPicks.forEach { put(it.toJson()) } })
         surpriseMe?.let { put("surpriseMe", it.toJson()) }
     }
 
@@ -1228,6 +1247,12 @@ data class HomepageCompositionV3Dto(
             val rails = buildList {
                 for (i in 0 until railsArr.length()) {
                     railsArr.optJSONObject(i)?.let { HomepageRailV3Dto.fromJson(it) }?.let(::add)
+                }
+            }
+            val heroPicksArr = obj.optJSONArray("eiHeroPicks") ?: JSONArray()
+            val heroPicks = buildList {
+                for (i in 0 until heroPicksArr.length()) {
+                    heroPicksArr.optJSONObject(i)?.let { HomepageRailItemV3Dto.fromJson(it) }?.let(::add)
                 }
             }
             return HomepageCompositionV3Dto(
@@ -1249,6 +1274,7 @@ data class HomepageCompositionV3Dto(
                 fallbackUsed = obj.optBoolean("fallbackUsed", false),
                 catalogSource = obj.optString("catalogSource", "cloud_catalog"),
                 rails = rails,
+                eiHeroPicks = heroPicks,
                 surpriseMe = obj.optJSONObject("surpriseMe")?.let { HomepageRailItemV3Dto.fromJson(it) }
             )
         }

@@ -2490,4 +2490,47 @@ class LaterboxDatabaseTest {
             context.deleteDatabase(dbName)
         }
     }
+
+    @Test
+    fun migrate_26_to_27_createsHomepageCompositionSnapshotsTable() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val helper = androidx.room.testing.MigrationTestHelper(
+            instrumentation,
+            LaterboxDatabase::class.java
+        )
+        val dbName = "migration_26_27_test.db"
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(dbName)
+
+        helper.createDatabase(dbName, 26).close()
+
+        val migratedDb = helper.runMigrationsAndValidate(
+            dbName,
+            27,
+            true,
+            LaterboxDatabase.MIGRATION_26_27
+        )
+        try {
+            val tableNames = mutableSetOf<String>()
+            migratedDb.query("SELECT `name` FROM `sqlite_master` WHERE `type` = 'table'").use { c ->
+                while (c.moveToNext()) {
+                    tableNames += c.getString(0)
+                }
+            }
+            assertTrue(tableNames.contains("ei_homepage_composition_snapshots"))
+
+            migratedDb.execSQL(
+                "INSERT INTO `ei_homepage_composition_snapshots` " +
+                    "(`account_scope`, `schema_version`, `session_id`, `personalization_enabled`, `generated_at_ms`, `payload_json`) " +
+                    "VALUES ('install:test', 1, 'sess-1', 1, 12345, '{}')"
+            )
+            migratedDb.query("SELECT COUNT(*) FROM `ei_homepage_composition_snapshots`").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(1, c.getInt(0))
+            }
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
 }

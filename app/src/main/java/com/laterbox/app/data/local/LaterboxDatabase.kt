@@ -92,9 +92,10 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
         SyncCheckpointEntity::class,
         SyncTombstoneEntity::class,
         LocalEvaluationEventEntity::class,
-        LocalExperimentEntity::class
+        LocalExperimentEntity::class,
+        com.laterbox.app.data.local.entity.HomepageCompositionSnapshotEntity::class
     ],
-    version = 26,
+    version = 27,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -1383,6 +1384,28 @@ abstract class LaterboxDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ei_homepage_composition_snapshots` (
+                        `account_scope` TEXT NOT NULL,
+                        `schema_version` INTEGER NOT NULL,
+                        `session_id` TEXT NOT NULL,
+                        `personalization_enabled` INTEGER NOT NULL,
+                        `generated_at_ms` INTEGER NOT NULL,
+                        `payload_json` TEXT NOT NULL,
+                        PRIMARY KEY(`account_scope`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ei_homepage_composition_snapshots_generated_at_ms` " +
+                        "ON `ei_homepage_composition_snapshots` (`generated_at_ms`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: LaterboxDatabase? = null
 
@@ -1418,7 +1441,8 @@ abstract class LaterboxDatabase : RoomDatabase() {
                         MIGRATION_22_23,
                         MIGRATION_23_24,
                         MIGRATION_24_25,
-                        MIGRATION_25_26
+                        MIGRATION_25_26,
+                        MIGRATION_26_27
                     )
                     .build()
                     .also { INSTANCE = it }

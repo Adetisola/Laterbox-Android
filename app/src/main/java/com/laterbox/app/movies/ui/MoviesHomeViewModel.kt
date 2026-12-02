@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -96,15 +97,25 @@ data class CatalogueRowsSectionState(
     val errorMessage: String? = null
 )
 
+enum class HomepageLayoutState {
+    NOT_LOADED,
+    INITIAL_CONTENT_AVAILABLE,
+    COMPOSITION_RESOLVING,
+    COMPLETE_LAYOUT_PINNED,
+    EXPLICIT_REFRESHING
+}
+
 @androidx.compose.runtime.Immutable
 data class MoviesHomeUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val homepageLayoutState: HomepageLayoutState = HomepageLayoutState.NOT_LOADED,
     val isContinueWatchingLoading: Boolean = false,
     val isHeroCarouselLoading: Boolean = false,
     val isCatalogueRowsLoading: Boolean = false,
     val feed: MoviesHomeFeed? = null,
     val rankedHeroBanners: List<MovieTitleSummary> = emptyList(),
+    val eiHeroPicks: List<PersonalizedTitleRecommendation> = emptyList(),
     val topRatedRail: List<MovieTitleSummary> = emptyList(),
     val watchlist: List<MovieTitleSummary> = emptyList(),
     val continueWatching: List<WatchHistoryItem> = emptyList(),
@@ -216,7 +227,8 @@ class MoviesHomeViewModel(
     private val surpriseMeSelector: com.laterbox.app.movies.domain.engine.SurpriseMeSelector? = null,
     private val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator? = null,
     private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null,
-    private val eiSyncCoordinator: com.laterbox.app.intelligence.EiSyncCoordinator? = null
+    private val eiSyncCoordinator: com.laterbox.app.intelligence.EiSyncCoordinator? = null,
+    private val homepageSnapshotStore: com.laterbox.app.movies.data.local.HomepageCompositionSnapshotStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -228,6 +240,9 @@ class MoviesHomeViewModel(
         )
     )
     val uiState: StateFlow<MoviesHomeUiState> = _uiState.asStateFlow()
+
+    private val _homepageLayoutState = MutableStateFlow(HomepageLayoutState.NOT_LOADED)
+    val homepageLayoutState: StateFlow<HomepageLayoutState> = _homepageLayoutState.asStateFlow()
 
     private val _continueWatchingState = MutableStateFlow(ContinueWatchingSectionState())
     val continueWatchingState: StateFlow<ContinueWatchingSectionState> = _continueWatchingState.asStateFlow()
@@ -256,6 +271,7 @@ class MoviesHomeViewModel(
         val recommendedDiscoveriesRail: List<MovieTitleSummary> = emptyList(),
         val popularInInterestsRail: List<MovieTitleSummary> = emptyList(),
         val rankedHeroBanners: List<MovieTitleSummary> = emptyList(),
+        val eiHeroPicks: List<PersonalizedTitleRecommendation> = emptyList(),
         val homepagePlan: com.laterbox.app.intelligence.model.HomepageCompositionPlan? = null
     )
 
@@ -312,6 +328,7 @@ class MoviesHomeViewModel(
         val recommendedDiscoveriesRail: List<MovieTitleSummary> = emptyList(),
         val popularInInterestsRail: List<MovieTitleSummary> = emptyList(),
         val rankedHeroBanners: List<MovieTitleSummary> = emptyList(),
+        val eiHeroPicks: List<PersonalizedTitleRecommendation> = emptyList(),
         val homepagePlan: com.laterbox.app.intelligence.model.HomepageCompositionPlan? = null,
         val activeV3Composition: com.laterbox.app.intelligence.HomepageCompositionV3Dto? = null
     )
@@ -327,11 +344,59 @@ class MoviesHomeViewModel(
     @Volatile private var pendingExplicitRefreshApply: Boolean = false
     @Volatile private var pendingSessionSnapshot: StagedSessionSnapshot? = null
     @Volatile private var activeCloudCandidateIds: List<String>? = null
+    @Volatile private var activeAccountScope: String = ""
+    @Volatile private var snapshotPersistJob: Job? = null
     private val sessionExposureCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun isLayoutPinnedForSession(): Boolean =
+        _homepageLayoutState.value == HomepageLayoutState.COMPLETE_LAYOUT_PINNED &&
+            !pendingExplicitRefreshApply
+
+    private fun updateHomepageLayoutState(newState: HomepageLayoutState) {
+        _homepageLayoutState.value = newState
+        _uiState.update { current ->
+            if (current.homepageLayoutState == newState) current
+            else current.copy(homepageLayoutState = newState)
+        }
+    }
+
+    private fun persistCurrentLayoutSnapshotAsync() {
+        val store = homepageSnapshotStore ?: return
+        val state = _uiState.value
+        val feed = state.feed ?: return
+        val scope = activeAccountScope.ifBlank { return }
+        val snap = com.laterbox.app.movies.data.local.PersistedHomepageCompositionSnapshot(
+            accountScope = scope,
+            sessionId = state.homepagePlan?.sessionId ?: "pinned_session",
+            personalizationEnabled = state.cloudPersonalizationConsent && remoteExperienceIntelligenceEnabled,
+            generatedAtMs = System.currentTimeMillis(),
+            feed = feed,
+            rankedHeroBanners = state.rankedHeroBanners,
+            becauseYouWatchedGroups = state.becauseYouWatchedGroups,
+            personalizedForYouRail = state.personalizedForYouRail,
+            isPersonalizationActive = state.isPersonalizationActive,
+            recentlyAddedRail = state.recentlyAddedRail,
+            recommendedDiscoveriesRail = state.recommendedDiscoveriesRail,
+            popularInInterestsRail = state.popularInInterestsRail,
+            newEpisodesRail = state.newEpisodesRail,
+            topRatedRail = state.topRatedRail,
+            personalizedSections = state.personalizedSections,
+            availableLanguages = state.availableLanguages,
+            surprisePick = state.surprisePick,
+            homepagePlan = state.homepagePlan,
+            activeV3Composition = state.activeV3Composition
+        )
+        snapshotPersistJob?.cancel()
+        snapshotPersistJob = viewModelScope.launch {
+            runCatching { store.saveSnapshot(snap) }
+        }
+    }
 
     fun onMoviesSessionEntered() {
         isMoviesSessionActive = true
-        promotePendingSessionSnapshot()
+        if (!isLayoutPinnedForSession()) {
+            promotePendingSessionSnapshot()
+        }
     }
 
     fun onMoviesSessionExited() {
@@ -339,6 +404,7 @@ class MoviesHomeViewModel(
     }
 
     private fun promotePendingSessionSnapshot() {
+        if (isLayoutPinnedForSession()) return
         val staged = pendingSessionSnapshot ?: return
         pendingSessionSnapshot = null
         _hasPendingSessionRefresh.value = false
@@ -362,6 +428,7 @@ class MoviesHomeViewModel(
                 recommendedDiscoveriesRail = staged.recommendedDiscoveriesRail,
                 popularInInterestsRail = staged.popularInInterestsRail,
                 rankedHeroBanners = staged.rankedHeroBanners,
+                eiHeroPicks = staged.eiHeroPicks,
                 homepagePlan = staged.homepagePlan,
                 activeV3Composition = staged.activeV3Composition ?: current.activeV3Composition
             )
@@ -417,6 +484,7 @@ class MoviesHomeViewModel(
             popularInInterestsRail = overlay?.popularInInterests?.takeIf { it.isNotEmpty() }
                 ?: bundle.popularInInterestsRail,
             rankedHeroBanners = bundle.rankedHeroBanners,
+            eiHeroPicks = overlay?.eiHeroPicks ?: bundle.eiHeroPicks,
             homepagePlan = effectivePlan,
             activeV3Composition = v3Comp
         )
@@ -448,6 +516,7 @@ class MoviesHomeViewModel(
             recommendedDiscoveriesRail = state.recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, excluded) },
             popularInInterestsRail = state.popularInInterestsRail.filterNot { matchesExcludedKeys(it, excluded) },
             rankedHeroBanners = state.rankedHeroBanners.filterNot { matchesExcludedKeys(it, excluded) },
+            eiHeroPicks = state.eiHeroPicks.filterNot { matchesExcludedKeys(it.item, excluded) },
             surprisePick = state.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excluded) }
         )
     }
@@ -559,18 +628,17 @@ class MoviesHomeViewModel(
         viewModelScope.launch {
             moviesRepository.movieBoxAvailability.collect { availability ->
                 _uiState.update { current ->
-                    val shouldClearFeed = availability.status == MovieBoxAvailabilityStatus.UNAVAILABLE
+                    val hasExistingContent = current.feed != null || current.homepagePlan != null
                     current.copy(
                         movieBoxAvailability = availability,
-                        feed = if (shouldClearFeed) null else current.feed,
-                        errorMessage = if (shouldClearFeed) {
+                        errorMessage = if (availability.status == MovieBoxAvailabilityStatus.UNAVAILABLE && !hasExistingContent) {
                             availability.message ?: current.errorMessage
                         } else {
                             current.errorMessage
                         }
                     )
                 }
-                if (availability.status == MovieBoxAvailabilityStatus.UNAVAILABLE) {
+                if (availability.status == MovieBoxAvailabilityStatus.UNAVAILABLE && _uiState.value.feed == null) {
                     topRatedJob?.cancel()
                     newestJob?.cancel()
                 }
@@ -749,6 +817,52 @@ class MoviesHomeViewModel(
         }
         viewModelScope.launch {
             userPreferencesRepository.userPreferencesFlow
+                .map { it.accountScope }
+                .distinctUntilChanged()
+                .collect { scope ->
+                    val prevScope = activeAccountScope
+                    activeAccountScope = scope
+                    if (prevScope.isNotBlank() && prevScope != scope) {
+                        cloudDiscoveryJob?.cancel()
+                        discoveryJob?.cancel()
+                        loadJob?.cancel()
+                        topRatedJob?.cancel()
+                        newestJob?.cancel()
+                        pendingSessionSnapshot = null
+                        _hasPendingSessionRefresh.value = false
+                        hasEstablishedSessionFeed = false
+                        pendingExplicitRefreshApply = false
+                        lastComputedSignature = null
+                        lastPublishedDiscoverySignature = null
+                        lastComputedBundle = null
+                        updateHomepageLayoutState(HomepageLayoutState.NOT_LOADED)
+                        runCatching { homepageSnapshotStore?.clearScopeSnapshot(prevScope) }
+                        _uiState.update {
+                            it.copy(
+                                isLoading = true,
+                                feed = null,
+                                rankedHeroBanners = emptyList(),
+                                eiHeroPicks = emptyList(),
+                                becauseYouWatchedGroups = emptyList(),
+                                personalizedForYouRail = emptyList(),
+                                recentlyAddedRail = emptyList(),
+                                recommendedDiscoveriesRail = emptyList(),
+                                popularInInterestsRail = emptyList(),
+                                newEpisodesRail = emptyList(),
+                                topRatedRail = emptyList(),
+                                personalizedSections = emptyList(),
+                                homepagePlan = null,
+                                activeV3Composition = null,
+                                surprisePick = null
+                            )
+                        }
+                        syncSectionFlowsFromUiState()
+                        loadHome(forceRefresh = true)
+                    }
+                }
+        }
+        viewModelScope.launch {
+            userPreferencesRepository.userPreferencesFlow
                 .map { it.cloudPersonalizationConsent to it.cloudPersonalizationBannerDismissed }
                 .distinctUntilChanged()
                 .collect { (consent, bannerDismissed) ->
@@ -764,8 +878,18 @@ class MoviesHomeViewModel(
                         cloudDiscoveryJob?.cancel()
                         pendingSessionSnapshot = null
                         _hasPendingSessionRefresh.value = false
+                        val curScope = activeAccountScope
+                        if (curScope.isNotBlank()) {
+                            runCatching { homepageSnapshotStore?.clearScopeSnapshot(curScope) }
+                        }
+                        if (_uiState.value.feed != null) {
+                            pendingExplicitRefreshApply = true
+                            updateHomepageLayoutState(HomepageLayoutState.COMPOSITION_RESOLVING)
+                        }
                         scheduleDiscoveryRecompute(immediate = true)
                     } else if (!prevConsent && consent && _uiState.value.feed != null) {
+                        pendingExplicitRefreshApply = true
+                        updateHomepageLayoutState(HomepageLayoutState.COMPOSITION_RESOLVING)
                         scheduleDiscoveryRecompute(immediate = true)
                     }
                 }
@@ -781,8 +905,13 @@ class MoviesHomeViewModel(
                     }
                     .distinctUntilChanged()
                     .collect { enabled ->
+                        val changed = remoteExperienceIntelligenceEnabled != enabled
                         remoteExperienceIntelligenceEnabled = enabled
-                        scheduleDiscoveryRecompute(immediate = true)
+                        if (changed && _uiState.value.feed != null) {
+                            pendingExplicitRefreshApply = true
+                            updateHomepageLayoutState(HomepageLayoutState.COMPOSITION_RESOLVING)
+                            scheduleDiscoveryRecompute(immediate = true)
+                        }
                     }
             }
         }
@@ -848,6 +977,7 @@ class MoviesHomeViewModel(
 
     fun refresh() {
         pendingExplicitRefreshApply = true
+        updateHomepageLayoutState(HomepageLayoutState.EXPLICIT_REFRESHING)
         loadHome(forceRefresh = true)
         if (_uiState.value.isFilteredMode) {
             loadFiltered(page = 1, append = false)
@@ -855,15 +985,79 @@ class MoviesHomeViewModel(
     }
 
     fun loadHome(forceRefresh: Boolean = false) {
+        if (!forceRefresh && isLayoutPinnedForSession() && _uiState.value.feed != null) {
+            return
+        }
         val myLoadGen = loadGeneration.incrementAndGet()
         val wasExplicitRefresh = forceRefresh || pendingExplicitRefreshApply
         loadJob?.cancel()
         topRatedJob?.cancel()
         newestJob?.cancel()
         loadJob = viewModelScope.launch {
+            if (wasExplicitRefresh) {
+                updateHomepageLayoutState(HomepageLayoutState.EXPLICIT_REFRESHING)
+            }
+            var scopeNow = activeAccountScope
+            if (scopeNow.isBlank()) {
+                scopeNow = runCatching { userPreferencesRepository.userPreferencesFlow.first().accountScope }
+                    .getOrDefault("install:default")
+                activeAccountScope = scopeNow
+            }
+
+            val expectedPersonalization =
+                _uiState.value.cloudPersonalizationConsent && remoteExperienceIntelligenceEnabled
+
+            // Cold start / new process restoration: paint the full persisted homepage composition immediately.
+            if (!wasExplicitRefresh && _uiState.value.feed == null && homepageSnapshotStore != null) {
+                val persisted = runCatching {
+                    homepageSnapshotStore.loadLatestSnapshot(
+                        expectedScope = scopeNow,
+                        expectedPersonalization = expectedPersonalization
+                    )
+                }.getOrNull()
+                ensureActive()
+                if (myLoadGen != loadGeneration.get()) return@launch
+                if (persisted != null) {
+                    val excludedNow = _uiState.value.hiddenMediaKeys + _uiState.value.titleReactions
+                        .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
+                        .keys
+                    _uiState.update { current ->
+                        val restored = current.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            isHeroCarouselLoading = false,
+                            isCatalogueRowsLoading = false,
+                            feed = persisted.feed,
+                            rankedHeroBanners = persisted.rankedHeroBanners,
+                            becauseYouWatchedGroups = persisted.becauseYouWatchedGroups,
+                            personalizedForYouRail = persisted.personalizedForYouRail,
+                            isPersonalizationActive = persisted.isPersonalizationActive,
+                            recentlyAddedRail = persisted.recentlyAddedRail,
+                            recommendedDiscoveriesRail = persisted.recommendedDiscoveriesRail,
+                            popularInInterestsRail = persisted.popularInInterestsRail,
+                            newEpisodesRail = persisted.newEpisodesRail,
+                            topRatedRail = persisted.topRatedRail,
+                            personalizedSections = persisted.personalizedSections,
+                            availableLanguages = persisted.availableLanguages,
+                            surprisePick = persisted.surprisePick,
+                            homepagePlan = persisted.homepagePlan,
+                            activeV3Composition = persisted.activeV3Composition,
+                            errorMessage = null
+                        )
+                        if (excludedNow.isEmpty()) restored else excludeKeysFromDiscoveryState(excludedNow, restored)
+                    }
+                    hasEstablishedSessionFeed = true
+                    updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
+                    syncSectionFlowsFromUiState()
+                    // Quietly warm caches / next-launch snapshot without mutating the pinned active session
+                    warmNextLaunchCachesInBackground(scopeNow)
+                    return@launch
+                }
+            }
+
             var swrPaintedFresh = false
             var swrHasCached = _uiState.value.feed != null
-            if (!forceRefresh && !swrHasCached) {
+            if (!wasExplicitRefresh && !swrHasCached) {
                 val cachedSnapshot = moviesRepository.getCachedHomeFeedWithinStaleCeiling()
                 ensureActive()
                 if (myLoadGen != loadGeneration.get()) return@launch
@@ -884,7 +1078,7 @@ class MoviesHomeViewModel(
                             overlay = cachedOverlay
                         ).copy(
                             isLoading = false,
-                            isRefreshing = cachedSnapshot.isStale,
+                            isRefreshing = false,
                             isHeroCarouselLoading = false,
                             isCatalogueRowsLoading = false,
                             feed = cachedSnapshot.feed,
@@ -892,28 +1086,37 @@ class MoviesHomeViewModel(
                         )
                     }
                     hasEstablishedSessionFeed = true
+                    updateHomepageLayoutState(
+                        if (cachedOverlay != null) HomepageLayoutState.COMPLETE_LAYOUT_PINNED
+                        else HomepageLayoutState.INITIAL_CONTENT_AVAILABLE
+                    )
                     syncSectionFlowsFromUiState()
                     swrHasCached = true
                     swrPaintedFresh = !cachedSnapshot.isStale
+                    if (cachedOverlay != null) {
+                        persistCurrentLayoutSnapshotAsync()
+                        warmNextLaunchCachesInBackground(scopeNow)
+                        return@launch
+                    }
                 }
             }
-            if (!swrHasCached || forceRefresh) {
+            if (!swrHasCached || wasExplicitRefresh) {
                 _uiState.update {
                     it.copy(
                         isLoading = !swrHasCached,
-                        isRefreshing = swrHasCached && forceRefresh,
+                        isRefreshing = swrHasCached && wasExplicitRefresh,
                         isHeroCarouselLoading = !swrHasCached,
                         isCatalogueRowsLoading = !swrHasCached,
-                        errorMessage = null
+                        errorMessage = if (swrHasCached) null else it.errorMessage,
+                        actionErrorMessage = if (wasExplicitRefresh) null else it.actionErrorMessage
                     )
                 }
                 syncSectionFlowsFromUiState()
             }
 
-            // Priority 1: Resolve primary hero/home feed cleanly before secondary catalogue rails so
-            // Continue Watching and Hero Carousel never wait on slower catalogue calls.
-            val effectiveForceRefresh = forceRefresh || (swrHasCached && !swrPaintedFresh)
-            val result = if (swrPaintedFresh && !forceRefresh) {
+            // Priority 1: Resolve primary hero/home feed cleanly.
+            val effectiveForceRefresh = wasExplicitRefresh || (swrHasCached && !swrPaintedFresh)
+            val result = if (swrPaintedFresh && !wasExplicitRefresh) {
                 Result.success(_uiState.value.feed!!)
             } else {
                 moviesRepository.getHomeFeed(forceRefresh = effectiveForceRefresh)
@@ -921,57 +1124,29 @@ class MoviesHomeViewModel(
             ensureActive()
             if (myLoadGen != loadGeneration.get()) return@launch
 
-            var stageSecondaryRails = false
             result.fold(
                 onSuccess = { feed ->
                     discoveryGeneration.incrementAndGet()
                     discoveryJob?.cancel()
-                    val currentState = _uiState.value
-                    val shouldRecomputeImmediate = currentState.feed !== feed || !swrPaintedFresh || forceRefresh
-                    val bundle = if (shouldRecomputeImmediate) {
-                        computeDiscoveryBundleOffMain(currentState.copy(feed = feed))
+
+                    val cachedBundle = computeDiscoveryBundleOffMain(_uiState.value.copy(feed = feed))
+                    ensureActive()
+                    if (myLoadGen != loadGeneration.get()) return@launch
+                    val cachedOverlay = if (remoteExperienceIntelligenceEnabled && _uiState.value.cloudPersonalizationConsent) {
+                        resolveCachedOverlaySafely(cachedBundle.candidatePool, _uiState.value.hiddenMediaKeys)
                     } else {
-                        lastComputedBundle ?: computeDiscoveryBundleOffMain(currentState.copy(feed = feed))
+                        null
                     }
                     ensureActive()
                     if (myLoadGen != loadGeneration.get()) return@launch
-                    val cachedOverlay = resolveCachedOverlaySafely(bundle.candidatePool, currentState.hiddenMediaKeys)
-                    discoveryGeneration.incrementAndGet()
-                    discoveryJob?.cancel()
-                    val shouldStageDiscoveryOverSwr = swrHasCached &&
-                        hasEstablishedSessionFeed &&
-                        isMoviesSessionActive &&
-                        !wasExplicitRefresh &&
-                        currentState.feed != null &&
-                        currentState.personalizedForYouRail.isNotEmpty()
-                    stageSecondaryRails = shouldStageDiscoveryOverSwr
-                    if (shouldStageDiscoveryOverSwr) {
-                        _uiState.update { current ->
-                            current.copy(
-                                isLoading = false,
-                                isRefreshing = false,
-                                isHeroCarouselLoading = false,
-                                isCatalogueRowsLoading = false,
-                                feed = feed,
-                                errorMessage = null
-                            )
-                        }
-                        pendingSessionSnapshot = buildStagedSnapshot(
-                            bundle = bundle,
-                            overlay = cachedOverlay,
-                            feed = feed,
-                            topRatedRail = null
-                        )
-                        val excludedNow = currentState.hiddenMediaKeys + currentState.titleReactions
-                            .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
-                            .keys
-                        excludeKeysFromStagedSnapshot(excludedNow)
-                        _hasPendingSessionRefresh.value = true
-                    } else {
+
+                    // Paint feed + cached/deterministic layout immediately so UI never blocks waiting on
+                    // slower secondary rails or cloud composition latency.
+                    if (!wasExplicitRefresh) {
                         _uiState.update { current ->
                             applyDiscoveryBundle(
-                                current = current,
-                                bundle = bundle,
+                                current = current.copy(feed = feed),
+                                bundle = cachedBundle,
                                 overlay = cachedOverlay
                             ).copy(
                                 isLoading = false,
@@ -982,18 +1157,127 @@ class MoviesHomeViewModel(
                                 errorMessage = null
                             )
                         }
-                        hasEstablishedSessionFeed = true
-                        if (wasExplicitRefresh) {
-                            pendingSessionSnapshot = null
-                            _hasPendingSessionRefresh.value = false
+                        updateHomepageLayoutState(HomepageLayoutState.COMPOSITION_RESOLVING)
+                        syncSectionFlowsFromUiState()
+                    } else {
+                        updateHomepageLayoutState(HomepageLayoutState.EXPLICIT_REFRESHING)
+                    }
+
+                    // Bounded initial settle for initial cold-start; explicit pull-to-refresh awaits
+                    // repository/HTTP timeouts cleanly without virtual-clock premature cancellation.
+                    suspend fun kotlinx.coroutines.CoroutineScope.resolveSettled():
+                        Triple<List<MovieTitleSummary>, ComputedDiscoveryBundle, com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay?> {
+                        val topRatedDeferred = async(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
+                            runCatching {
+                                moviesRepository.getCatalogue(
+                                    kind = null,
+                                    page = 1,
+                                    pageSize = 12,
+                                    sort = CatalogueSort.TOP_RATED
+                                ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
+                            }.getOrDefault(emptyList())
+                        }
+                        val newestDeferred = async(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
+                            runCatching {
+                                moviesRepository.getCatalogue(
+                                    kind = null,
+                                    page = 1,
+                                    pageSize = 12,
+                                    sort = CatalogueSort.NEWEST
+                                ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
+                            }.getOrDefault(emptyList())
+                        }
+                        val topRated = topRatedDeferred.await()
+                        val newest = newestDeferred.await()
+                        if (newest.isNotEmpty()) {
+                            latestNewestPool = newest
+                        }
+                        val settledState = _uiState.value.copy(
+                            feed = feed,
+                            topRatedRail = topRated.ifEmpty { _uiState.value.topRatedRail }
+                        )
+                        val settledBundle = computeDiscoveryBundleOffMain(settledState)
+                        val coordinator = hybridRecommendationCoordinator
+                        val overlay = if (remoteExperienceIntelligenceEnabled &&
+                            settledState.cloudPersonalizationConsent &&
+                            coordinator != null &&
+                            settledBundle.candidatePool.isNotEmpty()
+                        ) {
+                            if (cachedOverlay != null && !wasExplicitRefresh) {
+                                cachedOverlay
+                            } else {
+                                runCatching {
+                                    coordinator.fetchHybridOverlay(
+                                        candidatePool = settledBundle.candidatePool,
+                                        watchHistory = latestNonTrailerHistory,
+                                        watchlist = effectiveWatchlist(),
+                                        hiddenMediaKeys = settledState.hiddenMediaKeys,
+                                        sessionExposureCounts = sessionExposureCounts.toMap(),
+                                        recentSearchHints = settledState.recentSearches.take(8),
+                                        forceRefresh = wasExplicitRefresh
+                                    )
+                                }.getOrNull() ?: cachedOverlay
+                            }
+                        } else {
+                            cachedOverlay
+                        }
+                        return Triple(topRated, settledBundle, overlay)
+                    }
+
+                    val settled = if (wasExplicitRefresh) {
+                        kotlinx.coroutines.coroutineScope { resolveSettled() }
+                    } else {
+                        kotlinx.coroutines.withTimeoutOrNull(1_200L) { resolveSettled() }
+                    }
+                    ensureActive()
+                    if (myLoadGen != loadGeneration.get()) return@launch
+
+                    if (settled != null) {
+                        val (topRated, settledBundle, settledOverlay) = settled
+                        _uiState.update { current ->
+                            applyDiscoveryBundle(
+                                current = current.copy(
+                                    feed = feed,
+                                    topRatedRail = topRated.ifEmpty { current.topRatedRail }
+                                ),
+                                bundle = settledBundle,
+                                overlay = settledOverlay
+                            ).copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isHeroCarouselLoading = false,
+                                isCatalogueRowsLoading = false,
+                                feed = feed,
+                                errorMessage = null
+                            )
+                        }
+                    } else if (wasExplicitRefresh) {
+                        _uiState.update { current ->
+                            applyDiscoveryBundle(
+                                current = current.copy(feed = feed),
+                                bundle = cachedBundle,
+                                overlay = cachedOverlay
+                            ).copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isHeroCarouselLoading = false,
+                                isCatalogueRowsLoading = false,
+                                feed = feed,
+                                errorMessage = null
+                            )
                         }
                     }
+
+                    hasEstablishedSessionFeed = true
                     pendingExplicitRefreshApply = false
+                    pendingSessionSnapshot = null
+                    _hasPendingSessionRefresh.value = false
+                    updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
                     syncSectionFlowsFromUiState()
-                    scheduleCloudOverlayRefresh(
-                        candidatePool = bundle.candidatePool,
-                        applyLiveToActive = wasExplicitRefresh
-                    )
+                    persistCurrentLayoutSnapshotAsync()
+                    if (settled == null) {
+                        warmNextLaunchCachesInBackground(scopeNow)
+                    }
 
                     val missingHeroMovies = feed.featuredBanners.filter {
                         it.kind == MediaKind.MOVIE && (it.durationMinutes == null || it.durationMinutes <= 0)
@@ -1040,75 +1324,122 @@ class MoviesHomeViewModel(
                                 if (current.feed == null) current else current.copy(feed = updatedFeed)
                             }
                             syncSectionFlowsFromUiState()
+                            persistCurrentLayoutSnapshotAsync()
                         }
                     }
                 },
                 onFailure = { error ->
                     if (myLoadGen != loadGeneration.get()) return@launch
                     val preservedFeed = _uiState.value.feed
-                    _uiState.update { current ->
-                        current.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            isHeroCarouselLoading = false,
-                            isCatalogueRowsLoading = false,
-                            feed = preservedFeed,
-                            movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
-                            errorMessage = error.message?.takeIf { msg -> msg.isNotBlank() }
-                                ?: "Could not load Movies & TV discovery feed."
-                        )
+                    val msg = error.message?.takeIf { m -> m.isNotBlank() }
+                        ?: "Could not load Movies & TV discovery feed."
+                    pendingExplicitRefreshApply = false
+                    if (preservedFeed != null) {
+                        updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
+                        _uiState.update { current ->
+                            current.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isHeroCarouselLoading = false,
+                                isCatalogueRowsLoading = false,
+                                feed = preservedFeed,
+                                movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
+                                errorMessage = msg,
+                                actionErrorMessage = msg
+                            )
+                        }
+                    } else {
+                        updateHomepageLayoutState(HomepageLayoutState.NOT_LOADED)
+                        _uiState.update { current ->
+                            current.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isHeroCarouselLoading = false,
+                                isCatalogueRowsLoading = false,
+                                feed = null,
+                                movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
+                                errorMessage = msg
+                            )
+                        }
                     }
                     syncSectionFlowsFromUiState()
                     return@launch
                 }
             )
+        }
+    }
 
-            // Priority 2: Load secondary Top Rated & Newest discovery rails independently so slowness
-            // or failure in either optional rail never blocks the other or primary content.
-            topRatedJob = launch(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
-                val topRated = runCatching {
-                    moviesRepository.getCatalogue(
-                        kind = null,
-                        page = 1,
-                        pageSize = 12,
-                        sort = CatalogueSort.TOP_RATED
-                    ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
-                }.getOrDefault(emptyList())
-                ensureActive()
-                if (myLoadGen != loadGeneration.get()) return@launch
-                if (topRated.isNotEmpty()) {
-                    val shouldStageTopRated = stageSecondaryRails &&
-                        isMoviesSessionActive &&
-                        !wasExplicitRefresh &&
-                        _uiState.value.topRatedRail.isNotEmpty()
-                    if (shouldStageTopRated) {
-                        val existing = pendingSessionSnapshot
-                        if (existing != null) {
-                            pendingSessionSnapshot = existing.copy(topRatedRail = topRated)
-                            _hasPendingSessionRefresh.value = true
-                        }
-                    } else {
-                        _uiState.update { it.copy(topRatedRail = topRated) }
-                        syncSectionFlowsFromUiState()
-                    }
-                    scheduleDiscoveryRecompute(immediate = !stageSecondaryRails)
+    private fun warmNextLaunchCachesInBackground(scope: String) {
+        val currentFeed = _uiState.value.feed ?: return
+        viewModelScope.launch {
+            val freshFeed = runCatching {
+                moviesRepository.getHomeFeed(forceRefresh = false).getOrNull()
+            }.getOrNull() ?: currentFeed
+            val currentState = _uiState.value
+            val bundle = runCatching {
+                computeDiscoveryBundleOffMain(currentState.copy(feed = freshFeed))
+            }.getOrNull() ?: return@launch
+            val coordinator = hybridRecommendationCoordinator
+            val overlay = if (coordinator != null &&
+                remoteExperienceIntelligenceEnabled &&
+                currentState.cloudPersonalizationConsent &&
+                bundle.candidatePool.isNotEmpty()
+            ) {
+                runCatching {
+                    coordinator.fetchHybridOverlay(
+                        candidatePool = bundle.candidatePool,
+                        watchHistory = latestNonTrailerHistory,
+                        watchlist = effectiveWatchlist(),
+                        hiddenMediaKeys = currentState.hiddenMediaKeys,
+                        sessionExposureCounts = sessionExposureCounts.toMap(),
+                        recentSearchHints = currentState.recentSearches.take(8),
+                        forceRefresh = false
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            val nextState = applyDiscoveryBundle(
+                current = currentState.copy(feed = freshFeed),
+                bundle = bundle,
+                overlay = overlay
+            )
+            val store = homepageSnapshotStore
+            if (store != null) {
+                runCatching {
+                    store.saveSnapshot(
+                        com.laterbox.app.movies.data.local.PersistedHomepageCompositionSnapshot(
+                            accountScope = scope,
+                            sessionId = nextState.homepagePlan?.sessionId ?: "next_session",
+                            personalizationEnabled = currentState.cloudPersonalizationConsent && remoteExperienceIntelligenceEnabled,
+                            generatedAtMs = System.currentTimeMillis(),
+                            feed = freshFeed,
+                            rankedHeroBanners = nextState.rankedHeroBanners,
+                            becauseYouWatchedGroups = nextState.becauseYouWatchedGroups,
+                            personalizedForYouRail = nextState.personalizedForYouRail,
+                            isPersonalizationActive = nextState.isPersonalizationActive,
+                            recentlyAddedRail = nextState.recentlyAddedRail,
+                            recommendedDiscoveriesRail = nextState.recommendedDiscoveriesRail,
+                            popularInInterestsRail = nextState.popularInInterestsRail,
+                            newEpisodesRail = nextState.newEpisodesRail,
+                            topRatedRail = nextState.topRatedRail,
+                            personalizedSections = nextState.personalizedSections,
+                            availableLanguages = nextState.availableLanguages,
+                            surprisePick = nextState.surprisePick,
+                            homepagePlan = nextState.homepagePlan,
+                            activeV3Composition = nextState.activeV3Composition
+                        )
+                    )
                 }
             }
-            newestJob = launch(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
-                val newest = runCatching {
-                    moviesRepository.getCatalogue(
-                        kind = null,
-                        page = 1,
-                        pageSize = 12,
-                        sort = CatalogueSort.NEWEST
-                    ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
-                }.getOrDefault(emptyList())
-                ensureActive()
-                if (myLoadGen != loadGeneration.get()) return@launch
-                if (newest.isNotEmpty()) {
-                    latestNewestPool = newest
-                    scheduleDiscoveryRecompute(immediate = !stageSecondaryRails)
-                }
+            if (overlay != null &&
+                _homepageLayoutState.value == HomepageLayoutState.COMPLETE_LAYOUT_PINNED &&
+                _uiState.value.feed != null
+            ) {
+                scheduleCloudOverlayRefresh(
+                    candidatePool = bundle.candidatePool,
+                    applyLiveToActive = false
+                )
             }
         }
     }
@@ -1713,11 +2044,18 @@ class MoviesHomeViewModel(
             cloudDiscoveryJob?.cancel()
             pendingSessionSnapshot = null
             _hasPendingSessionRefresh.value = false
+            val curScope = activeAccountScope
+            if (curScope.isNotBlank()) {
+                runCatching { homepageSnapshotStore?.clearScopeSnapshot(curScope) }
+            }
+            pendingExplicitRefreshApply = true
+            updateHomepageLayoutState(HomepageLayoutState.COMPOSITION_RESOLVING)
             _uiState.update {
                 it.copy(
                     cloudPersonalizationConsent = false,
                     cloudPersonalizationBannerDismissed = true,
-                    activeV3Composition = null
+                    activeV3Composition = null,
+                    eiHeroPicks = emptyList()
                 )
             }
             scheduleDiscoveryRecompute(immediate = true)
@@ -1824,6 +2162,9 @@ class MoviesHomeViewModel(
         }
         recordRecommendationClickFeedback(item, action = "hide")
         syncSectionFlowsFromUiState()
+        if (isLayoutPinnedForSession()) {
+            persistCurrentLayoutSnapshotAsync()
+        }
         scheduleDiscoveryRecompute(immediate = false)
 
         viewModelScope.launch {
@@ -2064,6 +2405,9 @@ class MoviesHomeViewModel(
                 recomputeSurpriseOnly()
             }
             syncSectionFlowsFromUiState()
+            if (isLayoutPinnedForSession()) {
+                persistCurrentLayoutSnapshotAsync()
+            }
         } else if (reaction == com.laterbox.app.data.local.entity.TitleReaction.LIKE) {
             recordRecommendationClickFeedback(item, action = "like")
         }
@@ -2246,7 +2590,7 @@ class MoviesHomeViewModel(
                     }
                     .map { it.candidate.item }
                     .distinctBy { it.stableMediaKey }
-                    .take(12)
+                    .take(10)
                     .toList()
                     .ifEmpty {
                         personalizedSections.firstOrNull()?.items
@@ -2263,10 +2607,10 @@ class MoviesHomeViewModel(
                     }
                     .map { it.candidate.item }
                     .distinctBy { it.stableMediaKey }
-                    .take(12)
+                    .take(10)
                     .toList()
                     .ifEmpty {
-                        state.topRatedRail.filterNot { matchesExcludedKeys(it, hidden) }.take(12)
+                        state.topRatedRail.filterNot { matchesExcludedKeys(it, hidden) }.take(10)
                     }
 
                 val remoteSnapshot = remoteConfigManager?.currentConfig
@@ -2317,20 +2661,102 @@ class MoviesHomeViewModel(
 
                 val heroDedupeKeys = rankedHeroBanners
                     .flatMapTo(mutableSetOf()) { listOfNotNull(it.stableMediaKey, it.compositeId, it.canonicalId) }
+                val railExcludeKeys = hidden + heroDedupeKeys
+
+                fun backfillSummaries(
+                    base: List<MovieTitleSummary>,
+                    preferredPool: List<MovieTitleSummary> = candidatePool,
+                    extraExcluded: Set<String> = emptySet(),
+                    minTarget: Int = 8,
+                    maxCap: Int = 10
+                ): List<MovieTitleSummary> {
+                    val out = base.filterNot { matchesExcludedKeys(it, railExcludeKeys) }
+                        .distinctBy { it.compositeId }
+                        .take(maxCap)
+                        .toMutableList()
+                    if (out.size >= minTarget) return out
+                    val seen = out.flatMapTo(mutableSetOf()) { listOf(it.stableMediaKey, it.compositeId) }
+                    for (cand in preferredPool) {
+                        if (out.size >= minTarget) break
+                        if (matchesExcludedKeys(cand, railExcludeKeys) || matchesExcludedKeys(cand, extraExcluded)) continue
+                        if (cand.stableMediaKey in seen || cand.compositeId in seen) continue
+                        out.add(cand)
+                        seen.add(cand.stableMediaKey)
+                        seen.add(cand.compositeId)
+                    }
+                    return out
+                }
+
                 val dedupedForYou = forYou.filterNot { matchesExcludedKeys(it.item, heroDedupeKeys) }
                     .let { if (it.isNotEmpty()) it else forYou }
+                    .let { initial ->
+                        if (initial.isEmpty() || initial.size >= 8) {
+                            initial.take(10)
+                        } else {
+                            val padded = initial.toMutableList()
+                            val seen = padded.flatMapTo(mutableSetOf()) { listOf(it.item.stableMediaKey, it.item.compositeId) }
+                            val watchedSet = historySnapshot.filterNot { it.isTrailer }.map { it.stableMediaKey }.toSet()
+                            for (cand in candidatePool) {
+                                if (padded.size >= 8) break
+                                if (matchesExcludedKeys(cand, railExcludeKeys) || cand.stableMediaKey in watchedSet) continue
+                                if (cand.stableMediaKey in seen || cand.compositeId in seen) continue
+                                padded.add(
+                                    PersonalizedTitleRecommendation(
+                                        item = cand,
+                                        score = cand.popularityScore ?: 50.0,
+                                        rationale = "Matches your viewing profile"
+                                    )
+                                )
+                                seen.add(cand.stableMediaKey)
+                                seen.add(cand.compositeId)
+                            }
+                            padded.take(10)
+                        }
+                    }
                 val dedupedRecentAdded = recentAdded.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
                     .let { if (it.isNotEmpty()) it else recentAdded }
-                val dedupedDiscoveries = recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
-                    .let { if (it.isNotEmpty()) it else recommendedDiscoveriesRail }
-                val dedupedPopular = popularInInterestsRail.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
-                    .let { if (it.isNotEmpty()) it else popularInInterestsRail }
+                    .take(10)
+                val dedupedDiscoveries = if (recommendedDiscoveriesRail.isEmpty()) {
+                    emptyList()
+                } else {
+                    backfillSummaries(
+                        base = recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                            .ifEmpty { recommendedDiscoveriesRail },
+                        minTarget = 8,
+                        maxCap = 10
+                    )
+                }
+                val dedupedPopular = if (popularInInterestsRail.isEmpty()) {
+                    emptyList()
+                } else {
+                    backfillSummaries(
+                        base = popularInInterestsRail.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
+                            .ifEmpty { popularInInterestsRail },
+                        minTarget = 8,
+                        maxCap = 10
+                    )
+                }
+                val usedBywKeys = mutableSetOf<String>()
                 val dedupedByw = byw.mapNotNull { group ->
                     val kept = group.items.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
-                    when {
-                        kept.isNotEmpty() -> group.copy(items = kept)
-                        group.items.size <= 1 -> group
-                        else -> null
+                    val filled = when {
+                        kept.isNotEmpty() -> backfillSummaries(
+                            base = kept,
+                            extraExcluded = usedBywKeys,
+                            minTarget = 8,
+                            maxCap = 10
+                        )
+                        group.items.size <= 1 -> group.items
+                        else -> emptyList()
+                    }
+                    if (filled.isEmpty()) {
+                        null
+                    } else {
+                        filled.forEach {
+                            usedBywKeys.add(it.stableMediaKey)
+                            usedBywKeys.add(it.compositeId)
+                        }
+                        group.copy(items = filled)
                     }
                 }
                 val dedupedSections = personalizedSections.map { sec ->
@@ -2545,9 +2971,86 @@ class MoviesHomeViewModel(
         val heroDedupeKeys = bundle.rankedHeroBanners
             .flatMapTo(mutableSetOf()) { listOfNotNull(it.stableMediaKey, it.compositeId, it.canonicalId) }
         val railExcluded = excluded + heroDedupeKeys
+        val usedRailKeys = mutableSetOf<String>()
+
+        fun backfillOverlayRail(
+            rawItems: List<MovieTitleSummary>,
+            minTarget: Int = 8,
+            maxCap: Int = 10
+        ): List<MovieTitleSummary> {
+            val kept = rawItems.filterNot { matchesExcludedKeys(it, railExcluded) }
+                .distinctBy { it.compositeId }
+                .take(maxCap)
+                .toMutableList()
+            kept.forEach {
+                usedRailKeys.add(it.stableMediaKey)
+                usedRailKeys.add(it.compositeId)
+            }
+            if (kept.isEmpty() || kept.size >= minTarget) return kept
+            val seen = kept.flatMapTo(mutableSetOf()) { listOf(it.stableMediaKey, it.compositeId) }
+            for (cand in bundle.candidatePool) {
+                if (kept.size >= minTarget) break
+                if (matchesExcludedKeys(cand, railExcluded) ||
+                    cand.stableMediaKey in usedRailKeys ||
+                    cand.compositeId in usedRailKeys ||
+                    cand.stableMediaKey in seen ||
+                    cand.compositeId in seen
+                ) continue
+                kept.add(cand)
+                seen.add(cand.stableMediaKey)
+                seen.add(cand.compositeId)
+                usedRailKeys.add(cand.stableMediaKey)
+                usedRailKeys.add(cand.compositeId)
+            }
+            return kept
+        }
+
+        val mergedOverlayPicked = effectiveOverlay?.personalizedForYouCompat(excluded)
+            ?.let { raw ->
+                val deduped = raw.filterNot { matchesExcludedKeys(it.item, heroDedupeKeys) }
+                    .let { if (it.isNotEmpty()) it else raw }
+                    .distinctBy { it.item.compositeId }
+                    .take(10)
+                    .toMutableList()
+                deduped.forEach {
+                    usedRailKeys.add(it.item.stableMediaKey)
+                    usedRailKeys.add(it.item.compositeId)
+                }
+                if (deduped.isNotEmpty() && deduped.size < 8) {
+                    val seen = deduped.flatMapTo(mutableSetOf()) { listOf(it.item.stableMediaKey, it.item.compositeId) }
+                    for (cand in bundle.candidatePool) {
+                        if (deduped.size >= 8) break
+                        if (matchesExcludedKeys(cand, railExcluded) ||
+                            cand.stableMediaKey in usedRailKeys ||
+                            cand.compositeId in usedRailKeys ||
+                            cand.stableMediaKey in seen ||
+                            cand.compositeId in seen
+                        ) continue
+                        deduped.add(
+                            PersonalizedTitleRecommendation(
+                                item = cand,
+                                score = cand.popularityScore ?: 50.0,
+                                rationale = "Matches your viewing profile"
+                            )
+                        )
+                        seen.add(cand.stableMediaKey)
+                        seen.add(cand.compositeId)
+                        usedRailKeys.add(cand.stableMediaKey)
+                        usedRailKeys.add(cand.compositeId)
+                    }
+                }
+                deduped
+            }
+            ?.takeIf { it.isNotEmpty() }
+            ?: bundle.personalizedForYouRail.also { list ->
+                list.forEach {
+                    usedRailKeys.add(it.item.stableMediaKey)
+                    usedRailKeys.add(it.item.compositeId)
+                }
+            }
         val mergedOverlayByw = effectiveOverlay?.becauseYouWatchedGroups
             ?.mapNotNull { g ->
-                val kept = g.items.filterNot { matchesExcludedKeys(it, railExcluded) }
+                val kept = backfillOverlayRail(g.items)
                 when {
                     kept.isNotEmpty() -> g.copy(items = kept)
                     g.items.size <= 1 && g.items.none { matchesExcludedKeys(it, excluded) } -> g
@@ -2556,35 +3059,23 @@ class MoviesHomeViewModel(
             }
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.becauseYouWatchedGroups
-        val mergedOverlayPicked = effectiveOverlay?.personalizedForYouCompat(excluded)
-            ?.let { raw ->
-                val deduped = raw.filterNot { matchesExcludedKeys(it.item, heroDedupeKeys) }
-                if (deduped.isNotEmpty()) deduped else raw
-            }
-            ?.takeIf { it.isNotEmpty() }
-            ?: bundle.personalizedForYouRail
         val mergedOverlayRecent = effectiveOverlay?.recentlyAdded
             ?.filterNot { matchesExcludedKeys(it, excluded) }
             ?.let { raw ->
                 val deduped = raw.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
                 if (deduped.isNotEmpty()) deduped else raw
             }
+            ?.take(10)
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.recentlyAddedRail
         val mergedOverlayDiscoveries = effectiveOverlay?.recommendedDiscoveries
             ?.filterNot { matchesExcludedKeys(it, excluded) }
-            ?.let { raw ->
-                val deduped = raw.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
-                if (deduped.isNotEmpty()) deduped else raw
-            }
+            ?.let { raw -> backfillOverlayRail(raw.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }.ifEmpty { raw }) }
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.recommendedDiscoveriesRail.filterNot { matchesExcludedKeys(it, excluded) }
         val mergedOverlayPopular = effectiveOverlay?.popularInInterests
             ?.filterNot { matchesExcludedKeys(it, excluded) }
-            ?.let { raw ->
-                val deduped = raw.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
-                if (deduped.isNotEmpty()) deduped else raw
-            }
+            ?.let { raw -> backfillOverlayRail(raw.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }.ifEmpty { raw }) }
             ?.takeIf { it.isNotEmpty() }
             ?: bundle.popularInInterestsRail.filterNot { matchesExcludedKeys(it, excluded) }
         val mergedOverlayNewEpisodes = effectiveOverlay?.newEpisodes
@@ -2593,6 +3084,14 @@ class MoviesHomeViewModel(
             ?: bundle.newEpisodesRail.filterNot { matchesExcludedKeys(it, excluded) }
         val mergedSurprise = effectiveOverlay?.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excluded) }
             ?: bundle.surprisePick
+        val mergedHeroPicks = (effectiveOverlay?.eiHeroPicks ?: bundle.eiHeroPicks)
+            .filterNot {
+                matchesExcludedKeys(it.item, railExcluded) ||
+                    it.item.stableMediaKey in usedRailKeys ||
+                    it.item.compositeId in usedRailKeys
+            }
+            .distinctBy { it.item.compositeId }
+            .take(2)
         val v3Comp = effectiveOverlay?.v3Composition
         val heroVisible = bundle.homepagePlan?.sections?.any {
             it.type == com.laterbox.app.intelligence.model.HomepageSectionType.HERO_SPOTLIGHT && it.isVisible
@@ -2621,6 +3120,7 @@ class MoviesHomeViewModel(
             recommendedDiscoveriesRail = mergedOverlayDiscoveries,
             popularInInterestsRail = mergedOverlayPopular,
             rankedHeroBanners = bundle.rankedHeroBanners.filterNot { matchesExcludedKeys(it, excluded) },
+            eiHeroPicks = mergedHeroPicks,
             homepagePlan = effectivePlan,
             activeV3Composition = v3Comp
         )
@@ -2706,10 +3206,11 @@ class MoviesHomeViewModel(
             if (currentSnapshot.feed == null && capturedFeed != null) {
                 return@launch
             }
-            val shouldApplyDirectly = applyLiveToActive ||
-                !isMoviesSessionActive ||
-                !hasEstablishedSessionFeed ||
-                pendingExplicitRefreshApply
+            val shouldApplyDirectly = !isLayoutPinnedForSession() && (
+                applyLiveToActive ||
+                    !hasEstablishedSessionFeed ||
+                    pendingExplicitRefreshApply
+                )
 
             val excludedNow = currentSnapshot.hiddenMediaKeys + currentSnapshot.titleReactions
                 .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
@@ -2725,6 +3226,7 @@ class MoviesHomeViewModel(
             val filteredPopular = cloudOverlay.popularInInterests.filterNot { matchesExcludedKeys(it, excludedNow) }
             val filteredNewEpisodes = cloudOverlay.newEpisodes.filterNot { matchesExcludedKeys(it, excludedNow) }
             val filteredSurprise = cloudOverlay.surprisePick?.takeUnless { matchesExcludedKeys(it.pick, excludedNow) }
+            val filteredHeroPicks = cloudOverlay.eiHeroPicks.filterNot { matchesExcludedKeys(it.item, excludedNow) }
             val v3Comp = cloudOverlay.v3Composition
             val heroVisible = currentSnapshot.homepagePlan?.sections?.any {
                 it.type == com.laterbox.app.intelligence.model.HomepageSectionType.HERO_SPOTLIGHT && it.isVisible
@@ -2756,11 +3258,18 @@ class MoviesHomeViewModel(
                         newEpisodesRail = filteredNewEpisodes.takeIf { it.isNotEmpty() }
                             ?: current.newEpisodesRail,
                         surprisePick = filteredSurprise ?: current.surprisePick,
+                        eiHeroPicks = filteredHeroPicks.ifEmpty { current.eiHeroPicks },
                         homepagePlan = v3Plan ?: current.homepagePlan,
                         activeV3Composition = v3Comp ?: current.activeV3Composition,
                         isPersonalizationActive = current.isPersonalizationActive || (v3Comp?.personalized == true)
                     )
                     if (excludedNow.isEmpty()) merged else excludeKeysFromDiscoveryState(excludedNow, merged)
+                }
+                pendingExplicitRefreshApply = false
+                if (_uiState.value.feed != null) {
+                    hasEstablishedSessionFeed = true
+                    updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
+                    persistCurrentLayoutSnapshotAsync()
                 }
                 syncSectionFlowsFromUiState()
             } else {
@@ -2798,6 +3307,7 @@ class MoviesHomeViewModel(
                     newEpisodesRail = filteredNewEpisodes.takeIf { it.isNotEmpty() }
                         ?: base.newEpisodesRail,
                     surprisePick = filteredSurprise ?: base.surprisePick,
+                    eiHeroPicks = filteredHeroPicks.ifEmpty { base.eiHeroPicks },
                     homepagePlan = v3Plan ?: base.homepagePlan,
                     hasCloudOverlay = true
                 )
@@ -2821,7 +3331,7 @@ class MoviesHomeViewModel(
             ensureActive()
             if (myGen != discoveryGeneration.get()) return@launch
 
-            if (bundle.signature == lastPublishedDiscoverySignature) {
+            if (bundle.signature == lastPublishedDiscoverySignature && !pendingExplicitRefreshApply) {
                 return@launch
             }
             if (!immediate && pendingSessionSnapshot?.signature == bundle.signature && _hasPendingSessionRefresh.value) {
@@ -2832,11 +3342,12 @@ class MoviesHomeViewModel(
             ensureActive()
             if (myGen != discoveryGeneration.get()) return@launch
 
-            val shouldStage = !immediate &&
-                isMoviesSessionActive &&
-                hasEstablishedSessionFeed &&
-                snapshot.feed != null &&
-                !pendingExplicitRefreshApply
+            val shouldStage = isLayoutPinnedForSession() || (
+                !immediate &&
+                    hasEstablishedSessionFeed &&
+                    snapshot.feed != null &&
+                    !pendingExplicitRefreshApply
+                )
 
             if (shouldStage) {
                 if (_uiState.value.feed !== snapshot.feed) {
@@ -2856,6 +3367,7 @@ class MoviesHomeViewModel(
                         personalizedForYouRail = prevStaged.personalizedForYouRail,
                         recentlyAddedRail = prevStaged.recentlyAddedRail,
                         surprisePick = prevStaged.surprisePick ?: rebuilt.surprisePick,
+                        eiHeroPicks = prevStaged.eiHeroPicks,
                         hasCloudOverlay = true
                     )
                 } else {
@@ -2889,14 +3401,21 @@ class MoviesHomeViewModel(
                 }
                 return@launch
             }
-            if (pendingSessionSnapshot?.hasCloudOverlay != true || pendingExplicitRefreshApply) {
+            val wasExplicit = pendingExplicitRefreshApply
+            if (pendingSessionSnapshot?.hasCloudOverlay != true || wasExplicit) {
                 pendingSessionSnapshot = null
                 _hasPendingSessionRefresh.value = false
+            }
+            pendingExplicitRefreshApply = false
+            if (_uiState.value.feed != null && wasExplicit) {
+                hasEstablishedSessionFeed = true
+                updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
+                persistCurrentLayoutSnapshotAsync()
             }
             syncSectionFlowsFromUiState()
             scheduleCloudOverlayRefresh(
                 candidatePool = bundle.candidatePool,
-                applyLiveToActive = pendingExplicitRefreshApply
+                applyLiveToActive = wasExplicit
             )
         }
     }

@@ -161,7 +161,8 @@ object AppViewModelProvider {
                 surpriseMeSelector = app.container.surpriseMeSelector,
                 localExperienceEvaluator = app.container.localExperienceEvaluator,
                 intelligenceSignalLogger = app.container.intelligenceSignalLogger,
-                eiSyncCoordinator = app.container.eiSyncCoordinator
+                eiSyncCoordinator = app.container.eiSyncCoordinator,
+                homepageSnapshotStore = app.container.homepageCompositionSnapshotStore
             )
         }
         initializer {

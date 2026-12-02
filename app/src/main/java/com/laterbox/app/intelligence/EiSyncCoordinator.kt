@@ -138,6 +138,8 @@ class EiSyncCoordinator(
                 iDao.cancelPendingCloudSignals("consent_withdrawn")
                 iDao.deleteCachedRecommendationsForScope(scope)
                 iDao.clearAllCachedRecommendations()
+                iDao.deleteHomepageCompositionSnapshot(scope)
+                iDao.clearAllHomepageCompositionSnapshots()
                 iDao.deleteCloudUserProfile(scope)
             }
             if (!isNetworkAvailable()) {
@@ -170,6 +172,7 @@ class EiSyncCoordinator(
                 iDao.clearAllDismissals()
                 iDao.clearAllCloudUserProfiles()
                 iDao.clearAllCachedRecommendations()
+                iDao.clearAllHomepageCompositionSnapshots()
                 iDao.clearAllSyncCheckpoints()
             }
             userPreferencesRepository.setLastEiSyncAtMs(0L)

@@ -282,3 +282,25 @@ data class SyncTombstoneEntity(
     @ColumnInfo(name = "payload_json")
     val payloadJson: String = "{}"
 )
+
+@Entity(
+    tableName = "ei_homepage_composition_snapshots",
+    indices = [
+        Index(value = ["generated_at_ms"])
+    ]
+)
+data class HomepageCompositionSnapshotEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "account_scope")
+    val accountScope: String,
+    @ColumnInfo(name = "schema_version")
+    val schemaVersion: Int,
+    @ColumnInfo(name = "session_id")
+    val sessionId: String,
+    @ColumnInfo(name = "personalization_enabled")
+    val personalizationEnabled: Boolean,
+    @ColumnInfo(name = "generated_at_ms")
+    val generatedAtMs: Long,
+    @ColumnInfo(name = "payload_json")
+    val payloadJson: String
+)

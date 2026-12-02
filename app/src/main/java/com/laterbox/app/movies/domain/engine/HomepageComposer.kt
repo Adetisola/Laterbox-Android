@@ -388,7 +388,7 @@ class HomepageComposer(
                 sections.add(
                     ComposedHomepageSection(
                         type = HomepageSectionType.WATCHLIST,
-                        priorityScore = 0.98,
+                        priorityScore = if (!composition.personalized) 0.85 else 0.72,
                         reason = "Saved titles in your watchlist",
                         isVisible = true
                     )
@@ -425,7 +425,7 @@ class HomepageComposer(
                 sections.add(
                     ComposedHomepageSection(
                         type = HomepageSectionType.SURPRISE_ME,
-                        priorityScore = 0.72,
+                        priorityScore = 0.70,
                         reason = composition.surpriseMe.reason.ifBlank { "Cloud curated surprise pick" },
                         isVisible = true
                     )
@@ -451,10 +451,11 @@ class HomepageComposer(
                     )
                 )
             }
+            val ordered = sections.distinctBy { it.type }.sortedByDescending { it.priorityScore }
             return HomepageCompositionPlan(
                 sessionId = composition.sessionContextVersion.ifBlank { composition.snapshotId },
                 isColdStart = !composition.personalized,
-                sections = sections.distinctBy { it.type },
+                sections = ordered,
                 composedAtMs = composition.generatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
             )
         }

@@ -416,6 +416,7 @@ class LaterboxAccountManager(
                     iDao.clearAllDismissals()
                     iDao.clearAllCloudUserProfiles()
                     iDao.clearAllCachedRecommendations()
+                    iDao.clearAllHomepageCompositionSnapshots()
                     iDao.clearAllSyncCheckpoints()
                 }
             }
@@ -451,6 +452,7 @@ class LaterboxAccountManager(
             iDao.clearAllDismissals()
             iDao.clearAllCloudUserProfiles()
             iDao.clearAllCachedRecommendations()
+            iDao.clearAllHomepageCompositionSnapshots()
             iDao.clearAllSyncCheckpoints()
             iDao.clearAllSyncTombstones()
 

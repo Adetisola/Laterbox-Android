@@ -149,7 +149,7 @@ data class RankingWeights(
 data class RecommendationRankingConfig(
     val weights: RankingWeights = RankingWeights(),
     val maxCandidatePoolSize: Int = 180,
-    val maxResultCount: Int = 30,
+    val maxResultCount: Int = 60,
     val mmrLambda: Double = 0.72,
     val cacheTtlMs: Long = 10L * 60L * 1000L,
     val coldStartExplorationBoost: Double = 0.25

@@ -316,4 +316,20 @@ interface IntelligenceDao {
 
     @Query("DELETE FROM ei_sync_tombstones")
     suspend fun clearAllSyncTombstones()
+
+    @Query("SELECT * FROM ei_homepage_composition_snapshots WHERE account_scope = :accountScope LIMIT 1")
+    suspend fun getHomepageCompositionSnapshot(
+        accountScope: String
+    ): com.laterbox.app.data.local.entity.HomepageCompositionSnapshotEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHomepageCompositionSnapshot(
+        snapshot: com.laterbox.app.data.local.entity.HomepageCompositionSnapshotEntity
+    )
+
+    @Query("DELETE FROM ei_homepage_composition_snapshots WHERE account_scope = :accountScope")
+    suspend fun deleteHomepageCompositionSnapshot(accountScope: String)
+
+    @Query("DELETE FROM ei_homepage_composition_snapshots")
+    suspend fun clearAllHomepageCompositionSnapshots()
 }
