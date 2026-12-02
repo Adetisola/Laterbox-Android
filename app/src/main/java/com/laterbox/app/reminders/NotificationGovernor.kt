@@ -2,6 +2,9 @@ package com.laterbox.app.reminders
 
 import com.laterbox.app.data.preferences.UserPreferences
 import com.laterbox.app.data.preferences.UserPreferencesRepository
+import com.laterbox.app.reminders.intelligence.HourlyEngagementProfile
+import com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy
+import com.laterbox.app.reminders.intelligence.NotificationTimingEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -57,7 +60,8 @@ sealed class GovernorDecision {
 class NotificationGovernor(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
-    private val deferredFlushScope: CoroutineScope? = null
+    private val deferredFlushScope: CoroutineScope? = null,
+    private val policyProvider: () -> NotificationIntelligencePolicy = { NotificationIntelligencePolicy.DEFAULT }
 ) {
 
     private data class PendingSwipe(
@@ -76,8 +80,11 @@ class NotificationGovernor(
         nowMs: Long = System.currentTimeMillis(),
         currentHour: Int = Instant.ofEpochMilli(nowMs).atZone(zoneIdProvider()).hour,
         postedTier3InCurrentWakeup: Boolean = false,
-        isForegroundProgress: Boolean = false
+        isForegroundProgress: Boolean = false,
+        relevanceScore: Double? = null,
+        engagementProfile: HourlyEngagementProfile? = null
     ): GovernorDecision {
+        val policy = policyProvider()
         // Tier 1 commitments are invariant: ALWAYS allowed, ALWAYS bypass Quiet Hours & caps.
         if (category.tier == NotificationTier.COMMITMENT) {
             return GovernorDecision.Allow
@@ -124,6 +131,15 @@ class NotificationGovernor(
         }
 
         // Tier 3 (SUGGESTION)
+        if (policy.globalPaused) {
+            return GovernorDecision.Suppress("global_paused")
+        }
+        val isMoviesCategory = category == NotificationCategory.MOVIES_CONTINUE_WATCHING ||
+            category == NotificationCategory.MOVIES_NEW_SEASON ||
+            category == NotificationCategory.MOVIES_WATCHLIST
+        if (isMoviesCategory && !policy.moviesTvEnabled) {
+            return GovernorDecision.Suppress("domain_disabled")
+        }
         val tier3ToggleEnabled = when (category) {
             NotificationCategory.SMART_DIGEST -> effectivePrefs.smartRemindersEnabled
             NotificationCategory.CONTEXTUAL_SUMMARY -> effectivePrefs.smartNotificationsSummaries
@@ -154,14 +170,20 @@ class NotificationGovernor(
 
         val todayEpoch = epochDayFor(nowMs)
         if (effectivePrefs.tier3BudgetDayEpoch == todayEpoch &&
-            effectivePrefs.tier3DailyCount >= MAX_TIER3_PER_DAY
+            effectivePrefs.tier3DailyCount >= policy.dailyTier3Cap
         ) {
             return GovernorDecision.Suppress("daily_cap")
         }
 
+        val fatigued = effectivePrefs.tier3BackoffUntilMap().any { it.value > nowMs }
+        val spacingMs = if (fatigued) {
+            (policy.minTier3SpacingMs * policy.fatigueCooldownMultiplier).toLong()
+        } else {
+            policy.minTier3SpacingMs
+        }
         if (effectivePrefs.lastTier3NotificationAt > 0L &&
             nowMs >= effectivePrefs.lastTier3NotificationAt &&
-            (nowMs - effectivePrefs.lastTier3NotificationAt) < MIN_TIER3_SPACING_MS
+            (nowMs - effectivePrefs.lastTier3NotificationAt) < spacingMs
         ) {
             return GovernorDecision.Suppress("spacing_cooldown")
         }
@@ -180,7 +202,7 @@ class NotificationGovernor(
             NotificationCategory.MOVIES_WATCHLIST ->
                 effectivePrefs.lastMoviesNotificationAt > 0L &&
                     nowMs >= effectivePrefs.lastMoviesNotificationAt &&
-                    (nowMs - effectivePrefs.lastMoviesNotificationAt) < MOVIES_NUDGE_COOLDOWN_MS
+                    (nowMs - effectivePrefs.lastMoviesNotificationAt) < policy.moviesNudgeCooldownMs
             else -> false
         }
         if (categoryCooldownSuppress) {
@@ -190,6 +212,22 @@ class NotificationGovernor(
         val backoffUntil = effectivePrefs.tier3BackoffUntilMap()[category.name] ?: 0L
         if (backoffUntil > nowMs) {
             return GovernorDecision.Suppress("swipe_backoff")
+        }
+
+        if (relevanceScore != null && relevanceScore < policy.minRelevanceThreshold) {
+            return GovernorDecision.Suppress("low_relevance")
+        }
+
+        if (policy.timingPersonalizationEnabled &&
+            !NotificationTimingEngine.isGoodTimeNow(
+                engagementProfile,
+                currentHour,
+                effectivePrefs.quietHoursEnabled,
+                effectivePrefs.quietHoursStartHour,
+                effectivePrefs.quietHoursEndHour
+            )
+        ) {
+            return GovernorDecision.Suppress("timing_deferred")
         }
 
         return GovernorDecision.Allow

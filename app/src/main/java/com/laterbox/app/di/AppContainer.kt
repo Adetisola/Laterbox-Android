@@ -312,7 +312,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val notificationGovernor: com.laterbox.app.reminders.NotificationGovernor by lazy {
         com.laterbox.app.reminders.NotificationGovernor(
             userPreferencesRepository = userPreferencesRepository,
-            deferredFlushScope = containerScope
+            deferredFlushScope = containerScope,
+            policyProvider = { remoteConfigManager.currentConfig.notificationPolicy }
         )
     }
 

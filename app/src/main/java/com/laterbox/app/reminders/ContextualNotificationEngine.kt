@@ -29,8 +29,14 @@ class ContextualNotificationEngine(
     private val userPreferencesRepository: UserPreferencesRepository,
     private val activityEventRepository: ActivityEventRepository,
     private val appHealthChecker: AppHealthChecker,
-    private val notificationGovernor: NotificationGovernor = NotificationGovernor(userPreferencesRepository),
-    private val remoteConfigManager: RemoteConfigManager? = null
+    private val remoteConfigManager: RemoteConfigManager? = null,
+    private val notificationGovernor: NotificationGovernor = NotificationGovernor(
+        userPreferencesRepository,
+        policyProvider = {
+            remoteConfigManager?.currentConfig?.notificationPolicy
+                ?: com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy.DEFAULT
+        }
+    )
 ) {
 
     private fun isTier3RemoteGovernorEnabled(): Boolean {

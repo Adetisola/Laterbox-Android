@@ -1,6 +1,7 @@
 package com.laterbox.app.remoteconfig
 
 import com.laterbox.app.ai.RemoteCapabilities
+import com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy
 import java.security.MessageDigest
 import java.time.Instant
 
@@ -273,6 +274,7 @@ data class RemoteConfigSnapshot(
     val ui: RemoteUiConfiguration = RemoteUiConfiguration(),
     val analyticsCollectionEnabled: Boolean = true,
     val analyticsPausedReason: String = "",
+    val notificationPolicy: NotificationIntelligencePolicy = NotificationIntelligencePolicy.DEFAULT,
 ) {
     fun isFeatureEnabled(featureKey: String, defaultValue: Boolean = true): Boolean {
         if (featureKey !in RemoteCapabilities.SUPPORTED_FEATURE_KEYS) {

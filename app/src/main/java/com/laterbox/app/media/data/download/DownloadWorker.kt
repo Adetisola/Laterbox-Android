@@ -799,6 +799,10 @@ class DownloadWorker(
                 YtDlpDownloader(appContext).cancel(taskId)
             }
             val currentTask = taskDao.getEntityById(taskId)
+            if (currentTask?.status == DownloadState.CANCELLED.name) {
+                // User-cancelled: the partial file can never be resumed, so do not leave it on disk.
+                runCatching { storageManager.getPartFile(taskId).delete() }
+            }
             if (currentTask?.status != DownloadState.CANCELLED.name) {
                 if (isStopped) {
                     // Timeout or worker cancelled by OS: pause so it resumes cleanly
@@ -837,6 +841,9 @@ class DownloadWorker(
                 Result.success()
             }
         } finally {
+            // Idempotent: guarantees the progress collector never outlives this run on any exit path.
+            progressChannel.close()
+            progressJob.cancel()
             task.batchId?.let { bId ->
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     runCatching { container?.downloadBatchManager?.refreshBatchState(bId) }

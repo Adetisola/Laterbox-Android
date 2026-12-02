@@ -1,5 +1,6 @@
 package com.laterbox.app.remoteconfig
 
+import com.laterbox.app.reminders.intelligence.NotificationIntelligencePolicy
 import com.laterbox.app.ai.RemoteCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
@@ -183,6 +184,9 @@ object RemoteConfigValidator {
         val analyticsCollectionEnabled = analyticsObj?.optBoolean("collectionEnabled", true) ?: true
         val analyticsPausedReason = sanitizePlainText(analyticsObj?.optString("pausedReason", "") ?: "", 240)
 
+        val notifObj = root.optJSONObject("notifications")
+        val notificationPolicy = parseNotificationPolicy(notifObj)
+
         return RemoteConfigParseResult.Valid(
             RemoteConfigSnapshot(
                 schemaVersion = schemaVersion,
@@ -200,7 +204,32 @@ object RemoteConfigValidator {
                 ui = RemoteUiConfiguration(components = sortedComponents),
                 analyticsCollectionEnabled = analyticsCollectionEnabled,
                 analyticsPausedReason = analyticsPausedReason,
+                notificationPolicy = notificationPolicy,
             )
+        )
+    }
+
+    private fun parseNotificationPolicy(obj: org.json.JSONObject?): NotificationIntelligencePolicy {
+        val d = NotificationIntelligencePolicy.DEFAULT
+        if (obj == null) return d
+        fun secs(key: String, fallbackMs: Long, minS: Long, maxS: Long): Long {
+            val v = obj.optLong(key, fallbackMs / 1000L)
+            return v.coerceIn(minS, maxS) * 1000L
+        }
+        return NotificationIntelligencePolicy(
+            globalPaused = obj.optBoolean("globalPaused", d.globalPaused),
+            pausedReason = sanitizePlainText(obj.optString("pausedReason", ""), 240),
+            moviesTvEnabled = obj.optBoolean("moviesTvNotificationsEnabled", d.moviesTvEnabled),
+            timingPersonalizationEnabled = obj.optBoolean(
+                "timingPersonalizationEnabled", d.timingPersonalizationEnabled
+            ),
+            dailyTier3Cap = obj.optInt("defaultDailyTier3Cap", d.dailyTier3Cap).coerceIn(0, 10),
+            minTier3SpacingMs = secs("minTier3SpacingSeconds", d.minTier3SpacingMs, 300L, 604800L),
+            moviesNudgeCooldownMs = secs("moviesNudgeCooldownSeconds", d.moviesNudgeCooldownMs, 3600L, 2592000L),
+            fatigueCooldownMultiplier = obj.optDouble("fatigueCooldownMultiplier", d.fatigueCooldownMultiplier)
+                .coerceIn(1.0, 5.0),
+            minRelevanceThreshold = obj.optDouble("minRelevanceThreshold", d.minRelevanceThreshold)
+                .coerceIn(0.0, 1.0),
         )
     }
 
@@ -392,6 +421,19 @@ object RemoteConfigValidator {
         analyticsObj.put("collectionEnabled", snapshot.analyticsCollectionEnabled)
         analyticsObj.put("pausedReason", snapshot.analyticsPausedReason)
         root.put("analytics", analyticsObj)
+
+        val np = snapshot.notificationPolicy
+        val notifObj = JSONObject()
+        notifObj.put("globalPaused", np.globalPaused)
+        notifObj.put("pausedReason", np.pausedReason)
+        notifObj.put("moviesTvNotificationsEnabled", np.moviesTvEnabled)
+        notifObj.put("timingPersonalizationEnabled", np.timingPersonalizationEnabled)
+        notifObj.put("defaultDailyTier3Cap", np.dailyTier3Cap)
+        notifObj.put("minTier3SpacingSeconds", np.minTier3SpacingMs / 1000L)
+        notifObj.put("moviesNudgeCooldownSeconds", np.moviesNudgeCooldownMs / 1000L)
+        notifObj.put("fatigueCooldownMultiplier", np.fatigueCooldownMultiplier)
+        notifObj.put("minRelevanceThreshold", np.minRelevanceThreshold)
+        root.put("notifications", notifObj)
 
         val compsArr = JSONArray()
         snapshot.ui.components.forEach { comp ->
