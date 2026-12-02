@@ -3547,10 +3547,27 @@ class MoviesRepositoryImpl(
         Unit
     }
 
-    override suspend fun logPlaybackStarted(item: MovieTitleSummary) = withContext(ioDispatcher) {
+    override suspend fun logPlaybackStarted(item: MovieTitleSummary) =
+        logPlaybackStarted(item, audioTrackLanguage = null, subtitleLanguage = null, isDub = null, seasonNumber = null, episodeNumber = null)
+
+    override suspend fun logPlaybackStarted(
+        item: MovieTitleSummary,
+        audioTrackLanguage: String?,
+        subtitleLanguage: String?,
+        isDub: Boolean?,
+        seasonNumber: Int?,
+        episodeNumber: Int?
+    ) = withContext(ioDispatcher) {
         val resolved = if (item.canonicalId != null) item else mediaResolver.resolveOrRegister(item)
         cacheSummaries(listOf(resolved))
-        intelligenceSignalLogger?.logPlaybackStarted(resolved)
+        intelligenceSignalLogger?.logPlaybackStarted(
+            item = resolved,
+            audioTrackLanguage = audioTrackLanguage,
+            subtitleLanguage = subtitleLanguage,
+            isDub = isDub,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber
+        )
         Unit
     }
 

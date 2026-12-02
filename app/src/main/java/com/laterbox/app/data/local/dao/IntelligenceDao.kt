@@ -102,6 +102,31 @@ interface IntelligenceDao {
     )
     suspend fun getPendingSignalsForSync(limit: Int = 100, maxAttempts: Int = 8): List<IntelligenceSignalEntity>
 
+    @Query(
+        """
+        SELECT * FROM intelligence_signals
+        WHERE account_scope = :accountScope
+          AND sync_state IN ('PENDING', 'FAILED')
+          AND sync_attempts < :maxAttempts
+        ORDER BY created_at_ms ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getPendingSignalsForSyncByScope(
+        accountScope: String,
+        limit: Int = 100,
+        maxAttempts: Int = 8
+    ): List<IntelligenceSignalEntity>
+
+    @Query(
+        """
+        UPDATE intelligence_signals
+        SET sync_state = 'LOCAL_ONLY', last_sync_error = :reason
+        WHERE account_scope != :activeScope AND sync_state IN ('PENDING', 'FAILED')
+        """
+    )
+    suspend fun isolateOtherScopePendingSignals(activeScope: String, reason: String = "scope_isolated")
+
     @Query("UPDATE intelligence_signals SET sync_state = 'SYNCED', synced_at_ms = :syncedAtMs, last_sync_error = NULL WHERE event_id IN (:eventIds)")
     suspend fun markSignalsSynced(eventIds: List<String>, syncedAtMs: Long)
 

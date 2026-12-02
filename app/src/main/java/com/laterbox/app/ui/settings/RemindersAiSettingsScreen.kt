@@ -99,6 +99,7 @@ fun RemindersAiSettingsScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var timePickerTarget by remember { mutableStateOf<TimePickerTarget?>(null) }
+    var showDeleteCloudConfirm by remember { mutableStateOf(false) }
 
     val notificationsEnabledState = remember {
         mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
@@ -624,7 +625,7 @@ fun RemindersAiSettingsScreen(
                     if (onDeleteCloudPersonalizationData != null) {
                         LaterboxSecondaryButton(
                             text = "Delete Cloud Personalization Data",
-                            onClick = onDeleteCloudPersonalizationData,
+                            onClick = { showDeleteCloudConfirm = true },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("reminders_ai_delete_cloud_data_button")
@@ -778,6 +779,42 @@ fun RemindersAiSettingsScreen(
                                 timeSelectorUnselectedContentColor = colors.textPrimary
                             )
                         )
+                    }
+                }
+            )
+        }
+
+        if (showDeleteCloudConfirm && onDeleteCloudPersonalizationData != null) {
+            AlertDialog(
+                onDismissRequest = { showDeleteCloudConfirm = false },
+                containerColor = colors.surfaceElevated,
+                title = {
+                    Text(
+                        text = "Delete cloud personalization data?",
+                        style = typography.titleSmall,
+                        color = colors.textPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        text = "This permanently deletes your cloud Experience Intelligence profile, raw search history, feedback metrics, and cached cloud compositions for this account.",
+                        style = typography.bodySecondary,
+                        color = colors.textSecondary
+                    )
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteCloudConfirm = false }) {
+                        Text("Cancel", style = typography.uiMedium, color = colors.textSecondary)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDeleteCloudConfirm = false
+                            onDeleteCloudPersonalizationData()
+                        }
+                    ) {
+                        Text("Delete Data", style = typography.uiMedium, color = colors.accentPrimary)
                     }
                 }
             )

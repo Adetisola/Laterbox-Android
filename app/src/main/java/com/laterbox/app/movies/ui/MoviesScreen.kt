@@ -141,6 +141,7 @@ fun MoviesScreen(
     onRemoteAction: (String) -> Unit = {},
     onDismissRemoteAnnouncement: (String) -> Unit = {},
     onRecordCardExposure: (String) -> Unit = {},
+    onRecordRecommendationClick: (MovieTitleSummary, String) -> Unit = { _, _ -> },
     onSetTitleReaction: (MovieTitleSummary, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
     onSetHistoryTitleReaction: (WatchHistoryItem, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
     onDismissCloudPersonalizationBanner: () -> Unit = {},
@@ -1202,7 +1203,10 @@ fun MoviesScreen(
                                                                 val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
-                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                    onClick = {
+                                                                        onRecordRecommendationClick(item, "new_episodes")
+                                                                        onOpenDetail(item.providerId, item.id)
+                                                                    },
                                                                     offlineAvailability = offlineAvail,
                                                                     isInWatchlist = item.compositeId in watchlistIds,
                                                                     onToggleWatchlist = onToggleWatchlist,
@@ -1255,7 +1259,10 @@ fun MoviesScreen(
                                                                 val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
-                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                    onClick = {
+                                                                        onRecordRecommendationClick(item, "picked_for_you")
+                                                                        onOpenDetail(item.providerId, item.id)
+                                                                    },
                                                                     offlineAvailability = offlineAvail,
                                                                     isInWatchlist = item.compositeId in watchlistIds,
                                                                     onToggleWatchlist = onToggleWatchlist,
@@ -1302,7 +1309,10 @@ fun MoviesScreen(
                                                                         val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                         MoviePosterCard(
                                                                             item = item,
-                                                                            onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                            onClick = {
+                                                                                onRecordRecommendationClick(item, "because_you_watched")
+                                                                                onOpenDetail(item.providerId, item.id)
+                                                                            },
                                                                             offlineAvailability = offlineAvail,
                                                                             isInWatchlist = item.compositeId in watchlistIds,
                                                                             onToggleWatchlist = onToggleWatchlist,
@@ -1343,7 +1353,10 @@ fun MoviesScreen(
                                                                 val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
-                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                    onClick = {
+                                                                        onRecordRecommendationClick(item, "recommended_discoveries")
+                                                                        onOpenDetail(item.providerId, item.id)
+                                                                    },
                                                                     offlineAvailability = offlineAvail,
                                                                     isInWatchlist = item.compositeId in watchlistIds,
                                                                     onToggleWatchlist = onToggleWatchlist,
@@ -1382,7 +1395,10 @@ fun MoviesScreen(
                                                                 val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
-                                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                    onClick = {
+                                                                        onRecordRecommendationClick(item, "popular_in_your_interests")
+                                                                        onOpenDetail(item.providerId, item.id)
+                                                                    },
                                                                     offlineAvailability = offlineAvail,
                                                                     isInWatchlist = item.compositeId in watchlistIds,
                                                                     onToggleWatchlist = onToggleWatchlist,
@@ -1414,7 +1430,10 @@ fun MoviesScreen(
                                                             Row(
                                                                 modifier = Modifier
                                                                     .fillMaxWidth()
-                                                                    .clickable { onOpenDetail(surprise.pick.providerId, surprise.pick.id) }
+                                                                    .clickable {
+                                                                        onRecordRecommendationClick(surprise.pick, "surprise_me")
+                                                                        onOpenDetail(surprise.pick.providerId, surprise.pick.id)
+                                                                    }
                                                                     .padding(12.dp),
                                                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                                 verticalAlignment = Alignment.CenterVertically
@@ -1504,7 +1523,10 @@ fun MoviesScreen(
                                                                     ) {
                                                                         LaterboxPrimaryButton(
                                                                             text = "Open",
-                                                                            onClick = { onOpenDetail(surprise.pick.providerId, surprise.pick.id) },
+                                                                            onClick = {
+                                                                                onRecordRecommendationClick(surprise.pick, "surprise_me")
+                                                                                onOpenDetail(surprise.pick.providerId, surprise.pick.id)
+                                                                            },
                                                                             leadingIcon = LaterboxIcons.Play,
                                                                             modifier = Modifier.testTag("movies_surprise_open")
                                                                         )

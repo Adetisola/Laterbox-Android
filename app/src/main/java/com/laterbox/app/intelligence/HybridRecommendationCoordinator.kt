@@ -48,6 +48,14 @@ class HybridRecommendationCoordinator(
     private val moviesDao: MoviesDao? = null
 ) {
 
+    private suspend fun readPrefsOrFailClosed(): com.laterbox.app.data.preferences.UserPreferences? = try {
+        userPreferencesRepository.userPreferencesFlow.first()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    }
+
     suspend fun getCachedOverlayIfValid(
         candidatePool: List<MovieTitleSummary>,
         hiddenMediaKeys: Set<String>,
@@ -55,9 +63,9 @@ class HybridRecommendationCoordinator(
         watchlist: List<MovieTitleSummary> = emptyList(),
         sessionExposureCounts: Map<String, Int> = emptyMap()
     ): HybridHomeDiscoveryOverlay? = withContext(Dispatchers.IO) {
-        val prefs = runCatching { userPreferencesRepository.userPreferencesFlow.first() }.getOrNull()
-        if (prefs?.cloudPersonalizationConsent == false) return@withContext null
-        val scope = prefs?.accountScope ?: "guest"
+        val prefs = readPrefsOrFailClosed() ?: return@withContext null
+        if (!prefs.cloudPersonalizationConsent) return@withContext null
+        val scope = prefs.accountScope
 
         // 1. Prefer EI 3.0 stale-while-revalidate persisted cloud composition snapshot
         val v3Cached = loadCachedV3Composition(scope)
@@ -130,11 +138,11 @@ class HybridRecommendationCoordinator(
         if (!isEiEnabled() || !isNetworkAvailable()) {
             return@withContext null
         }
-        val prefs = runCatching { userPreferencesRepository.userPreferencesFlow.first() }.getOrNull()
-        if (prefs?.cloudPersonalizationConsent == false) {
+        val prefs = readPrefsOrFailClosed() ?: return@withContext null
+        if (!prefs.cloudPersonalizationConsent) {
             return@withContext null
         }
-        val scope = prefs?.accountScope ?: "guest"
+        val scope = prefs.accountScope
 
         val validHistory = watchHistory.filter { !it.isTrailer && !it.isHiddenTitle }
         val watchHistoryKeys = validHistory.map { it.stableMediaKey }.distinct().take(120)
@@ -274,9 +282,8 @@ class HybridRecommendationCoordinator(
 
     suspend fun pushFeedbackV3(events: List<FeedbackEventV3Dto>) = withContext(Dispatchers.IO) {
         if (events.isEmpty() || !isEiEnabled() || !isNetworkAvailable()) return@withContext
-        val consent = runCatching { userPreferencesRepository.userPreferencesFlow.first().cloudPersonalizationConsent }
-            .getOrDefault(true)
-        if (!consent) return@withContext
+        val prefs = readPrefsOrFailClosed() ?: return@withContext
+        if (!prefs.cloudPersonalizationConsent) return@withContext
         runCatching { eiClient.pushFeedbackV3(events) }
     }
 
@@ -324,10 +331,34 @@ class HybridRecommendationCoordinator(
             c.canonicalId?.takeIf { it.isNotBlank() }?.let { candidateByKey.putIfAbsent(it, c) }
         }
 
+        // Batch-resolve any items missing from local candidatePool when they lack detailPath or metadata
+        val allDtoItems = buildList {
+            comp.rails.forEach { addAll(it.items) }
+            comp.surpriseMe?.let(::add)
+        }
+        val keysNeedingResolve = allDtoItems
+            .filter { item ->
+                val inPool = candidateByKey.containsKey(item.mediaKey) ||
+                    (item.canonicalId.isNotBlank() && candidateByKey.containsKey(item.canonicalId))
+                !inPool && (item.detailPath.isBlank() || item.posterUrl.isBlank() || item.title.isBlank())
+            }
+            .map { it.mediaKey }
+            .distinct()
+            .take(40)
+        val batchResolved = if (!fromCache && keysNeedingResolve.isNotEmpty() && isNetworkAvailable()) {
+            runCatching { eiClient.resolveCatalogBatchV3(keysNeedingResolve).getOrNull() }.getOrNull().orEmpty()
+        } else {
+            emptyMap()
+        }
+
         fun resolveItem(item: HomepageRailItemV3Dto): MovieTitleSummary? {
-            val summary = candidateByKey[item.mediaKey]
-                ?: item.canonicalId.takeIf { it.isNotBlank() }?.let { candidateByKey[it] }
-                ?: item.toSummary()
+            val effectiveDto = batchResolved[item.mediaKey] ?: item
+            if (!effectiveDto.available || effectiveDto.streamStatus.equals("UNAVAILABLE", ignoreCase = true)) {
+                return null
+            }
+            val summary = candidateByKey[effectiveDto.mediaKey]
+                ?: effectiveDto.canonicalId.takeIf { it.isNotBlank() }?.let { candidateByKey[it] }
+                ?: effectiveDto.toSummary()
             if (summary.stableMediaKey in allExcluded ||
                 summary.compositeId in allExcluded ||
                 (!summary.canonicalId.isNullOrBlank() && summary.canonicalId in allExcluded)
@@ -341,13 +372,14 @@ class HybridRecommendationCoordinator(
         val bywGroups = mutableListOf<BecauseYouWatchedGroup>()
         val discoveries = mutableListOf<MovieTitleSummary>()
         val trending = mutableListOf<MovieTitleSummary>()
+        val recentAdded = mutableListOf<MovieTitleSummary>()
         val newEpisodes = mutableListOf<MovieTitleSummary>()
 
         for (rail in comp.rails) {
             val resolvedPairs = rail.items.mapNotNull { it -> resolveItem(it)?.let { s -> it to s } }
             if (resolvedPairs.isEmpty()) continue
             when (rail.strategy.lowercase()) {
-                "picked_for_you", "session_recommendations" -> {
+                "picked_for_you", "session_recommendations", "catalogue_popular" -> {
                     resolvedPairs.forEach { (dtoItem, summary) ->
                         picked.add(
                             PersonalizedTitleRecommendation(
@@ -372,11 +404,14 @@ class HybridRecommendationCoordinator(
                 "discover_something_new", "explore_different_genre" -> {
                     resolvedPairs.mapTo(discoveries) { it.second }
                 }
+                "catalogue_recent" -> {
+                    resolvedPairs.mapTo(recentAdded) { it.second }
+                }
                 "new_episodes" -> {
                     resolvedPairs.mapTo(newEpisodes) { it.second }
                 }
                 else -> {
-                    // trending_in_interests, similar_themes, hidden_gems, personalized_discovery
+                    // trending_in_interests, similar_themes, hidden_gems, personalized_discovery, catalogue_top_rated
                     resolvedPairs.mapTo(trending) { it.second }
                 }
             }
@@ -398,7 +433,7 @@ class HybridRecommendationCoordinator(
         }
 
         if (filteredPicked.isEmpty() && bywGroups.isEmpty() && discoveries.isEmpty() &&
-            trending.isEmpty() && newEpisodes.isEmpty() && surprise == null
+            trending.isEmpty() && newEpisodes.isEmpty() && recentAdded.isEmpty() && surprise == null
         ) {
             return null
         }
@@ -407,6 +442,7 @@ class HybridRecommendationCoordinator(
             pickedForYou = filteredPicked,
             becauseYouWatchedGroups = bywGroups,
             surprisePick = surprise,
+            recentlyAdded = recentAdded.distinctBy { it.compositeId },
             recommendedDiscoveries = discoveries.distinctBy { it.compositeId },
             popularInInterests = trending.distinctBy { it.compositeId },
             newEpisodes = newEpisodes.distinctBy { it.compositeId },
@@ -433,9 +469,8 @@ class HybridRecommendationCoordinator(
         details: MediaDetails? = null
     ) = withContext(Dispatchers.IO) {
         if (!isEiEnabled() || !isNetworkAvailable()) return@withContext
-        val consent = runCatching { userPreferencesRepository.userPreferencesFlow.first().cloudPersonalizationConsent }
-            .getOrDefault(true)
-        if (!consent) return@withContext
+        val prefs = readPrefsOrFailClosed() ?: return@withContext
+        if (!prefs.cloudPersonalizationConsent) return@withContext
         try {
             val existing = intelligenceDao.getMediaContentProfile(summary.stableMediaKey)
             val now = nowMs()

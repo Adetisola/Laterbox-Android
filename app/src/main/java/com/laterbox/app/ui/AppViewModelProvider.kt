@@ -160,7 +160,8 @@ object AppViewModelProvider {
                 heroSpotlightSelector = app.container.heroSpotlightSelector,
                 surpriseMeSelector = app.container.surpriseMeSelector,
                 localExperienceEvaluator = app.container.localExperienceEvaluator,
-                intelligenceSignalLogger = app.container.intelligenceSignalLogger
+                intelligenceSignalLogger = app.container.intelligenceSignalLogger,
+                eiSyncCoordinator = app.container.eiSyncCoordinator
             )
         }
         initializer {

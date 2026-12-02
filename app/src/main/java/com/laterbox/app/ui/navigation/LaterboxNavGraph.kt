@@ -1501,6 +1501,9 @@ fun LaterboxApp(
                                 onRemoteAction = handleRemoteAction,
                                 onDismissRemoteAnnouncement = { id -> remoteConfigManager?.dismissAnnouncement(id) },
                                 onRecordCardExposure = moviesHomeViewModel::recordCardExposure,
+                                onRecordRecommendationClick = { summary, railId ->
+                                    moviesHomeViewModel.recordRecommendationClickFeedback(summary, railId, action = "open")
+                                },
                                 onSetTitleReaction = moviesHomeViewModel::setTitleReaction,
                                 onSetHistoryTitleReaction = moviesHomeViewModel::setHistoryTitleReaction,
                                 onDismissCloudPersonalizationBanner = moviesHomeViewModel::dismissCloudPersonalizationBanner,

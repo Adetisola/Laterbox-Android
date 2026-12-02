@@ -130,23 +130,25 @@ class EiSyncCoordinator(
         enabled: Boolean,
         source: String = "android_settings"
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        userPreferencesRepository.setCloudPersonalizationConsent(enabled = enabled, explicitlySet = true)
-        val scope = userPreferencesRepository.userPreferencesFlow.first().accountScope
-        if (!enabled) {
-            val iDao = database.intelligenceDao()
-            iDao.cancelPendingCloudSignals("consent_withdrawn")
-            iDao.deleteCachedRecommendationsForScope(scope)
-            iDao.clearAllCachedRecommendations()
-            iDao.deleteCloudUserProfile(scope)
+        syncMutex.withLock {
+            userPreferencesRepository.setCloudPersonalizationConsent(enabled = enabled, explicitlySet = true)
+            val scope = userPreferencesRepository.userPreferencesFlow.first().accountScope
+            if (!enabled) {
+                val iDao = database.intelligenceDao()
+                iDao.cancelPendingCloudSignals("consent_withdrawn")
+                iDao.deleteCachedRecommendationsForScope(scope)
+                iDao.clearAllCachedRecommendations()
+                iDao.deleteCloudUserProfile(scope)
+            }
+            if (!isNetworkAvailable()) {
+                return@withLock Result.success(enabled)
+            }
+            eiClient.setConsentV3(
+                enabled = enabled,
+                consentSource = source,
+                invalidateSnapshot = !enabled
+            )
         }
-        if (!isNetworkAvailable()) {
-            return@withContext Result.success(enabled)
-        }
-        eiClient.setConsentV3(
-            enabled = enabled,
-            consentSource = source,
-            invalidateSnapshot = !enabled
-        )
     }
 
     /**
@@ -183,8 +185,19 @@ class EiSyncCoordinator(
 
         if (!prefs.cloudPersonalizationConsent) {
             iDao.cancelPendingCloudSignals("consent_withdrawn")
+            if (prefs.cloudPersonalizationExplicitlySet && isNetworkAvailable()) {
+                runCatching {
+                    eiClient.setConsentV3(
+                        enabled = false,
+                        consentSource = "sync_reconcile",
+                        invalidateSnapshot = true
+                    )
+                }
+            }
             return Result.success(0)
         }
+
+        iDao.isolateOtherScopePendingSignals(activeScope = scope, reason = "scope_isolated")
 
         val installId = userPreferencesRepository.getOrCreateInstallId()
         val seedProfile = userUnderstandingRepository.buildSeedProfileSnapshot(scope)
@@ -196,7 +209,7 @@ class EiSyncCoordinator(
 
         while (batchesProcessed < maxSignalBatchesPerSync) {
             currentCoroutineContext().ensureActive()
-            val pending = iDao.getPendingSignalsForSync(limit = SIGNAL_BATCH_SIZE)
+            val pending = iDao.getPendingSignalsForSyncByScope(accountScope = scope, limit = SIGNAL_BATCH_SIZE)
             if (pending.isEmpty()) break
 
             batchesProcessed++

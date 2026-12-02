@@ -10,6 +10,7 @@ import com.laterbox.app.domain.model.ContentType
 import com.laterbox.app.domain.model.SavedLink
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.reminders.NotificationCategory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -52,10 +53,15 @@ class IntelligenceSignalLogger(
         return false
     }
 
-    private suspend fun readScopeAndConsent(): Pair<String, Boolean> = runCatching {
+    private suspend fun readScopeAndConsent(): Pair<String, Boolean> = try {
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
         prefs.accountScope to prefs.cloudPersonalizationConsent
-    }.getOrDefault("guest" to true)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        // Fail closed on read error so unverified consent never leaks cloud uploads
+        "guest" to false
+    }
 
     private fun enrichMetadataJson(
         rawJson: String,
@@ -84,21 +90,27 @@ class IntelligenceSignalLogger(
         val enrichedMeta = if (cloudConsent) {
             enrichMetadataJson(signal.metadataJson)
         } else {
-            enrichMetadataJson(
-                rawJson = signal.metadataJson,
-                extraFields = mapOf("searchQuery" to null)
-            ).let { raw ->
+            enrichMetadataJson(rawJson = signal.metadataJson).let { raw ->
                 runCatching {
                     val o = org.json.JSONObject(raw)
                     o.remove("searchQuery")
+                    o.remove("previousQuery")
+                    o.remove("previous_query")
+                    o.remove("query")
                     o.toString()
                 }.getOrDefault("{}")
             }
+        }
+        val safeTargetKey = if (!cloudConsent && signal.targetKey.startsWith("search:", ignoreCase = true)) {
+            "search:sanitized:optout"
+        } else {
+            signal.targetKey
         }
         val normalized = signal.copy(
             eventId = signal.eventId.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
             accountScope = scope,
             syncState = if (effectiveLocalOnly) "LOCAL_ONLY" else "PENDING",
+            targetKey = safeTargetKey,
             sourceSurface = signal.sourceSurface.ifBlank { signal.surfaceScope.lowercase() },
             metadataJson = enrichedMeta
         )
@@ -194,7 +206,10 @@ class IntelligenceSignalLogger(
         episodeNumber: Int? = null,
         actualWatchDurationMs: Long = 0L,
         entryPoint: String = "movie_player",
-        errorCode: String? = null
+        errorCode: String? = null,
+        audioTrackLanguage: String? = null,
+        subtitleLanguage: String? = null,
+        isDub: Boolean? = null
     ) = withContext(Dispatchers.IO) {
         if (!isActive()) return@withContext
         val minCooldownMs = when (signalType) {
@@ -234,7 +249,11 @@ class IntelligenceSignalLogger(
                         "actualWatchDurationMs" to actualWatchDurationMs.takeIf { it > 0L },
                         "se" to (seasonNumber ?: 0),
                         "ep" to (episodeNumber ?: 0),
-                        "errorCode" to errorCode
+                        "errorCode" to errorCode,
+                        "audioTrackLanguage" to audioTrackLanguage?.takeIf { it.isNotBlank() },
+                        "subtitleLanguage" to subtitleLanguage?.takeIf { it.isNotBlank() },
+                        "isDub" to isDub,
+                        "originalLanguage" to summary.language?.takeIf { it.isNotBlank() && isDub != true }
                     )
                 )
             ),
@@ -556,7 +575,14 @@ class IntelligenceSignalLogger(
         }
     }
 
-    suspend fun logPlaybackStarted(item: MovieTitleSummary) {
+    suspend fun logPlaybackStarted(
+        item: MovieTitleSummary,
+        audioTrackLanguage: String? = null,
+        subtitleLanguage: String? = null,
+        isDub: Boolean? = null,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ) {
         if (!isActive()) return
         runCatching {
             withContext(Dispatchers.IO) {
@@ -566,11 +592,24 @@ class IntelligenceSignalLogger(
                     IntelligenceSignalEntity(
                         signalType = SIGNAL_PLAYBACK_START,
                         surfaceScope = IntelligenceSurfaceScope.MOVIES.name,
+                        sourceSurface = "movie_player",
                         targetKey = item.stableMediaKey,
                         topicsCsv = facets.joinToString(",") { it.facetKey },
                         isMediaCue = true,
                         strength = 0.35,
-                        createdAtMs = ts
+                        createdAtMs = ts,
+                        metadataJson = enrichMetadataJson(
+                            rawJson = "{}",
+                            entryPoint = "movie_player",
+                            extraFields = mapOf(
+                                "audioTrackLanguage" to audioTrackLanguage?.takeIf { it.isNotBlank() },
+                                "subtitleLanguage" to subtitleLanguage?.takeIf { it.isNotBlank() },
+                                "isDub" to isDub,
+                                "originalLanguage" to item.language?.takeIf { it.isNotBlank() && isDub != true },
+                                "se" to seasonNumber,
+                                "ep" to episodeNumber
+                            )
+                        )
                     )
                 )
                 for (facet in facets) {

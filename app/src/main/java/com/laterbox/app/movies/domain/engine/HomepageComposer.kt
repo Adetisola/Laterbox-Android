@@ -357,7 +357,11 @@ class HomepageComposer(
          */
         fun composeFromCloud(
             composition: com.laterbox.app.intelligence.HomepageCompositionV3Dto,
-            heroVisible: Boolean = true
+            heroVisible: Boolean = true,
+            hasContinueWatching: Boolean = false,
+            hasWatchlist: Boolean = false,
+            hasRecentlyAdded: Boolean = false,
+            hasTopRated: Boolean = false
         ): HomepageCompositionPlan {
             val sections = mutableListOf<ComposedHomepageSection>()
             if (heroVisible) {
@@ -370,16 +374,38 @@ class HomepageComposer(
                     )
                 )
             }
-            val seenTypes = mutableSetOf<HomepageSectionType>()
+            if (hasContinueWatching) {
+                sections.add(
+                    ComposedHomepageSection(
+                        type = HomepageSectionType.CONTINUE_WATCHING,
+                        priorityScore = 0.99,
+                        reason = "Active local playback progress",
+                        isVisible = true
+                    )
+                )
+            }
+            if (hasWatchlist) {
+                sections.add(
+                    ComposedHomepageSection(
+                        type = HomepageSectionType.WATCHLIST,
+                        priorityScore = 0.98,
+                        reason = "Saved titles in your watchlist",
+                        isVisible = true
+                    )
+                )
+            }
+            val seenTypes = sections.mapTo(mutableSetOf()) { it.type }
             composition.rails
                 .filter { it.items.isNotEmpty() }
                 .sortedBy { it.priority }
                 .forEachIndexed { idx, rail ->
                     val type = when (rail.strategy.lowercase()) {
-                        "picked_for_you", "session_recommendations" -> HomepageSectionType.PICKED_FOR_YOU
+                        "picked_for_you", "session_recommendations", "catalogue_popular" -> HomepageSectionType.PICKED_FOR_YOU
                         "because_you_enjoyed", "franchise_discovery" -> HomepageSectionType.BECAUSE_YOU_ENJOYED
                         "discover_something_new", "explore_different_genre" -> HomepageSectionType.RECOMMENDED_DISCOVERIES
                         "new_episodes" -> HomepageSectionType.NEW_EPISODES
+                        "catalogue_recent" -> HomepageSectionType.RECENTLY_ADDED
+                        "catalogue_top_rated" -> HomepageSectionType.TOP_RATED
                         "trending_in_interests", "similar_themes", "hidden_gems", "personalized_discovery" ->
                             HomepageSectionType.POPULAR_IN_YOUR_INTERESTS
                         else -> null
@@ -395,12 +421,32 @@ class HomepageComposer(
                         )
                     }
                 }
-            if (composition.surpriseMe != null) {
+            if (composition.surpriseMe != null && seenTypes.add(HomepageSectionType.SURPRISE_ME)) {
                 sections.add(
                     ComposedHomepageSection(
                         type = HomepageSectionType.SURPRISE_ME,
                         priorityScore = 0.72,
                         reason = composition.surpriseMe.reason.ifBlank { "Cloud curated surprise pick" },
+                        isVisible = true
+                    )
+                )
+            }
+            if (hasRecentlyAdded && seenTypes.add(HomepageSectionType.RECENTLY_ADDED)) {
+                sections.add(
+                    ComposedHomepageSection(
+                        type = HomepageSectionType.RECENTLY_ADDED,
+                        priorityScore = 0.45,
+                        reason = "Recently added catalog titles",
+                        isVisible = true
+                    )
+                )
+            }
+            if (hasTopRated && seenTypes.add(HomepageSectionType.TOP_RATED)) {
+                sections.add(
+                    ComposedHomepageSection(
+                        type = HomepageSectionType.TOP_RATED,
+                        priorityScore = 0.40,
+                        reason = "Top rated titles",
                         isVisible = true
                     )
                 )

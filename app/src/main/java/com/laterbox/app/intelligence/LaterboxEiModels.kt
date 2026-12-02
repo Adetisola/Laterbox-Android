@@ -987,39 +987,71 @@ data class HomepageRailItemV3Dto(
     val mediaKey: String,
     val canonicalId: String = "",
     val titleId: String = "",
+    val providerId: String = "",
+    val providerItemId: String = "",
+    val detailPath: String = "",
     val kind: String = "movie",
     val title: String = "",
     val posterUrl: String = "",
+    val backdropUrl: String = "",
     val releaseDate: String = "",
+    val releaseYear: Int? = null,
+    val runtimeMinutes: Int? = null,
+    val overview: String = "",
     val genres: List<String> = emptyList(),
+    val originalLanguageCode: String = "",
+    val originalLanguageName: String = "",
+    val productionCountries: List<String> = emptyList(),
+    val cinemaIndustryClusters: List<String> = emptyList(),
     val imdbRating: Double? = null,
     val confidence: Double = 0.6,
     val recommendationId: String = "",
     val reason: String = "",
-    val matchedThemes: List<String> = emptyList()
+    val matchedThemes: List<String> = emptyList(),
+    val matchedDimensions: List<String> = emptyList(),
+    val available: Boolean = true,
+    val streamStatus: String = "UNKNOWN"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("mediaKey", mediaKey)
         put("canonicalId", canonicalId)
         put("titleId", titleId)
+        if (providerId.isNotBlank()) put("providerId", providerId)
+        if (providerItemId.isNotBlank()) put("providerItemId", providerItemId)
+        if (detailPath.isNotBlank()) put("detailPath", detailPath)
         put("kind", kind)
         put("title", title)
         put("posterUrl", posterUrl)
+        if (backdropUrl.isNotBlank()) put("backdropUrl", backdropUrl)
         put("releaseDate", releaseDate)
+        releaseYear?.let { put("releaseYear", it) }
+        runtimeMinutes?.let { put("runtimeMinutes", it) }
+        if (overview.isNotBlank()) put("overview", overview)
         put("genres", JSONArray(genres))
+        if (originalLanguageCode.isNotBlank()) put("originalLanguageCode", originalLanguageCode)
+        if (originalLanguageName.isNotBlank()) put("originalLanguageName", originalLanguageName)
+        if (productionCountries.isNotEmpty()) put("productionCountries", JSONArray(productionCountries))
+        if (cinemaIndustryClusters.isNotEmpty()) put("cinemaIndustryClusters", JSONArray(cinemaIndustryClusters))
         imdbRating?.let { put("imdbRating", it) }
         put("confidence", confidence)
         put("recommendationId", recommendationId)
         put("reason", reason)
         put("matchedThemes", JSONArray(matchedThemes))
+        if (matchedDimensions.isNotEmpty()) put("matchedDimensions", JSONArray(matchedDimensions))
+        put("available", available)
+        put("streamStatus", streamStatus)
     }
 
     fun toSummary(defaultProviderId: String = "moviebox"): MovieTitleSummary {
         val parts = mediaKey.split(":", limit = 2)
-        val provider = if (parts.size == 2 && parts[0].isNotBlank()) parts[0] else defaultProviderId
-        val resolvedTitleId = titleId.ifBlank { if (parts.size == 2) parts[1] else mediaKey }
+        val provider = providerId.ifBlank {
+            if (parts.size == 2 && parts[0].isNotBlank()) parts[0] else defaultProviderId
+        }
+        val resolvedTitleId = providerItemId.ifBlank {
+            titleId.ifBlank { if (parts.size == 2) parts[1] else mediaKey }
+        }
         val resolvedKind = com.laterbox.app.movies.domain.model.MediaKind.fromWire(kind)
-        val parsedYear = releaseDate.take(4).toIntOrNull()
+        val parsedYear = releaseYear ?: releaseDate.take(4).toIntOrNull()
         return MovieTitleSummary(
             id = resolvedTitleId,
             providerId = provider,
@@ -1027,10 +1059,17 @@ data class HomepageRailItemV3Dto(
             title = title.ifBlank { resolvedTitleId },
             releaseYear = parsedYear,
             rating = imdbRating,
+            durationMinutes = runtimeMinutes,
             posterUrl = posterUrl.takeIf { it.isNotBlank() },
+            backdropUrl = backdropUrl.takeIf { it.isNotBlank() },
             genres = genres,
+            summary = overview.takeIf { it.isNotBlank() },
+            language = originalLanguageName.ifBlank { originalLanguageCode }.takeIf { it.isNotBlank() },
+            country = productionCountries.joinToString(", ").takeIf { it.isNotBlank() },
+            detailPath = detailPath.takeIf { it.isNotBlank() },
             canonicalId = canonicalId.takeIf { it.isNotBlank() } ?: mediaKey,
-            releaseDate = releaseDate.takeIf { it.isNotBlank() }
+            releaseDate = releaseDate.takeIf { it.isNotBlank() },
+            isPlayableHint = available && !streamStatus.equals("UNAVAILABLE", ignoreCase = true)
         )
     }
 
@@ -1050,20 +1089,40 @@ data class HomepageRailItemV3Dto(
             val ratingVal = if (obj.has("imdbRating") && !obj.isNull("imdbRating")) {
                 obj.optDouble("imdbRating", Double.NaN).takeIf { !it.isNaN() && it >= 0.0 }
             } else null
+            val yearVal = if (obj.has("releaseYear") && !obj.isNull("releaseYear")) {
+                obj.optInt("releaseYear", -1).takeIf { it > 1800 }
+            } else null
+            val runtimeVal = if (obj.has("runtimeMinutes") && !obj.isNull("runtimeMinutes")) {
+                obj.optInt("runtimeMinutes", -1).takeIf { it > 0 }
+            } else null
             return HomepageRailItemV3Dto(
                 mediaKey = mk,
                 canonicalId = obj.optString("canonicalId", ""),
                 titleId = obj.optString("titleId", ""),
+                providerId = obj.optString("providerId", ""),
+                providerItemId = obj.optString("providerItemId", ""),
+                detailPath = obj.optString("detailPath", ""),
                 kind = obj.optString("kind", "movie"),
                 title = obj.optString("title", ""),
                 posterUrl = obj.optString("posterUrl", ""),
+                backdropUrl = obj.optString("backdropUrl", ""),
                 releaseDate = obj.optString("releaseDate", ""),
+                releaseYear = yearVal,
+                runtimeMinutes = runtimeVal,
+                overview = obj.optString("overview", ""),
                 genres = parseStrArr(obj.optJSONArray("genres")),
+                originalLanguageCode = obj.optString("originalLanguageCode", ""),
+                originalLanguageName = obj.optString("originalLanguageName", ""),
+                productionCountries = parseStrArr(obj.optJSONArray("productionCountries")),
+                cinemaIndustryClusters = parseStrArr(obj.optJSONArray("cinemaIndustryClusters")),
                 imdbRating = ratingVal,
                 confidence = obj.optDouble("confidence", 0.6).coerceIn(0.0, 1.0),
                 recommendationId = obj.optString("recommendationId", ""),
                 reason = obj.optString("reason", ""),
-                matchedThemes = parseStrArr(obj.optJSONArray("matchedThemes"))
+                matchedThemes = parseStrArr(obj.optJSONArray("matchedThemes")),
+                matchedDimensions = parseStrArr(obj.optJSONArray("matchedDimensions")),
+                available = obj.optBoolean("available", true),
+                streamStatus = obj.optString("streamStatus", "UNKNOWN")
             )
         }
     }

@@ -363,6 +363,14 @@ interface MoviesRepository {
     ) = Unit
 
     suspend fun logPlaybackStarted(item: MovieTitleSummary) = Unit
+    suspend fun logPlaybackStarted(
+        item: MovieTitleSummary,
+        audioTrackLanguage: String? = null,
+        subtitleLanguage: String? = null,
+        isDub: Boolean? = null,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ) = logPlaybackStarted(item)
     suspend fun logEarlyPlaybackExit(item: MovieTitleSummary) = Unit
 
     // Signal-policy overloads so Assistant actions can avoid polluting EI signals

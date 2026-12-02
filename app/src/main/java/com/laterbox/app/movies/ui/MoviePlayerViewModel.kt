@@ -767,8 +767,10 @@ class MoviePlayerViewModel(
             )
         }
         val state = _uiState.value
-        val providerId = state.summary?.providerId ?: activeProviderId
-        val titleId = state.summary?.id ?: state.activeTitleId
+        val summary = state.summary
+        val providerId = summary?.providerId ?: activeProviderId
+        val titleId = summary?.id ?: state.activeTitleId
+        val subLang = track?.languageCode?.takeIf { it.isNotBlank() } ?: track?.language ?: "off"
         if (providerId.isNotBlank() && titleId.isNotBlank()) {
             viewModelScope.launch {
                 moviesRepository.saveSeriesSubtitlePreference(
@@ -778,6 +780,17 @@ class MoviePlayerViewModel(
                     label = track?.label,
                     disabled = track == null
                 )
+                if (summary != null) {
+                    intelligenceSignalLogger?.logPlaybackMilestoneLocal(
+                        summary = summary,
+                        signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_RESUMED,
+                        positionMs = currentPositionMs.coerceAtLeast(0L),
+                        seasonNumber = state.seasonNumber,
+                        episodeNumber = state.episodeNumber,
+                        subtitleLanguage = subLang,
+                        audioTrackLanguage = state.preferredAudioLanguage?.takeIf { it.isNotBlank() }
+                    )
+                }
             }
         }
     }
@@ -833,6 +846,18 @@ class MoviePlayerViewModel(
                 language = dub.language,
                 label = dub.label
             )
+            currentState.summary?.let { currentSummary ->
+                intelligenceSignalLogger?.logPlaybackMilestoneLocal(
+                    summary = currentSummary,
+                    signalType = com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_STARTED,
+                    positionMs = preservedPosMs,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    audioTrackLanguage = dub.language.takeIf { it.isNotBlank() } ?: dub.label,
+                    subtitleLanguage = previousSubCode,
+                    isDub = true
+                )
+            }
             val dubDetails = moviesRepository.getDetails(providerId, targetId, forceRefresh = false).getOrNull()
             moviesRepository.resolvePlayback(providerId, targetId, seasonNumber, episodeNumber).fold(
                 onSuccess = { resolution ->
@@ -1108,7 +1133,27 @@ class MoviePlayerViewModel(
 
         viewModelScope.launch {
             if (clamped >= 3_000L && loggedStartKeys.add(summary.stableMediaKey)) {
-                runCatching { moviesRepository.logPlaybackStarted(summary) }
+                val activeAudioLang = state.preferredAudioLanguage?.takeIf { it.isNotBlank() }
+                    ?: state.fallbackDubLabel?.takeIf { it.isNotBlank() }
+                    ?: summary.language?.takeIf { it.isNotBlank() }
+                val activeSubLang = state.selectedSubtitleTrack?.let { sub ->
+                    sub.languageCode.takeIf { it.isNotBlank() } ?: sub.language.takeIf { it.isNotBlank() }
+                }
+                val isDubActive = state.fallbackDubLabel != null || (
+                    !state.preferredAudioLanguage.isNullOrBlank() &&
+                        !summary.language.isNullOrBlank() &&
+                        !state.preferredAudioLanguage.equals(summary.language, ignoreCase = true)
+                    )
+                runCatching {
+                    moviesRepository.logPlaybackStarted(
+                        item = summary,
+                        audioTrackLanguage = activeAudioLang,
+                        subtitleLanguage = activeSubLang,
+                        isDub = isDubActive,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber
+                    )
+                }
             }
             val telemetryRepo = moviesRepository as? com.laterbox.app.movies.domain.repository.WatchProgressTelemetryRepository
             if (telemetryRepo != null) {

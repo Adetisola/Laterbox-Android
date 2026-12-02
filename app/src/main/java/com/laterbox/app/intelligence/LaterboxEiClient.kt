@@ -156,6 +156,26 @@ class LaterboxEiClient(
         }
     }
 
+    suspend fun resolveCatalogBatchV3(keys: List<String>): Result<Map<String, HomepageRailItemV3Dto>> {
+        val clean = keys.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
+        if (clean.isEmpty()) return Result.success(emptyMap())
+        val body = JSONObject().apply {
+            put("keys", JSONArray(clean))
+        }
+        return postJson("ei/v3/catalog/resolve", body) { obj ->
+            val itemsObj = obj.optJSONObject("items") ?: return@postJson emptyMap()
+            buildMap {
+                val iter = itemsObj.keys()
+                while (iter.hasNext()) {
+                    val k = iter.next()
+                    itemsObj.optJSONObject(k)?.let { HomepageRailItemV3Dto.fromJson(it) }?.let { dto ->
+                        put(k, dto)
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun analyzeMedia(
         items: List<JSONObject>,
         forceRefresh: Boolean = false,
@@ -337,6 +357,11 @@ class LaterboxEiClient(
 
     suspend fun deleteAccountData(): Result<Boolean> {
         val v3Res = deleteAccountDataV3()
+        val v3Err = v3Res.exceptionOrNull()
+        val isV3Missing = v3Err is EiClientHttpException && (v3Err.statusCode == 404 || v3Err.statusCode == 410)
+        if (v3Res.isFailure && !isV3Missing) {
+            return v3Res
+        }
         val v2Res = executeJsonRequest(
             method = "DELETE",
             path = "ei/v2/account/data",

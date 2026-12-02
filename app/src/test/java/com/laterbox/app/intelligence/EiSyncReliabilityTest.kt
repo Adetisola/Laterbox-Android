@@ -806,11 +806,29 @@ class EiSyncReliabilityTest {
         assertTrue(guestBgRes.isFailure)
 
         signIn("uid-signal-test")
+        // Guest signal must stay isolated from the newly signed-in account scope
+        val emptySignedInRes = newCoordinator().syncPendingSignalsNow()
+        assertTrue(emptySignedInRes.isSuccess)
+        assertEquals(0, emptySignedInRes.getOrNull())
+
+        iDao.insertSignal(
+            IntelligenceSignalEntity(
+                eventId = "sig-fail-signed-in",
+                accountScope = "account:uid-signal-test",
+                signalType = "TITLE_LIKE",
+                surfaceScope = "MOVIES",
+                targetKey = "moviebox:m_998",
+                topicsCsv = "genre:drama",
+                isMediaCue = true,
+                strength = 1.0,
+                createdAtMs = 5_100L
+            )
+        )
         val signedInBgRes = newCoordinator().runBackgroundSync()
         assertTrue(signedInBgRes.isFailure)
         val signedInNowRes = newCoordinator().syncSignedInAccountNow()
         assertTrue(signedInNowRes.isFailure)
-        assertEquals(1, iDao.getPendingSignalsForSync(limit = 10).size)
+        assertEquals(1, iDao.getPendingSignalsForSyncByScope("account:uid-signal-test", limit = 10).size)
     }
 
     @Test

@@ -248,7 +248,7 @@ fun SettingsScreen(
                 onResetAnalyticsInstallId = onResetAnalyticsInstallId,
                 preferences = preferences,
                 onCloudPersonalizationConsentChange = onCloudPersonalizationConsentChange,
-                onDeleteCloudPersonalizationData = { showDeleteCloudConfirm = true },
+                onDeleteCloudPersonalizationData = onDeleteCloudData,
                 isDeletingCloudData = isAccountBusy,
             )
 
