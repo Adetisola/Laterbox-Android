@@ -487,4 +487,19 @@ class WatchCompletionAndBywEligibilityTest {
             OfflineMediaAvailability(OfflineAvailabilityStatus.SERIES_PARTIAL, readyEpisodeCount = 3, totalEpisodeCount = 8).badgeText()
         )
     }
+
+    @Test
+    fun observeCompletedTitleKeys_reactsToMarkWatchedAndMarkUnwatched() = runBlocking {
+        val movie = MovieTitleSummary("m_sync", "moviebox", MediaKind.MOVIE, "Arrival")
+        assertFalse(movie.compositeId in repo.observeCompletedTitleKeys().first())
+
+        repo.markWatched(movie, durationMs = 6_000_000L)
+        val afterMark = repo.observeCompletedTitleKeys().first()
+        assertTrue(movie.compositeId in afterMark || movie.stableMediaKey in afterMark)
+
+        repo.markUnwatched(movie.providerId, movie.id)
+        val afterUnmark = repo.observeCompletedTitleKeys().first()
+        assertFalse(movie.compositeId in afterUnmark)
+        assertFalse(movie.stableMediaKey in afterUnmark)
+    }
 }

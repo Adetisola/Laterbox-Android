@@ -230,6 +230,7 @@ fun MovieDetailScreen(
     onSetTitleReaction: (com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = {},
     onSetRelatedTitleReaction: (MovieTitleSummary, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
     onMarkRelatedWatched: (MovieTitleSummary) -> Unit = {},
+    onMarkRelatedUnwatched: (MovieTitleSummary) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -1851,7 +1852,9 @@ fun MovieDetailScreen(
                                                 ?: rel.canonicalId?.let { uiState.titleReactions[it] }
                                                 ?: uiState.titleReactions[rel.compositeId],
                                             onSetTitleReaction = onSetRelatedTitleReaction,
+                                            isWatched = uiState.isTitleCompleted(rel),
                                             onMarkWatched = onMarkRelatedWatched,
+                                            onMarkUnwatched = onMarkRelatedUnwatched,
                                             onClick = { onOpenRelated(rel.providerId, rel.id) }
                                         )
                                     }

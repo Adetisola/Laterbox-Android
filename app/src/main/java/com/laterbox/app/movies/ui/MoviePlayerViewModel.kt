@@ -334,7 +334,12 @@ class MoviePlayerViewModel(
                             errorMessage = null
                         )
                     }
-                    if (summary.imdbId.isNullOrBlank() || details == null) {
+                    val isMovieBoxKnownUnavailable = providerId == "moviebox" &&
+                        moviesRepository.movieBoxAvailability.value.status ==
+                        com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE
+                    val shouldRefreshMissingMetadata = (summary.imdbId.isNullOrBlank() || details == null) &&
+                        !(defaultSource?.isOfflineLocal == true && isMovieBoxKnownUnavailable)
+                    if (shouldRefreshMissingMetadata) {
                         viewModelScope.launch {
                             val refreshed = runCatching {
                                 moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()

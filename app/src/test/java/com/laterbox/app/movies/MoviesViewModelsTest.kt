@@ -776,7 +776,9 @@ class MoviesViewModelsTest {
         val prefs = createIsolatedPrefs(context)
         val repo = FakeMoviesRepository()
         val vm = MoviesHomeViewModel(repo, prefs)
-        val initial = vm.uiState.first { !it.isLoading }
+        val initial = vm.uiState.first {
+            !it.isLoading && it.topRatedRail.isNotEmpty() && it.recentlyAddedRail.isNotEmpty()
+        }
 
         assertTrue(initial.topRatedRail.isNotEmpty())
         assertTrue(initial.recentlyAddedRail.isNotEmpty())

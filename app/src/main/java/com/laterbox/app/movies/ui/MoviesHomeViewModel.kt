@@ -165,6 +165,7 @@ data class MoviesHomeUiState(
     val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
     val offlineMatches: List<OfflineMediaMatch> = emptyList(),
     val hiddenMediaKeys: Set<String> = emptySet(),
+    val completedTitleIds: Set<String> = emptySet(),
     val availableLanguages: List<String> = listOf("All"),
     val selectedLanguage: String = "All",
     val selectedYear: String = "All",
@@ -179,6 +180,11 @@ data class MoviesHomeUiState(
         titleReactions[item.stableMediaKey]
             ?: item.canonicalId?.let { titleReactions[it] }
             ?: titleReactions[item.compositeId]
+
+    fun isTitleCompleted(item: MovieTitleSummary): Boolean =
+        item.stableMediaKey in completedTitleIds ||
+            item.compositeId in completedTitleIds ||
+            (!item.canonicalId.isNullOrBlank() && item.canonicalId in completedTitleIds)
 
     fun reactionForHistory(entry: WatchHistoryItem): com.laterbox.app.data.local.entity.TitleReaction? =
         titleReactions[entry.stableMediaKey]
@@ -757,6 +763,11 @@ class MoviesHomeViewModel(
             }
         }
         viewModelScope.launch {
+            moviesRepository.observeCompletedTitleKeys().collect { completed ->
+                _uiState.update { it.copy(completedTitleIds = completed) }
+            }
+        }
+        viewModelScope.launch {
             moviesRepository.observeHiddenHistory(100).collect { hiddenList ->
                 val keys = if (hiddenList.isEmpty()) emptySet() else withContext(computeDispatcher) {
                     hiddenList.flatMapTo(LinkedHashSet()) {
@@ -1109,7 +1120,7 @@ class MoviesHomeViewModel(
                             overlay = cachedOverlay
                         ).copy(
                             isLoading = false,
-                            isRefreshing = false,
+                            isRefreshing = cachedSnapshot.isStale && cachedOverlay == null,
                             isHeroCarouselLoading = false,
                             isCatalogueRowsLoading = false,
                             feed = cachedSnapshot.feed,
@@ -1195,9 +1206,12 @@ class MoviesHomeViewModel(
                     }
 
                     // Bounded initial settle for initial cold-start; explicit pull-to-refresh awaits
-                    // repository/HTTP timeouts cleanly without virtual-clock premature cancellation.
-                    suspend fun kotlinx.coroutines.CoroutineScope.resolveSettled():
-                        Triple<List<MovieTitleSummary>, ComputedDiscoveryBundle, com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay?> {
+                    // repository/HTTP timeouts cleanly. Use Dispatchers.IO for bounded waits so
+                    // TestCoroutineScheduler virtual clock never cancels in-flight OkHttp calls prematurely,
+                    // and isolate topRated from newest so a topRated failure/delay never blocks newest.
+                    suspend fun kotlinx.coroutines.CoroutineScope.resolveSettled(
+                        boundedRailTimeoutMs: Long?
+                    ): Triple<List<MovieTitleSummary>, ComputedDiscoveryBundle, com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay?> {
                         val topRatedDeferred = async(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
                             runCatching {
                                 moviesRepository.getCatalogue(
@@ -1218,10 +1232,22 @@ class MoviesHomeViewModel(
                                 ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
                             }.getOrDefault(emptyList())
                         }
-                        val topRated = topRatedDeferred.await()
-                        val newest = newestDeferred.await()
+                        val newest = if (boundedRailTimeoutMs != null) {
+                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                kotlinx.coroutines.withTimeoutOrNull(boundedRailTimeoutMs) { newestDeferred.await() }
+                            }.orEmpty()
+                        } else {
+                            newestDeferred.await()
+                        }
                         if (newest.isNotEmpty()) {
                             latestNewestPool = newest
+                        }
+                        val topRated = if (boundedRailTimeoutMs != null) {
+                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                kotlinx.coroutines.withTimeoutOrNull(boundedRailTimeoutMs) { topRatedDeferred.await() }
+                            }.orEmpty()
+                        } else {
+                            topRatedDeferred.await()
                         }
                         val settledState = _uiState.value.copy(
                             feed = feed,
@@ -1256,9 +1282,13 @@ class MoviesHomeViewModel(
                     }
 
                     val settled = if (wasExplicitRefresh) {
-                        kotlinx.coroutines.coroutineScope { resolveSettled() }
+                        kotlinx.coroutines.coroutineScope { resolveSettled(boundedRailTimeoutMs = null) }
                     } else {
-                        kotlinx.coroutines.withTimeoutOrNull(1_200L) { resolveSettled() }
+                        withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            kotlinx.coroutines.withTimeoutOrNull(1_800L) {
+                                resolveSettled(boundedRailTimeoutMs = 900L)
+                            }
+                        }
                     }
                     ensureActive()
                     if (myLoadGen != loadGeneration.get()) return@launch
@@ -2157,6 +2187,13 @@ class MoviesHomeViewModel(
                     message = "Couldn't mark ${item.title} as watched."
                 )
             }
+        }
+    }
+
+    fun markUnwatched(item: MovieTitleSummary) {
+        viewModelScope.launch {
+            moviesRepository.markUnwatched(item.providerId, item.id)
+            _uiState.update { it.copy(actionFeedbackMessage = "Marked ${item.title} as unwatched") }
         }
     }
 

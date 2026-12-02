@@ -2724,6 +2724,15 @@ class MoviesRepositoryImpl(
         runCatching { intelligenceDao?.clearAllCachedRecommendations() }
     }
 
+    override fun observeCompletedTitleKeys(): Flow<Set<String>> =
+        moviesDao.observeViewingHistory(500)
+            .map {
+                com.laterbox.app.movies.domain.engine.WatchCompletionEligibilityResolver
+                    .resolveEligibleCompletedTitleKeys(moviesDao = moviesDao, limit = 500)
+            }
+            .distinctUntilChanged()
+            .flowOn(ioDispatcher)
+
     override suspend fun getEligibleCompletedTitleKeys(): Set<String> = withContext(ioDispatcher) {
         com.laterbox.app.movies.domain.engine.WatchCompletionEligibilityResolver
             .resolveEligibleCompletedTitleKeys(moviesDao = moviesDao, limit = 500)

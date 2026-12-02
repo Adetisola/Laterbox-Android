@@ -57,6 +57,7 @@ data class MoviesCatalogueUiState(
     val watchlistIds: Set<String> = emptySet(),
     val collections: List<Collection> = emptyList(),
     val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
+    val completedTitleIds: Set<String> = emptySet(),
     val actionFeedbackMessage: String? = null,
     val actionErrorMessage: String? = null,
     val activeProviderNotice: String? = null,
@@ -66,6 +67,11 @@ data class MoviesCatalogueUiState(
         titleReactions[item.stableMediaKey]
             ?: item.canonicalId?.let { titleReactions[it] }
             ?: titleReactions[item.compositeId]
+
+    fun isTitleCompleted(item: MovieTitleSummary): Boolean =
+        item.stableMediaKey in completedTitleIds ||
+            item.compositeId in completedTitleIds ||
+            (!item.canonicalId.isNullOrBlank() && item.canonicalId in completedTitleIds)
 
     companion object {
         val DEFAULT_GENRES = MovieBoxProvider.DEFAULT_GENRES
@@ -144,6 +150,11 @@ class MoviesCatalogueViewModel(
         viewModelScope.launch {
             moviesRepository.observeOfflineAvailability().collect { matches ->
                 _uiState.update { it.copy(offlineMatches = matches) }
+            }
+        }
+        viewModelScope.launch {
+            moviesRepository.observeCompletedTitleKeys().collect { completed ->
+                _uiState.update { it.copy(completedTitleIds = completed) }
             }
         }
         viewModelScope.launch {
@@ -680,6 +691,13 @@ class MoviesCatalogueViewModel(
                     message = "Couldn't mark ${item.title} as watched."
                 )
             }
+        }
+    }
+
+    fun markUnwatched(item: MovieTitleSummary) {
+        viewModelScope.launch {
+            moviesRepository.markUnwatched(item.providerId, item.id)
+            _uiState.update { it.copy(actionFeedbackMessage = "Marked ${item.title} as unwatched") }
         }
     }
 

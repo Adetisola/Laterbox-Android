@@ -262,7 +262,11 @@ class MoviesFeedPerformanceTest {
                     override fun <T : ViewModel> create(modelClass: Class<T>): T = vm as T
                 }
             )["test_vm", MoviesHomeViewModel::class.java]
-            vm.uiState.first { it.feed != null && !it.isLoading }
+            vm.uiState.first {
+                it.feed != null &&
+                    !it.isLoading &&
+                    it.homepageLayoutState == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED
+            }
             advanceUntilIdle()
 
             val baselineDispatches = countingDispatcher.dispatchCount.get()

@@ -77,6 +77,7 @@ data class MovieDetailUiState(
     val seriesPreferences: SeriesPreferences? = null,
     val hiddenMediaKeys: Set<String> = emptySet(),
     val rankedRelatedTitles: List<MovieTitleSummary> = emptyList(),
+    val completedTitleIds: Set<String> = emptySet(),
     val titleReaction: com.laterbox.app.data.local.entity.TitleReaction? = null,
     val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
     val episodeDownloads: Map<Pair<Int, Int>, EpisodeDownloadUiState> = emptyMap(),
@@ -87,7 +88,12 @@ data class MovieDetailUiState(
     val movieBoxAvailability: MovieBoxAvailabilityState = MovieBoxAvailabilityState(),
     val bulkDownloadPreflight: com.laterbox.app.media.data.download.BulkDownloadPreflight? = null,
     val activeDownloadBatches: List<com.laterbox.app.media.data.download.BulkDownloadBatchProgress> = emptyList()
-)
+) {
+    fun isTitleCompleted(item: MovieTitleSummary): Boolean =
+        item.stableMediaKey in completedTitleIds ||
+            item.compositeId in completedTitleIds ||
+            (!item.canonicalId.isNullOrBlank() && item.canonicalId in completedTitleIds)
+}
 
 enum class EpisodeDownloadStatus {
     IDLE,
@@ -198,6 +204,11 @@ class MovieDetailViewModel(
             moviesRepository.observeOfflineAvailability().collect { matches ->
                 _uiState.update { it.copy(offlineMatches = matches) }
                 recomputeEpisodeDownloadStates()
+            }
+        }
+        viewModelScope.launch {
+            moviesRepository.observeCompletedTitleKeys().collect { completed ->
+                _uiState.update { it.copy(completedTitleIds = completed) }
             }
         }
         viewModelScope.launch {
@@ -742,6 +753,13 @@ class MovieDetailViewModel(
                     message = "Couldn't mark ${item.title} as watched."
                 )
             }
+        }
+    }
+
+    fun markRelatedUnwatched(item: MovieTitleSummary) {
+        viewModelScope.launch {
+            moviesRepository.markUnwatched(item.providerId, item.id)
+            _uiState.update { it.copy(actionFeedbackMessage = "Marked ${item.title} as unwatched") }
         }
     }
 

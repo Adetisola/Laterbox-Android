@@ -66,6 +66,8 @@ fun MoviesWatchlistScreen(
     onOpenDetail: (providerId: String, titleId: String) -> Unit,
     onToggleWatchlist: (MovieTitleSummary) -> Unit,
     onMarkWatched: (MovieTitleSummary) -> Unit = {},
+    onMarkUnwatched: (MovieTitleSummary) -> Unit = {},
+    completedTitleIds: Set<String> = emptySet(),
     onHideTitle: (MovieTitleSummary) -> Unit = {},
     onAddToCollection: (MovieTitleSummary, Long) -> Unit = { _, _ -> },
     onCreateAndAddToCollection: (MovieTitleSummary, String) -> Unit = { _, _ -> },
@@ -260,9 +262,13 @@ fun MoviesWatchlistScreen(
                             modifier = Modifier.fillMaxWidth(),
                             offlineAvailability = offlineAvail,
                             isInWatchlist = true,
+                            isWatched = item.stableMediaKey in completedTitleIds ||
+                                item.compositeId in completedTitleIds ||
+                                (!item.canonicalId.isNullOrBlank() && item.canonicalId in completedTitleIds),
                             onToggleWatchlist = onToggleWatchlist,
                             onAddToCollection = { collectionPickerTarget = it },
                             onMarkWatched = onMarkWatched,
+                            onMarkUnwatched = onMarkUnwatched,
                             onHideTitle = onHideTitle,
                             onShareTitle = { com.laterbox.app.media.share.LaterboxShareHelper.shareTitle(watchlistContext, it) },
                             titleReaction = titleReactions[item.stableMediaKey]

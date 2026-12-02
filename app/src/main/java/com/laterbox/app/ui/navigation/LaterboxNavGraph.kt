@@ -1474,6 +1474,7 @@ fun LaterboxApp(
                                 onSelectRuntimeBucket = moviesHomeViewModel::selectRuntimeBucket,
                                 onRerollSurprise = moviesHomeViewModel::rerollSurpriseMe,
                                 onMarkWatched = moviesHomeViewModel::markWatched,
+                                onMarkUnwatched = moviesHomeViewModel::markUnwatched,
                                 onHideTitle = moviesHomeViewModel::hideTitle,
                                 onAddToCollection = moviesHomeViewModel::addToCollection,
                                 onCreateAndAddToCollection = moviesHomeViewModel::createAndAddToCollection,
@@ -1586,6 +1587,8 @@ fun LaterboxApp(
                                 },
                                 onToggleWatchlist = moviesHomeViewModel::toggleWatchlist,
                                 onMarkWatched = moviesHomeViewModel::markWatched,
+                                onMarkUnwatched = moviesHomeViewModel::markUnwatched,
+                                completedTitleIds = watchlistUiState.completedTitleIds,
                                 onHideTitle = moviesHomeViewModel::hideTitle,
                                 onAddToCollection = moviesHomeViewModel::addToCollection,
                                 onCreateAndAddToCollection = moviesHomeViewModel::createAndAddToCollection,
@@ -1706,6 +1709,7 @@ fun LaterboxApp(
                                 onSelectRuntimeBucket = moviesCatalogueViewModel::selectRuntimeBucket,
                                 onToggleWatchlist = moviesCatalogueViewModel::toggleWatchlist,
                                 onMarkWatched = moviesCatalogueViewModel::markWatched,
+                                onMarkUnwatched = moviesCatalogueViewModel::markUnwatched,
                                 onHideTitle = moviesCatalogueViewModel::hideTitle,
                                 onAddToCollection = moviesCatalogueViewModel::addToCollection,
                                 onCreateAndAddToCollection = moviesCatalogueViewModel::createAndAddToCollection,
@@ -1844,7 +1848,8 @@ fun LaterboxApp(
                                 onDismissEpisodeResolutionPicker = movieDetailViewModel::dismissEpisodeResolutionPicker,
                                 onSetTitleReaction = movieDetailViewModel::setTitleReaction,
                                 onSetRelatedTitleReaction = movieDetailViewModel::setRelatedTitleReaction,
-                                onMarkRelatedWatched = movieDetailViewModel::markRelatedWatched
+                                onMarkRelatedWatched = movieDetailViewModel::markRelatedWatched,
+                                onMarkRelatedUnwatched = movieDetailViewModel::markRelatedUnwatched
                             )
                         }
 
