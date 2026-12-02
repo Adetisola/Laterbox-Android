@@ -193,6 +193,9 @@ data class UserPreferences(
     val moviesVolumeGestureEnabled: Boolean = true,
     val moviesAutoplayNextEpisode: Boolean = true,
     val moviesAutoplayCountdownSeconds: Int = 10,
+    val moviesShowSkipButtons: Boolean = true,
+    val moviesAutoSkipIntro: Boolean = false,
+    val moviesAutoSkipCredits: Boolean = false,
     val moviesDefaultQualityHeight: Int = 720,
     val moviesTrailerMuted: Boolean = false,
     val moviesAmbientModeEnabled: Boolean = false,
@@ -389,6 +392,9 @@ class UserPreferencesRepository(
         val MOVIES_VOLUME_GESTURE_ENABLED = booleanPreferencesKey("movies_volume_gesture_enabled")
         val MOVIES_AUTOPLAY_NEXT_EPISODE = booleanPreferencesKey("movies_autoplay_next_episode")
         val MOVIES_AUTOPLAY_COUNTDOWN_SECONDS = intPreferencesKey("movies_autoplay_countdown_seconds")
+        val MOVIES_SHOW_SKIP_BUTTONS = booleanPreferencesKey("movies_show_skip_buttons")
+        val MOVIES_AUTO_SKIP_INTRO = booleanPreferencesKey("movies_auto_skip_intro")
+        val MOVIES_AUTO_SKIP_CREDITS = booleanPreferencesKey("movies_auto_skip_credits")
         val MOVIES_DEFAULT_QUALITY_HEIGHT = intPreferencesKey("movies_default_quality_height")
         val MOVIES_TRAILER_MUTED = booleanPreferencesKey("movies_trailer_muted")
         val MOVIES_AMBIENT_MODE_ENABLED = booleanPreferencesKey("movies_ambient_mode_enabled")
@@ -627,6 +633,9 @@ class UserPreferencesRepository(
             moviesVolumeGestureEnabled = preferences[PreferencesKeys.MOVIES_VOLUME_GESTURE_ENABLED] ?: true,
             moviesAutoplayNextEpisode = preferences[PreferencesKeys.MOVIES_AUTOPLAY_NEXT_EPISODE] ?: true,
             moviesAutoplayCountdownSeconds = (preferences[PreferencesKeys.MOVIES_AUTOPLAY_COUNTDOWN_SECONDS] ?: 10).coerceIn(3, 30),
+            moviesShowSkipButtons = preferences[PreferencesKeys.MOVIES_SHOW_SKIP_BUTTONS] ?: true,
+            moviesAutoSkipIntro = preferences[PreferencesKeys.MOVIES_AUTO_SKIP_INTRO] ?: false,
+            moviesAutoSkipCredits = preferences[PreferencesKeys.MOVIES_AUTO_SKIP_CREDITS] ?: false,
             moviesDefaultQualityHeight = (preferences[PreferencesKeys.MOVIES_DEFAULT_QUALITY_HEIGHT] ?: 720).coerceIn(240, 2160),
             moviesTrailerMuted = preferences[PreferencesKeys.MOVIES_TRAILER_MUTED] ?: false,
             moviesAmbientModeEnabled = preferences[PreferencesKeys.MOVIES_AMBIENT_MODE_ENABLED] ?: false,
@@ -1201,6 +1210,24 @@ class UserPreferencesRepository(
     suspend fun setMoviesAutoplayNextEpisode(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.MOVIES_AUTOPLAY_NEXT_EPISODE] = enabled
+        }
+    }
+
+    suspend fun setMoviesShowSkipButtons(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MOVIES_SHOW_SKIP_BUTTONS] = enabled
+        }
+    }
+
+    suspend fun setMoviesAutoSkipIntro(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MOVIES_AUTO_SKIP_INTRO] = enabled
+        }
+    }
+
+    suspend fun setMoviesAutoSkipCredits(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MOVIES_AUTO_SKIP_CREDITS] = enabled
         }
     }
 

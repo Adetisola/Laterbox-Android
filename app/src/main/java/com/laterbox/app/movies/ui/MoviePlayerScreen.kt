@@ -186,8 +186,11 @@ fun MoviePlayerScreen(
     onSaveProgressWithState: ((positionMs: Long, durationMs: Long, expectedEpisodeKey: String, isPlaybackEnded: Boolean, isGenuineTick: Boolean) -> Unit)? = null,
     onFetchSegmentsIfNeeded: (durationMs: Long) -> Unit = {},
     onLogPlaybackMilestone: ((type: com.laterbox.app.intelligence.model.ExperienceSignalType, positionMs: Long, durationMs: Long) -> Unit)? = null,
+    onLogSegmentSkipped: ((segmentType: String, fromPositionMs: Long, toPositionMs: Long, autoSkipped: Boolean) -> Unit)? = null,
     onTryEnterPipOnBack: () -> Boolean = { false },
     introSkipEnabled: Boolean = true,
+    introDbEnabled: Boolean = true,
+    skipDbEnabled: Boolean = true,
     modifier: Modifier = Modifier,
     @androidx.annotation.VisibleForTesting simulatePlaybackEndedForTest: Boolean = false
 ) {
@@ -319,13 +322,16 @@ fun MoviePlayerScreen(
                     onSaveProgressWithState = onSaveProgressWithState,
                     onFetchSegmentsIfNeeded = onFetchSegmentsIfNeeded,
                     onLogPlaybackMilestone = onLogPlaybackMilestone,
+                    onLogSegmentSkipped = onLogSegmentSkipped,
                     onOpenExternalUrl = onOpenExternalUrl,
                     onDownloadSource = onDownloadSource,
                     onDismissDownloadStatus = onDismissDownloadStatus,
                     onSubtitleStyleChange = onSubtitleStyleChange,
                     onToggleAmbientMode = onToggleAmbientMode,
                     onOpenRelatedTitle = onOpenRelatedTitle,
-                    introSkipEnabled = introSkipEnabled
+                    introSkipEnabled = introSkipEnabled,
+                    introDbEnabled = introDbEnabled,
+                    skipDbEnabled = skipDbEnabled
                 )
             }
         }
@@ -627,13 +633,16 @@ private fun ActiveVideoPlayerContent(
     onSaveProgressWithState: ((Long, Long, String, Boolean, Boolean) -> Unit)? = null,
     onFetchSegmentsIfNeeded: (Long) -> Unit = {},
     onLogPlaybackMilestone: ((com.laterbox.app.intelligence.model.ExperienceSignalType, Long, Long) -> Unit)? = null,
+    onLogSegmentSkipped: ((String, Long, Long, Boolean) -> Unit)? = null,
     onOpenExternalUrl: (String) -> Unit,
     onDownloadSource: (PlaybackSource) -> Unit,
     onDismissDownloadStatus: () -> Unit,
     onSubtitleStyleChange: (SubtitleStyleConfig) -> Unit,
     onToggleAmbientMode: (Boolean) -> Unit = {},
     onOpenRelatedTitle: (String, String) -> Unit,
-    introSkipEnabled: Boolean = true
+    introSkipEnabled: Boolean = true,
+    introDbEnabled: Boolean = true,
+    skipDbEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -1030,6 +1039,21 @@ private fun ActiveVideoPlayerContent(
         }
     }
 
+    val latestSegmentMarkers by rememberUpdatedState(segmentMarkers)
+    val latestPlaybackPreferences by rememberUpdatedState(playbackPreferences)
+    val latestIntroSkipEnabled by rememberUpdatedState(introSkipEnabled)
+    val latestIntroDbEnabled by rememberUpdatedState(introDbEnabled)
+    val latestSkipDbEnabled by rememberUpdatedState(skipDbEnabled)
+    val latestOnFetchSegmentsIfNeeded by rememberUpdatedState(onFetchSegmentsIfNeeded)
+    val latestOnLogSegmentSkipped by rememberUpdatedState(onLogSegmentSkipped)
+    val autoSkippedSegmentKeys = remember(playbackEpisodeKey) { mutableSetOf<String>() }
+
+    LaunchedEffect(playbackEpisodeKey, activeTitleId) {
+        if (!isLocalFile) {
+            onFetchSegmentsIfNeeded(0L)
+        }
+    }
+
     DisposableEffect(exoPlayer, audioBoostController, playbackEpisodeKey) {
         val snapshotEpisodeKey = playbackEpisodeKey
         val prepareStartedMs = System.currentTimeMillis()
@@ -1040,13 +1064,20 @@ private fun ActiveVideoPlayerContent(
             ?.analyticsTracker
         audioBoostController.bindToPlayer(exoPlayer)
         val listener = object : Player.Listener {
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                val resolvedDur = exoPlayer.duration.coerceAtLeast(0L)
+                if (!isLocalFile && resolvedDur > 0L) {
+                    latestOnFetchSegmentsIfNeeded(resolvedDur)
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 isPlaybackEnded = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_READY) {
                     val readyDur = exoPlayer.duration.coerceAtLeast(0L)
-                    if (!isLocalFile && readyDur > 0L) {
-                        onFetchSegmentsIfNeeded(readyDur)
+                    if (!isLocalFile) {
+                        latestOnFetchSegmentsIfNeeded(readyDur)
                     }
                     if (!hasTrackedFirstFrame) {
                         hasTrackedFirstFrame = true
@@ -1178,6 +1209,7 @@ private fun ActiveVideoPlayerContent(
         }
     }
 
+    val latestIsInPip by rememberUpdatedState(isInPip)
     // Periodic progress tracker & playback position updater (writes only to isolated clockState)
     LaunchedEffect(exoPlayer, playbackEpisodeKey, clockState) {
         val snapshotEpisodeKey = playbackEpisodeKey
@@ -1190,8 +1222,45 @@ private fun ActiveVideoPlayerContent(
             isPlaying = exoPlayer.isPlaying
             isPlaybackEnded = stateNow == Player.STATE_ENDED
             clockState.durationMs = dur
+            if (!isLocalFile && dur > 0L) {
+                latestOnFetchSegmentsIfNeeded(dur)
+            }
             if (!isSeeking && !isHorizontalScrubbing) {
                 clockState.positionMs = cur
+            }
+            if (!isLocalFile && exoPlayer.isPlaying && !isSeeking && !isHorizontalScrubbing && dur > 0L) {
+                val prefsNow = latestPlaybackPreferences
+                val autoTarget = com.laterbox.app.movies.domain.engine.SmartAutoplayController.evaluateAutoSeekTarget(
+                    positionMs = cur,
+                    durationMs = dur,
+                    segmentMarkers = latestSegmentMarkers,
+                    autoSkipEnabled = latestIntroSkipEnabled && (prefsNow.autoSkipIntro || prefsNow.autoSkipCredits),
+                    isLocked = isLocked,
+                    isInPip = latestIsInPip,
+                    hasError = playerErrorText != null,
+                    isScrubbing = isHorizontalScrubbing,
+                    autoSkipIntro = latestIntroSkipEnabled && prefsNow.autoSkipIntro,
+                    autoSkipCredits = latestIntroSkipEnabled && prefsNow.autoSkipCredits,
+                    introDbEnabled = latestIntroDbEnabled,
+                    skipDbEnabled = latestSkipDbEnabled
+                )
+                if (autoTarget != null) {
+                    val segKey = "$snapshotEpisodeKey:${autoTarget.segmentType.wireName}:${autoTarget.targetSeekMs}"
+                    if (autoSkippedSegmentKeys.add(segKey)) {
+                        val safeSeekTarget = autoTarget.targetSeekMs.coerceIn(0L, (dur - 500L).coerceAtLeast(0L))
+                        val wasPlaying = exoPlayer.playWhenReady || exoPlayer.isPlaying
+                        exoPlayer.seekTo(safeSeekTarget)
+                        if (wasPlaying) exoPlayer.playWhenReady = true
+                        clockState.positionMs = safeSeekTarget
+                        latestSaveEpisodeProgress(safeSeekTarget, dur, snapshotEpisodeKey)
+                        latestOnLogSegmentSkipped?.invoke(
+                            autoTarget.segmentType.wireName,
+                            cur,
+                            safeSeekTarget,
+                            true
+                        )
+                    }
+                }
             }
             tick++
             if (tick % 12 == 0 && exoPlayer.isPlaying) {
@@ -2279,6 +2348,9 @@ private fun ActiveVideoPlayerContent(
         // Metadata & timestamp-gated Skip Intro / Skip Recap / Skip Credits floating pills
         val activeSkipTarget by remember(
             introSkipEnabled,
+            introDbEnabled,
+            skipDbEnabled,
+            playbackPreferences.showSkipButtons,
             introWindow,
             recapWindow,
             segmentMarkers,
@@ -2303,7 +2375,10 @@ private fun ActiveVideoPlayerContent(
                     hasError = playerErrorText != null,
                     isScrubbing = isHorizontalScrubbing,
                     showNextEpisodeCard = showNextEpisodeCard,
-                    showMovieEndCard = showMovieEndCard
+                    showMovieEndCard = showMovieEndCard,
+                    showSkipButtons = playbackPreferences.showSkipButtons,
+                    introDbEnabled = introDbEnabled,
+                    skipDbEnabled = skipDbEnabled
                 )
             }
         }
@@ -2324,10 +2399,25 @@ private fun ActiveVideoPlayerContent(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            val target = skipTarget.targetSeekMs.coerceAtLeast(0L)
-                            val dur = exoPlayer.duration.coerceAtLeast(0L)
+                            val fromPos = exoPlayer.currentPosition.coerceAtLeast(clockState.positionMs).coerceAtLeast(0L)
+                            val dur = exoPlayer.duration.coerceAtLeast(clockState.durationMs).coerceAtLeast(0L)
+                            val rawTarget = skipTarget.targetSeekMs.coerceAtLeast(0L)
+                            val target = if (dur > 1_000L) rawTarget.coerceIn(0L, dur - 500L) else rawTarget
+                            val wasPlaying = exoPlayer.playWhenReady || exoPlayer.isPlaying
+                            autoSkippedSegmentKeys.add(
+                                "$playbackEpisodeKey:${skipTarget.segmentType.wireName}:${skipTarget.targetSeekMs}"
+                            )
                             exoPlayer.seekTo(target)
+                            if (wasPlaying) {
+                                exoPlayer.playWhenReady = true
+                            }
                             clockState.positionMs = target
+                            latestOnLogSegmentSkipped?.invoke(
+                                skipTarget.segmentType.wireName,
+                                fromPos,
+                                target,
+                                false
+                            )
                             onLogPlaybackMilestone?.invoke(
                                 com.laterbox.app.intelligence.model.ExperienceSignalType.PLAYBACK_SEEKED,
                                 target,

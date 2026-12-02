@@ -2054,6 +2054,9 @@ fun LaterboxApp(
                                 onVolumeGestureEnabledChange = settingsViewModel::setMoviesVolumeGestureEnabled,
                                 onAutoplayNextEpisodeChange = settingsViewModel::setMoviesAutoplayNextEpisode,
                                 onAutoplayCountdownSecondsChange = settingsViewModel::setMoviesAutoplayCountdownSeconds,
+                                onShowSkipButtonsChange = settingsViewModel::setMoviesShowSkipButtons,
+                                onAutoSkipIntroChange = settingsViewModel::setMoviesAutoSkipIntro,
+                                onAutoSkipCreditsChange = settingsViewModel::setMoviesAutoSkipCredits,
                                 onDefaultQualityHeightChange = settingsViewModel::setMoviesDefaultQualityHeight,
                                 onSubtitleStyleChange = settingsViewModel::setSubtitleStyleConfig,
                                 onOpenViewingHistory = {
@@ -2831,6 +2834,9 @@ fun LaterboxApp(
                         volumeGestureEnabled = preferences.moviesVolumeGestureEnabled,
                         autoplayNextEpisode = preferences.moviesAutoplayNextEpisode,
                         autoplayCountdownSeconds = preferences.moviesAutoplayCountdownSeconds,
+                        showSkipButtons = preferences.moviesShowSkipButtons,
+                        autoSkipIntro = preferences.moviesAutoSkipIntro,
+                        autoSkipCredits = preferences.moviesAutoSkipCredits,
                         defaultQualityHeight = preferences.moviesDefaultQualityHeight,
                         subtitleStyle = preferences.toSubtitleStyleConfig(),
                         ambientModeEnabled = preferences.moviesAmbientModeEnabled

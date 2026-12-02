@@ -783,6 +783,24 @@ class SettingsViewModel(
         }
     }
 
+    fun setMoviesShowSkipButtons(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setMoviesShowSkipButtons(enabled)
+        }
+    }
+
+    fun setMoviesAutoSkipIntro(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setMoviesAutoSkipIntro(enabled)
+        }
+    }
+
+    fun setMoviesAutoSkipCredits(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setMoviesAutoSkipCredits(enabled)
+        }
+    }
+
     fun setMoviesAutoplayCountdownSeconds(seconds: Int) {
         viewModelScope.launch {
             userPreferencesRepository.setMoviesAutoplayCountdownSeconds(seconds)

@@ -1912,9 +1912,13 @@ class MoviesRepositoryImpl(
             titleId = titleId,
             preferPlayable = true
         )
-        if (resolvedProviderId != MovieBoxProvider.PROVIDER_ID) return@withContext null
+        val targetIdForSegments = when {
+            resolvedProviderId == MovieBoxProvider.PROVIDER_ID -> resolvedTitleId
+            !imdbId.isNullOrBlank() -> "imdb:${imdbId.trim()}"
+            else -> return@withContext null
+        }
         movieBoxProvider?.fetchSegmentMarkers(
-            titleId = resolvedTitleId,
+            titleId = targetIdForSegments,
             seasonNumber = seasonNumber,
             episodeNumber = episodeNumber,
             durationMs = durationMs,

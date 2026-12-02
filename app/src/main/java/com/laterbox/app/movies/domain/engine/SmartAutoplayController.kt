@@ -30,21 +30,29 @@ object SmartAutoplayController {
         hasError: Boolean,
         isScrubbing: Boolean,
         showNextEpisodeCard: Boolean,
-        showMovieEndCard: Boolean
+        showMovieEndCard: Boolean,
+        showSkipButtons: Boolean = true,
+        introDbEnabled: Boolean = true,
+        skipDbEnabled: Boolean = true
     ): SkipPillTarget? {
-        if (!introSkipEnabled || isLocked || isInPip || hasError || isScrubbing || showNextEpisodeCard || showMovieEndCard) {
+        if (!introSkipEnabled || !showSkipButtons || isLocked || isInPip || hasError || isScrubbing || showMovieEndCard) {
             return null
         }
 
-        val introMarker = segmentMarkers?.introMarker
-        if (introMarker != null && introMarker.contains(positionMs)) {
-            return SkipPillTarget(
-                segmentType = SegmentType.INTRO,
-                label = "Skip Intro",
-                targetSeekMs = introMarker.endMs.coerceAtLeast(0L),
-                testTag = "player_skip_intro_button"
-            )
-        } else if (legacyIntro != null && positionMs in legacyIntro.startMs until legacyIntro.endMs) {
+        val introMarker = segmentMarkers?.introMarker?.takeIf {
+            isSegmentSourceAllowed(it.source, introDbEnabled, skipDbEnabled)
+        }
+        if (introMarker != null && introMarker.contains(positionMs) && !showNextEpisodeCard) {
+            val clampedEnd = if (durationMs > 2_000L) introMarker.endMs.coerceAtMost(durationMs - 1_500L) else introMarker.endMs
+            if (clampedEnd > positionMs + 1_000L) {
+                return SkipPillTarget(
+                    segmentType = SegmentType.INTRO,
+                    label = "Skip Intro",
+                    targetSeekMs = clampedEnd.coerceAtLeast(0L),
+                    testTag = "player_skip_intro_button"
+                )
+            }
+        } else if (segmentMarkers == null && !showNextEpisodeCard && legacyIntro != null && positionMs in legacyIntro.startMs until legacyIntro.endMs) {
             return SkipPillTarget(
                 segmentType = SegmentType.INTRO,
                 label = "Skip Intro",
@@ -53,15 +61,20 @@ object SmartAutoplayController {
             )
         }
 
-        val recapMarker = segmentMarkers?.recapMarker
-        if (recapMarker != null && recapMarker.contains(positionMs)) {
-            return SkipPillTarget(
-                segmentType = SegmentType.RECAP,
-                label = "Skip Recap",
-                targetSeekMs = recapMarker.endMs.coerceAtLeast(0L),
-                testTag = "player_skip_recap_button"
-            )
-        } else if (legacyRecap != null && positionMs in legacyRecap.startMs until legacyRecap.endMs) {
+        val recapMarker = segmentMarkers?.recapMarker?.takeIf {
+            isSegmentSourceAllowed(it.source, introDbEnabled, skipDbEnabled)
+        }
+        if (recapMarker != null && recapMarker.contains(positionMs) && !showNextEpisodeCard) {
+            val clampedEnd = if (durationMs > 2_000L) recapMarker.endMs.coerceAtMost(durationMs - 1_500L) else recapMarker.endMs
+            if (clampedEnd > positionMs + 1_000L) {
+                return SkipPillTarget(
+                    segmentType = SegmentType.RECAP,
+                    label = "Skip Recap",
+                    targetSeekMs = clampedEnd.coerceAtLeast(0L),
+                    testTag = "player_skip_recap_button"
+                )
+            }
+        } else if (segmentMarkers == null && !showNextEpisodeCard && legacyRecap != null && positionMs in legacyRecap.startMs until legacyRecap.endMs) {
             return SkipPillTarget(
                 segmentType = SegmentType.RECAP,
                 label = "Skip Recap",
@@ -70,8 +83,10 @@ object SmartAutoplayController {
             )
         }
 
-        val outroMarker = segmentMarkers?.outroMarker
-        if (outroMarker != null && outroMarker.contains(positionMs)) {
+        val outroMarker = segmentMarkers?.outroMarker?.takeIf {
+            isSegmentSourceAllowed(it.source, introDbEnabled, skipDbEnabled)
+        }
+        if (!showNextEpisodeCard && outroMarker != null && outroMarker.contains(positionMs)) {
             val postStart = findEarliestPostCreditsOrPreviewStart(segmentMarkers, afterMs = outroMarker.startMs)
             val targetMs = if (postStart != null && postStart < outroMarker.endMs) {
                 postStart
@@ -105,37 +120,86 @@ object SmartAutoplayController {
         isLocked: Boolean,
         isInPip: Boolean,
         hasError: Boolean,
-        isScrubbing: Boolean
+        isScrubbing: Boolean,
+        autoSkipIntro: Boolean = autoSkipEnabled,
+        autoSkipCredits: Boolean = false,
+        introDbEnabled: Boolean = true,
+        skipDbEnabled: Boolean = true
     ): SkipPillTarget? {
-        if (!autoSkipEnabled || durationMs <= 0L || isLocked || isInPip || hasError || isScrubbing) {
+        if ((!autoSkipIntro && !autoSkipCredits) || durationMs <= 0L || isLocked || isInPip || hasError || isScrubbing) {
             return null
         }
-        val intro = segmentMarkers?.autoSeekMarkerFor(SegmentType.INTRO)
-        if (isSafeForAutoSeek(intro, durationMs) && intro!!.contains(positionMs)) {
-            return SkipPillTarget(
-                segmentType = SegmentType.INTRO,
-                label = "Skip Intro",
-                targetSeekMs = intro.endMs.coerceAtMost(durationMs - 1_500L).coerceAtLeast(0L),
-                testTag = "player_skip_intro_button"
-            )
+        if (autoSkipIntro) {
+            val intro = segmentMarkers?.autoSeekMarkerFor(SegmentType.INTRO)?.takeIf {
+                isSegmentSourceAllowed(it.source, introDbEnabled, skipDbEnabled)
+            }
+            if (isSafeForAutoSeek(intro, durationMs) && intro!!.contains(positionMs)) {
+                val target = intro.endMs.coerceAtMost((durationMs - 1_500L).coerceAtLeast(0L)).coerceAtLeast(0L)
+                if (target > positionMs + 1_000L) {
+                    return SkipPillTarget(
+                        segmentType = SegmentType.INTRO,
+                        label = "Skip Intro",
+                        targetSeekMs = target,
+                        testTag = "player_skip_intro_button"
+                    )
+                }
+            }
+            val recap = segmentMarkers?.autoSeekMarkerFor(SegmentType.RECAP)?.takeIf {
+                isSegmentSourceAllowed(it.source, introDbEnabled, skipDbEnabled)
+            }
+            if (isSafeForAutoSeek(recap, durationMs) && recap!!.contains(positionMs)) {
+                val target = recap.endMs.coerceAtMost((durationMs - 1_500L).coerceAtLeast(0L)).coerceAtLeast(0L)
+                if (target > positionMs + 1_000L) {
+                    return SkipPillTarget(
+                        segmentType = SegmentType.RECAP,
+                        label = "Skip Recap",
+                        targetSeekMs = target,
+                        testTag = "player_skip_recap_button"
+                    )
+                }
+            }
         }
-        val recap = segmentMarkers?.autoSeekMarkerFor(SegmentType.RECAP)
-        if (isSafeForAutoSeek(recap, durationMs) && recap!!.contains(positionMs)) {
-            return SkipPillTarget(
-                segmentType = SegmentType.RECAP,
-                label = "Skip Recap",
-                targetSeekMs = recap.endMs.coerceAtMost(durationMs - 1_500L).coerceAtLeast(0L),
-                testTag = "player_skip_recap_button"
-            )
+        if (autoSkipCredits) {
+            val outro = segmentMarkers?.autoSeekMarkerFor(SegmentType.OUTRO)?.takeIf {
+                isSegmentSourceAllowed(it.source, introDbEnabled, skipDbEnabled)
+            }
+            if (isSafeForAutoSeek(outro, durationMs) && outro!!.contains(positionMs)) {
+                val postStart = findEarliestPostCreditsOrPreviewStart(segmentMarkers, afterMs = outro.startMs)
+                val rawTarget = if (postStart != null && postStart < outro.endMs) {
+                    postStart
+                } else {
+                    outro.endMs.coerceAtMost((durationMs - 1_500L).coerceAtLeast(0L))
+                }
+                val target = rawTarget.coerceAtLeast(0L)
+                if (target > positionMs + 1_000L) {
+                    return SkipPillTarget(
+                        segmentType = SegmentType.OUTRO,
+                        label = "Skip Credits",
+                        targetSeekMs = target,
+                        testTag = "player_skip_credits_button"
+                    )
+                }
+            }
         }
         return null
+    }
+
+    private fun isSegmentSourceAllowed(
+        source: String,
+        introDbEnabled: Boolean,
+        skipDbEnabled: Boolean
+    ): Boolean = when (source.trim().lowercase()) {
+        "introdb" -> introDbEnabled
+        "skipdb" -> skipDbEnabled
+        else -> introDbEnabled || skipDbEnabled
     }
 
     fun isSafeForAutoSeek(marker: SegmentMarker?, durationMs: Long): Boolean {
         if (marker == null || durationMs <= 0L) return false
         if (!marker.safeForAutoSeek || marker.adjusted) return false
         if (marker.segmentType == SegmentType.POST_CREDITS || marker.segmentType == SegmentType.PREVIEW) return false
-        if (!marker.isValidWindow || marker.startMs < 0L || marker.endMs > durationMs + 5_000L) return false
+        val endGraceMs = if (marker.segmentType == SegmentType.OUTRO) 15_000L else 5_000L
+        if (!marker.isValidWindow || marker.startMs < 0L || marker.endMs > durationMs + endGraceMs) return false
         if (marker.confidence < 0.75) return false
         return marker.matchType == com.laterbox.app.intelligence.model.SegmentMatchClassification.EXACT ||
             marker.matchType == com.laterbox.app.intelligence.model.SegmentMatchClassification.VERIFIED

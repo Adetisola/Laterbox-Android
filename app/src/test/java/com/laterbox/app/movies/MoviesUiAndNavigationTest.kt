@@ -2781,4 +2781,93 @@ class MoviesUiAndNavigationTest {
             bookmarkBounds.width >= 47.9f * density && bookmarkBounds.height >= 47.9f * density
         )
     }
+
+    @Test
+    fun moviePlayerScreen_manualSkipCreditsPillClickLogsTelemetryAndRespectsSkipDbToggle() {
+        var skipDbEnabled by mutableStateOf(true)
+        var showSkipButtons by mutableStateOf(true)
+        var eagerFetchCalls = 0
+        var loggedSkip: Triple<String, Long, Boolean>? = null
+        val markers = com.laterbox.app.intelligence.model.TitleSegmentMarkers(
+            subjectId = sampleMovie.id,
+            mappingVerified = true,
+            markers = listOf(
+                com.laterbox.app.intelligence.model.SegmentMarker(
+                    segmentType = com.laterbox.app.intelligence.model.SegmentType.OUTRO,
+                    startMs = 1_200_000L,
+                    endMs = 1_350_000L,
+                    source = "skipdb",
+                    confidence = 0.92,
+                    matchType = com.laterbox.app.intelligence.model.SegmentMatchClassification.VERIFIED,
+                    adjusted = false,
+                    safeForAutoSeek = true
+                ),
+                com.laterbox.app.intelligence.model.SegmentMarker(
+                    segmentType = com.laterbox.app.intelligence.model.SegmentType.POST_CREDITS,
+                    startMs = 1_310_000L,
+                    endMs = 1_345_000L,
+                    source = "skipdb",
+                    confidence = 0.90,
+                    matchType = com.laterbox.app.intelligence.model.SegmentMatchClassification.VERIFIED,
+                    adjusted = false,
+                    safeForAutoSeek = false
+                )
+            )
+        )
+
+        composeTestRule.setContent {
+            LaterboxTheme {
+                MoviePlayerScreen(
+                    uiState = MoviePlayerUiState(
+                        isLoading = false,
+                        summary = sampleMovie,
+                        activeTitleId = sampleMovie.id,
+                        startPositionMs = 1_210_000L,
+                        segmentMarkers = markers,
+                        playbackPreferences = com.laterbox.app.movies.ui.PlayerPlaybackPreferences(
+                            showSkipButtons = showSkipButtons
+                        ),
+                        resolution = PlaybackResolution.Available(
+                            title = "His Girl Friday",
+                            sources = listOf(PlaybackSource("s720", "https://archive.org/720.mp4", "MP4", "720p", 720, providerName = "IA")),
+                            providerName = "IA"
+                        ),
+                        selectedSource = PlaybackSource("s720", "https://archive.org/720.mp4", "MP4", "720p", 720, providerName = "IA")
+                    ),
+                    onBackClick = {},
+                    onRetry = {},
+                    onSelectSource = { _, _ -> },
+                    onSelectSubtitle = { _, _ -> },
+                    onSaveProgress = { _, _ -> },
+                    onFetchSegmentsIfNeeded = { eagerFetchCalls++ },
+                    onLogSegmentSkipped = { segType, _, toPos, auto ->
+                        loggedSkip = Triple(segType, toPos, auto)
+                    },
+                    onOpenExternalUrl = {},
+                    skipDbEnabled = skipDbEnabled
+                )
+            }
+        }
+
+        assertTrue("Expected eager segment fetch on player composition", eagerFetchCalls >= 1)
+        composeTestRule.onNodeWithTag("player_skip_credits_button").assertIsDisplayed()
+
+        // Toggling SkipDB off hides SkipDB credits pill immediately
+        composeTestRule.runOnIdle { skipDbEnabled = false }
+        composeTestRule.onNodeWithTag("player_skip_credits_button").assertDoesNotExist()
+
+        // Re-enable SkipDB, disable manual skip buttons -> pill stays hidden
+        composeTestRule.runOnIdle {
+            skipDbEnabled = true
+            showSkipButtons = false
+        }
+        composeTestRule.onNodeWithTag("player_skip_credits_button").assertDoesNotExist()
+
+        // Re-enable both -> click Skip Credits stops before POST_CREDITS & logs manual telemetry
+        composeTestRule.runOnIdle { showSkipButtons = true }
+        composeTestRule.onNodeWithTag("player_skip_credits_button").assertIsDisplayed().performClick()
+        assertEquals("outro", loggedSkip?.first)
+        assertEquals(1_310_000L, loggedSkip?.second)
+        assertEquals(false, loggedSkip?.third)
+    }
 }

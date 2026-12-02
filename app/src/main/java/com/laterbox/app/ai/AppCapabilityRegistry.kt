@@ -676,9 +676,7 @@ object RemoteCapabilities {
         KEY_CONTEXTUAL_NOTIFICATION_GOVERNOR,
     )
 
-    val DEFAULT_FEATURES: Map<String, Boolean> = SUPPORTED_FEATURE_KEYS.associateWith { key ->
-        key != KEY_SEGMENTS_SKIPDB
-    }
+    val DEFAULT_FEATURES: Map<String, Boolean> = SUPPORTED_FEATURE_KEYS.associateWith { true }
 
     val SUPPORTED_UI_COMPONENT_TYPES: Set<String> = setOf(
         TYPE_ANNOUNCEMENT_BANNER,

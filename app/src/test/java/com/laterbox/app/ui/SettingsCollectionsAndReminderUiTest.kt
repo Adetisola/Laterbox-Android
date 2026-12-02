@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -309,5 +310,52 @@ class SettingsCollectionsAndReminderUiTest {
         composeTestRule.onNodeWithText("3 items").assertIsDisplayed()
         composeTestRule.onNodeWithText("3 links").assertDoesNotExist()
         composeTestRule.onNodeWithText("1 link").assertDoesNotExist()
+    }
+
+    @Test
+    fun moviesSettingsScreen_displaysAndTogglesSkipIntroAndCreditsSwitches() {
+        var showSkipButtonsChanged: Boolean? = null
+        var autoSkipIntroChanged: Boolean? = null
+        var autoSkipCreditsChanged: Boolean? = null
+
+        composeTestRule.setContent {
+            LaterboxTheme {
+                MoviesSettingsScreen(
+                    preferences = UserPreferences(
+                        moviesShowSkipButtons = true,
+                        moviesAutoSkipIntro = false,
+                        moviesAutoSkipCredits = false
+                    ),
+                    onDoubleTapSeekSecondsChange = {},
+                    onSwipeToSeekEnabledChange = {},
+                    onSwipeSeekSensitivityChange = {},
+                    onBrightnessGestureEnabledChange = {},
+                    onVolumeGestureEnabledChange = {},
+                    onAutoplayNextEpisodeChange = {},
+                    onAutoplayCountdownSecondsChange = {},
+                    onDefaultQualityHeightChange = {},
+                    onSubtitleStyleChange = {},
+                    onShowSkipButtonsChange = { showSkipButtonsChanged = it },
+                    onAutoSkipIntroChange = { autoSkipIntroChanged = it },
+                    onAutoSkipCreditsChange = { autoSkipCreditsChanged = it },
+                    onOpenViewingHistory = {},
+                    onBackClick = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("movies_setting_show_skip_buttons_switch")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("movies_setting_auto_skip_intro_switch")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("movies_setting_auto_skip_credits_switch")
+            .performScrollTo()
+            .performClick()
+
+        assertEquals(false, showSkipButtonsChanged)
+        assertEquals(true, autoSkipIntroChanged)
+        assertEquals(true, autoSkipCreditsChanged)
     }
 }

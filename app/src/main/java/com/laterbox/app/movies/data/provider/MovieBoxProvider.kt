@@ -1574,8 +1574,14 @@ class MovieBoxProvider(
                     val obj = arr.optJSONObject(i) ?: continue
                     val segType = com.laterbox.app.intelligence.model.SegmentType.fromWire(obj.optString("segmentType"))
                         ?: continue
-                    val startMs = obj.optLong("startMs", -1L)
-                    val endMs = obj.optLong("endMs", -1L)
+                    val startMs = obj.optLong("startMs", -1L).takeIf { it >= 0L }
+                        ?: obj.optDouble("startSec", Double.NaN).takeIf { !it.isNaN() && it >= 0.0 }?.let { (it * 1000.0).toLong() }
+                        ?: obj.optDouble("start_sec", Double.NaN).takeIf { !it.isNaN() && it >= 0.0 }?.let { (it * 1000.0).toLong() }
+                        ?: -1L
+                    val endMs = obj.optLong("endMs", -1L).takeIf { it >= 0L }
+                        ?: obj.optDouble("endSec", Double.NaN).takeIf { !it.isNaN() && it >= 0.0 }?.let { (it * 1000.0).toLong() }
+                        ?: obj.optDouble("end_sec", Double.NaN).takeIf { !it.isNaN() && it >= 0.0 }?.let { (it * 1000.0).toLong() }
+                        ?: -1L
                     if (startMs < 0L || endMs <= startMs) continue
                     parsedMarkers.add(
                         com.laterbox.app.intelligence.model.SegmentMarker(
@@ -1645,7 +1651,12 @@ class MovieBoxProvider(
                 providerAttributions = providerAttributions
             )
             if (segmentMarkersCache.size >= 64) segmentMarkersCache.clear()
-            segmentMarkersCache[cacheKey] = (now + 30L * 60L * 1000L) to result
+            if (parsedMarkers.isNotEmpty()) {
+                segmentMarkersCache[cacheKey] = (now + 30L * 60L * 1000L) to result
+            } else if (durationMs != null && durationMs > 0L) {
+                // Short negative TTL prevents pinning temporary empty/unresolved segment responses for 30 minutes
+                segmentMarkersCache[cacheKey] = (now + 45L * 1000L) to result
+            }
             result
         }.getOrNull()
     }

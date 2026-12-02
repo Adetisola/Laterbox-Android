@@ -37,6 +37,9 @@ data class PlayerPlaybackPreferences(
     val volumeGestureEnabled: Boolean = true,
     val autoplayNextEpisode: Boolean = true,
     val autoplayCountdownSeconds: Int = 10,
+    val showSkipButtons: Boolean = true,
+    val autoSkipIntro: Boolean = false,
+    val autoSkipCredits: Boolean = false,
     val defaultQualityHeight: Int = 720,
     val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     val ambientModeEnabled: Boolean = false
@@ -138,6 +141,9 @@ class MoviePlayerViewModel(
                         volumeGestureEnabled = prefs.moviesVolumeGestureEnabled,
                         autoplayNextEpisode = prefs.moviesAutoplayNextEpisode,
                         autoplayCountdownSeconds = prefs.moviesAutoplayCountdownSeconds,
+                        showSkipButtons = prefs.moviesShowSkipButtons,
+                        autoSkipIntro = prefs.moviesAutoSkipIntro,
+                        autoSkipCredits = prefs.moviesAutoSkipCredits,
                         defaultQualityHeight = prefs.moviesDefaultQualityHeight,
                         subtitleStyle = prefs.toSubtitleStyleConfig(),
                         ambientModeEnabled = prefs.moviesAmbientModeEnabled
@@ -224,14 +230,23 @@ class MoviePlayerViewModel(
                     volumeGestureEnabled = prefs.moviesVolumeGestureEnabled,
                     autoplayNextEpisode = prefs.moviesAutoplayNextEpisode,
                     autoplayCountdownSeconds = prefs.moviesAutoplayCountdownSeconds,
+                    showSkipButtons = prefs.moviesShowSkipButtons,
+                    autoSkipIntro = prefs.moviesAutoSkipIntro,
+                    autoSkipCredits = prefs.moviesAutoSkipCredits,
                     defaultQualityHeight = prefs.moviesDefaultQualityHeight,
                     subtitleStyle = prefs.toSubtitleStyleConfig(),
                     ambientModeEnabled = prefs.moviesAmbientModeEnabled
                 )
             } ?: _uiState.value.playbackPreferences
 
+            loadedSegmentsKey = null
             _uiState.update {
-                it.copy(playbackPreferences = currentPrefs)
+                it.copy(
+                    playbackPreferences = currentPrefs,
+                    segmentMarkers = null,
+                    introWindow = null,
+                    recapWindow = null
+                )
             }
 
             val seriesPrefs = moviesRepository.getSeriesPreferences(providerId, titleId)
@@ -829,6 +844,7 @@ class MoviePlayerViewModel(
         val previousSubCode = currentState.selectedSubtitleTrack?.languageCode
 
         loadedKey = "$providerId:$targetId:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
+        loadedSegmentsKey = null
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _uiState.update {
@@ -837,7 +853,10 @@ class MoviePlayerViewModel(
                     preferredAudioLanguage = dub.language,
                     fallbackDubLabel = null,
                     playbackNoticeMessage = null,
-                    errorMessage = null
+                    errorMessage = null,
+                    segmentMarkers = null,
+                    introWindow = null,
+                    recapWindow = null
                 )
             }
             moviesRepository.saveSeriesAudioPreference(
@@ -997,19 +1016,23 @@ class MoviePlayerViewModel(
     }
 
     fun fetchSegmentMarkersIfNeeded(durationMs: Long) {
-        if (durationMs <= 0L) return
         val state = _uiState.value
         val providerId = state.summary?.providerId ?: activeProviderId
         val titleId = state.activeTitleId.ifBlank { state.summary?.id.orEmpty() }
         if (providerId.isBlank() || titleId.isBlank()) return
-        val durBucketSec = (durationMs / 5000L) * 5L
-        val key = "${state.episodeKey}:$durBucketSec"
+        val normalizedDurationMs = durationMs.takeIf { it > 0L }
+        val durBucketSec = normalizedDurationMs?.let { (it / 30_000L) * 30L } ?: 0L
+        val imdbId = state.summary?.imdbId?.trim()?.takeIf { it.isNotEmpty() }
+        val key = "${state.episodeKey}:${imdbId.orEmpty()}:$durBucketSec"
         if (loadedSegmentsKey == key) return
+        val prevKey = loadedSegmentsKey
+        if (prevKey != null && prevKey.startsWith("${state.episodeKey}:${imdbId.orEmpty()}:") && !prevKey.endsWith(":0") && durBucketSec == 0L) {
+            return
+        }
         loadedSegmentsKey = key
         val snapshotEpisodeKey = state.episodeKey
         val season = state.seasonNumber
         val episode = state.episodeNumber
-        val imdbId = state.summary?.imdbId
         segmentsJob?.cancel()
         segmentsJob = viewModelScope.launch {
             val markers = runCatching {
@@ -1018,13 +1041,19 @@ class MoviePlayerViewModel(
                     titleId = titleId,
                     seasonNumber = season,
                     episodeNumber = episode,
-                    durationMs = durationMs,
+                    durationMs = normalizedDurationMs,
                     imdbId = imdbId
                 )
             }.getOrNull() ?: return@launch
             _uiState.update { current ->
                 if (current.episodeKey == snapshotEpisodeKey) {
-                    current.copy(segmentMarkers = markers)
+                    val existing = current.segmentMarkers
+                    val merged = if (markers.markers.isEmpty() && existing != null && existing.markers.isNotEmpty()) {
+                        existing
+                    } else {
+                        markers
+                    }
+                    current.copy(segmentMarkers = merged)
                 } else {
                     current
                 }

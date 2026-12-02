@@ -164,6 +164,7 @@ class PlayerActivity : ComponentActivity() {
                                 onSaveProgressWithState = moviePlayerViewModel::saveProgressWithPlaybackState,
                                 onFetchSegmentsIfNeeded = moviePlayerViewModel::fetchSegmentMarkersIfNeeded,
                                 onLogPlaybackMilestone = moviePlayerViewModel::logPlaybackMilestone,
+                                onLogSegmentSkipped = moviePlayerViewModel::logSegmentSkipped,
                                 onOpenExternalUrl = { url ->
                                     BrowserLauncher.openUrl(this@PlayerActivity, url, colors)
                                 },
@@ -194,7 +195,16 @@ class PlayerActivity : ComponentActivity() {
                                     finish()
                                 },
                                 introSkipEnabled = container.remoteConfigManager.isFeatureEnabled(
-                                    com.laterbox.app.ai.RemoteCapabilities.KEY_PLAYER_INTRO_SKIP
+                                    com.laterbox.app.ai.RemoteCapabilities.KEY_PLAYER_INTRO_SKIP,
+                                    defaultValue = true
+                                ),
+                                introDbEnabled = container.remoteConfigManager.isFeatureEnabled(
+                                    com.laterbox.app.ai.RemoteCapabilities.KEY_SEGMENTS_INTRODB,
+                                    defaultValue = true
+                                ),
+                                skipDbEnabled = container.remoteConfigManager.isFeatureEnabled(
+                                    com.laterbox.app.ai.RemoteCapabilities.KEY_SEGMENTS_SKIPDB,
+                                    defaultValue = true
                                 )
                             )
                         }
@@ -243,6 +253,9 @@ class PlayerActivity : ComponentActivity() {
                                         volumeGestureEnabled = preferences.moviesVolumeGestureEnabled,
                                         autoplayNextEpisode = preferences.moviesAutoplayNextEpisode,
                                         autoplayCountdownSeconds = preferences.moviesAutoplayCountdownSeconds,
+                                        showSkipButtons = preferences.moviesShowSkipButtons,
+                                        autoSkipIntro = preferences.moviesAutoSkipIntro,
+                                        autoSkipCredits = preferences.moviesAutoSkipCredits,
                                         defaultQualityHeight = preferences.moviesDefaultQualityHeight,
                                         subtitleStyle = preferences.toSubtitleStyleConfig(),
                                         ambientModeEnabled = preferences.moviesAmbientModeEnabled

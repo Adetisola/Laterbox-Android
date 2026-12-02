@@ -472,4 +472,83 @@ class PlaybackProgressClassifierAndSegmentsTest {
             db.close()
         }
     }
+
+    @Test
+    fun movieBoxProvider_parsesSecondsFallbackDoesNotPoisonZeroDurationCacheAndDefaultsBothProvidersOn() = runTest {
+        assertEquals(
+            true,
+            com.laterbox.app.ai.RemoteCapabilities.DEFAULT_FEATURES[
+                com.laterbox.app.ai.RemoteCapabilities.KEY_SEGMENTS_INTRODB
+            ]
+        )
+        assertEquals(
+            true,
+            com.laterbox.app.ai.RemoteCapabilities.DEFAULT_FEATURES[
+                com.laterbox.app.ai.RemoteCapabilities.KEY_SEGMENTS_SKIPDB
+            ]
+        )
+
+        val server = okhttp3.mockwebserver.MockWebServer()
+        // First response: empty at eager durationMs = 0L
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"subjectId":"title_sec","segments":[]}""")
+        )
+        // Second response: real segments in seconds when player reports durationMs > 0
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "subjectId": "title_sec",
+                      "imdbId": "tt7654321",
+                      "mappingVerified": true,
+                      "segments": [
+                        {
+                          "segmentType": "intro",
+                          "start_sec": 15.5,
+                          "end_sec": 75.0,
+                          "source": "introdb",
+                          "confidence": 0.93,
+                          "matchType": "exact",
+                          "adjusted": false,
+                          "safeForAutoSeek": true
+                        },
+                        {
+                          "segmentType": "post_credits",
+                          "startSec": 1350.0,
+                          "endSec": 1390.0,
+                          "source": "skipdb",
+                          "confidence": 0.90,
+                          "matchType": "verified",
+                          "adjusted": false,
+                          "safeForAutoSeek": false
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+        )
+        try {
+            val baseUrl = server.url("/").toString().trimEnd('/')
+            val mb = MovieBoxProvider(okHttpClient = OkHttpClient(), baseUrlProvider = { baseUrl })
+
+            val initial = mb.fetchSegmentMarkers(titleId = "title_sec", durationMs = 0L)
+            assertNotNull(initial)
+            assertTrue(initial!!.markers.isEmpty())
+
+            // Must NOT return stale poisoned empty cache when durationMs arrives
+            val resolved = mb.fetchSegmentMarkers(titleId = "title_sec", durationMs = 1_400_000L)
+            assertNotNull(resolved)
+            assertEquals(15_500L, resolved!!.introMarker?.startMs)
+            assertEquals(75_000L, resolved.introMarker?.endMs)
+            assertEquals(1_350_000L, resolved.postCreditsMarker?.startMs)
+            assertEquals(1_390_000L, resolved.postCreditsMarker?.endMs)
+            assertEquals(2, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

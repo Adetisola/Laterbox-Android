@@ -2396,4 +2396,101 @@ class MoviesViewModelsTest {
         assertFalse(vm.catalogueRowsState.value.isLoading)
         assertEquals("Chainsaw Man", vm.continueWatchingState.value.items.first().title)
     }
+
+    @Test
+    fun `playerViewModel fetches segments eagerly, refetches with real duration, avoids empty overwrite, and resets on dub change`() = runTest {
+        val segmentCalls = mutableListOf<Triple<String, Long?, String?>>()
+        var callIndex = 0
+        val introMarker = com.laterbox.app.intelligence.model.SegmentMarker(
+            segmentType = com.laterbox.app.intelligence.model.SegmentType.INTRO,
+            startMs = 15_000L,
+            endMs = 80_000L,
+            source = "introdb",
+            confidence = 0.94,
+            matchType = com.laterbox.app.intelligence.model.SegmentMatchClassification.EXACT,
+            adjusted = false,
+            safeForAutoSeek = true
+        )
+        val repo = object : MoviesRepository by FakeMoviesRepository() {
+            override suspend fun getDetails(providerId: String, titleId: String, forceRefresh: Boolean): Result<MediaDetails> {
+                return Result.success(
+                    MediaDetails(
+                        summary = MovieTitleSummary(
+                            id = titleId,
+                            providerId = providerId,
+                            kind = MediaKind.TV_SERIES,
+                            title = "Seg Test Show",
+                            imdbId = "tt1112223",
+                            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+                        ),
+                        fullDescription = "Test show"
+                    )
+                )
+            }
+
+            override suspend fun fetchSegmentMarkers(
+                providerId: String,
+                titleId: String,
+                seasonNumber: Int?,
+                episodeNumber: Int?,
+                durationMs: Long?,
+                imdbId: String?
+            ): com.laterbox.app.intelligence.model.TitleSegmentMarkers {
+                segmentCalls += Triple(titleId, durationMs, imdbId)
+                callIndex++
+                return when (callIndex) {
+                    1 -> com.laterbox.app.intelligence.model.TitleSegmentMarkers(
+                        subjectId = titleId,
+                        mappingVerified = false,
+                        markers = emptyList()
+                    )
+                    2 -> com.laterbox.app.intelligence.model.TitleSegmentMarkers(
+                        subjectId = titleId,
+                        mappingVerified = true,
+                        markers = listOf(introMarker)
+                    )
+                    else -> com.laterbox.app.intelligence.model.TitleSegmentMarkers(
+                        subjectId = titleId,
+                        mappingVerified = true,
+                        markers = emptyList()
+                    )
+                }
+            }
+        }
+
+        val vm = MoviePlayerViewModel(repo)
+        vm.load(providerId = "moviebox", titleId = "t_seg")
+        advanceUntilIdle()
+
+        // Eager fetch runs before player duration is known (durationMs omitted as null)
+        vm.fetchSegmentMarkersIfNeeded(0L)
+        advanceUntilIdle()
+        assertEquals(1, segmentCalls.size)
+        assertNull(segmentCalls[0].second)
+        assertEquals("tt1112223", segmentCalls[0].third)
+
+        // When player timeline resolves duration > 0, ViewModel refetches and populates introWindow + markers
+        vm.fetchSegmentMarkersIfNeeded(1_400_000L)
+        advanceUntilIdle()
+        assertEquals(2, segmentCalls.size)
+        assertEquals(1_400_000L, segmentCalls[1].second)
+        org.junit.Assert.assertNotNull(vm.uiState.value.segmentMarkers?.introMarker)
+        assertEquals(15_000L, vm.uiState.value.segmentMarkers?.introMarker?.startMs)
+        assertEquals(80_000L, vm.uiState.value.segmentMarkers?.introMarker?.endMs)
+
+        // Selecting a different dub resets loadedSegmentsKey cleanly and avoids reusing stale markers
+        val altDub = com.laterbox.app.movies.domain.model.AudioDubInfo(
+            language = "fr",
+            label = "French",
+            referenceId = "t_seg_dub"
+        )
+        vm.selectAudioDub(altDub, currentPositionMs = 25_000L)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.segmentMarkers)
+
+        vm.fetchSegmentMarkersIfNeeded(1_400_000L)
+        advanceUntilIdle()
+        assertEquals(3, segmentCalls.size)
+        assertEquals("t_seg_dub", segmentCalls[2].first)
+    }
 }
