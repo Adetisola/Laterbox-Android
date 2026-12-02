@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -48,6 +49,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -2469,15 +2471,15 @@ private fun ActiveVideoPlayerContent(
             }
         }
 
-        // TV Series Next-Episode Netflix-Style Preview & Countdown Card
+        // TV Series Next-Episode Compact Horizontal Bottom-End Strip
         AnimatedVisibility(
             visible = !isInPip && showNextEpisodeCard,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(if (effectivePlaybackEnded) Alignment.Center else Alignment.BottomEnd)
+                .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = if (effectivePlaybackEnded) 18.dp else 88.dp)
+                .padding(horizontal = 16.dp, vertical = if (effectivePlaybackEnded) 24.dp else 84.dp)
         ) {
             val previewSeason = nextEpisodePreview?.seasonNumber ?: nextEpisodeTarget?.first ?: 1
             val previewEp = nextEpisodePreview?.episodeNumber ?: nextEpisodeTarget?.second ?: 1
@@ -2486,89 +2488,82 @@ private fun ActiveVideoPlayerContent(
             val previewThumb = nextEpisodePreview?.thumbnailUrl
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = colors.surfaceElevated.copy(alpha = 0.96f),
                 border = BorderStroke(1.dp, colors.accentPrimary.copy(alpha = 0.45f)),
                 modifier = Modifier
-                    .width(if (effectiveIsLandscape) 340.dp else 310.dp)
+                    .widthIn(min = 268.dp, max = if (effectiveIsLandscape) 410.dp else 360.dp)
                     .testTag("player_next_episode_card")
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .width(68.dp)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceSecondary),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(104.dp)
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.surfaceSecondary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!previewThumb.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = previewThumb,
-                                    contentDescription = previewTitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Text(
-                                    text = previewLabel,
-                                    style = typography.caption.copy(fontWeight = FontWeight.Bold),
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = if (playbackPreferences.autoplayNextEpisode) {
-                                    "Up Next · Playing in ${countdownSecondsLeft}s"
-                                } else {
-                                    "Up Next"
-                                },
-                                style = typography.caption.copy(fontWeight = FontWeight.Bold),
-                                color = colors.accentPrimary
+                        if (!previewThumb.isNullOrBlank()) {
+                            AsyncImage(
+                                model = previewThumb,
+                                contentDescription = previewTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
+                        } else {
                             Text(
                                 text = previewLabel,
-                                style = typography.caption,
+                                style = typography.caption.copy(fontWeight = FontWeight.Bold),
                                 color = colors.textSecondary
-                            )
-                            Text(
-                                text = previewTitle,
-                                style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    if (playbackPreferences.autoplayNextEpisode) {
-                        val totalSecs = playbackPreferences.autoplayCountdownSeconds.coerceIn(3, 30).toFloat()
-                        val frac = (1f - (countdownSecondsLeft / totalSecs)).coerceIn(0f, 1f)
-                        LinearProgressIndicator(
-                            progress = { frac },
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (playbackPreferences.autoplayNextEpisode) {
+                                "Up Next · $previewLabel · ${countdownSecondsLeft}s"
+                            } else {
+                                "Up Next · $previewLabel"
+                            },
+                            style = typography.caption.copy(fontWeight = FontWeight.Bold),
                             color = colors.accentPrimary,
-                            trackColor = colors.surfaceSecondary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            text = previewTitle,
+                            style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (playbackPreferences.autoplayNextEpisode) {
+                            val totalSecs = playbackPreferences.autoplayCountdownSeconds.coerceIn(3, 30).toFloat()
+                            val frac = (1f - (countdownSecondsLeft / totalSecs)).coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { frac },
+                                color = colors.accentPrimary,
+                                trackColor = colors.surfaceSecondary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                            )
+                        }
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
                             onClick = {
@@ -2584,9 +2579,10 @@ private fun ActiveVideoPlayerContent(
                                 containerColor = colors.accentPrimary,
                                 contentColor = colors.onAccentPrimary
                             ),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .heightIn(min = 32.dp)
                                 .testTag("player_end_play_now_button")
                         ) {
                             Text("Play Now", style = typography.caption.copy(fontWeight = FontWeight.Bold))
@@ -2594,8 +2590,11 @@ private fun ActiveVideoPlayerContent(
                         OutlinedButton(
                             onClick = { nextEpisodeCancelled = true },
                             border = BorderStroke(1.dp, colors.borderSubtle),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("player_end_cancel_button")
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 32.dp)
+                                .testTag("player_end_cancel_button")
                         ) {
                             Text("Cancel", style = typography.caption, color = colors.textPrimary)
                         }

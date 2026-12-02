@@ -282,7 +282,7 @@ class MoviePlayerViewModel(
                         } ?: offlineAvailable.subtitles.firstOrNull()
                     }
                     val cachedSummary = moviesRepository.getCachedSummary(providerId, titleId)
-                    val summary = details?.summary ?: cachedSummary ?: MovieTitleSummary(
+                    val baseSummary = details?.summary ?: cachedSummary ?: MovieTitleSummary(
                         id = titleId,
                         providerId = providerId,
                         kind = if (seasonNumber != null) MediaKind.TV_SERIES else MediaKind.MOVIE,
@@ -290,6 +290,11 @@ class MoviePlayerViewModel(
                         sourceBadge = offlineAvailable.sourceBadge,
                         isPlayableHint = true
                     )
+                    val summary = if (baseSummary.imdbId.isNullOrBlank() && !cachedSummary?.imdbId.isNullOrBlank()) {
+                        baseSummary.copy(imdbId = cachedSummary?.imdbId)
+                    } else {
+                        baseSummary
+                    }
                     val epLabel = if (seasonNumber != null && episodeNumber != null) {
                         "S${seasonNumber} · E${episodeNumber}"
                     } else null
@@ -329,7 +334,30 @@ class MoviePlayerViewModel(
                             errorMessage = null
                         )
                     }
-                    if (summary != null && defaultSource?.isOfflineLocal == true) {
+                    if (summary.imdbId.isNullOrBlank() || details == null) {
+                        viewModelScope.launch {
+                            val refreshed = runCatching {
+                                moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
+                            }.getOrNull()
+                            val resolvedImdb = refreshed?.summary?.imdbId?.trim()?.takeIf { it.isNotEmpty() }
+                            if (resolvedImdb != null || (details == null && refreshed != null)) {
+                                _uiState.update { current ->
+                                    val curSum = current.summary
+                                    if (curSum != null && curSum.id == titleId) {
+                                        current.copy(
+                                            summary = curSum.copy(
+                                                imdbId = curSum.imdbId?.takeIf { it.isNotBlank() } ?: resolvedImdb
+                                            ),
+                                            seasons = if (current.seasons.isEmpty() && refreshed != null) refreshed.seasons else current.seasons
+                                        )
+                                    } else {
+                                        current
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (defaultSource?.isOfflineLocal == true) {
                         viewModelScope.launch {
                             intelligenceSignalLogger?.logOfflinePlaybackStarted(
                                 summary = summary,
@@ -1044,7 +1072,13 @@ class MoviePlayerViewModel(
                     durationMs = normalizedDurationMs,
                     imdbId = imdbId
                 )
-            }.getOrNull() ?: return@launch
+            }.getOrNull()
+            if (markers == null) {
+                if (loadedSegmentsKey == key) {
+                    loadedSegmentsKey = null
+                }
+                return@launch
+            }
             _uiState.update { current ->
                 if (current.episodeKey == snapshotEpisodeKey) {
                     val existing = current.segmentMarkers

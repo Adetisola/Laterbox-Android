@@ -15,7 +15,9 @@ import com.laterbox.app.movies.data.repository.MoviesRepositoryImpl
 import com.laterbox.app.movies.domain.model.DataSourceBadge
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -27,15 +29,20 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PlaybackProgressClassifierAndSegmentsTest {
+
+    @get:Rule
+    val mainDispatcherRule = com.laterbox.app.util.MainDispatcherRule()
 
     private lateinit var context: Context
     private lateinit var db: LaterboxDatabase
@@ -550,5 +557,132 @@ class PlaybackProgressClassifierAndSegmentsTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun agnosticHighConfidence_showsManualSkipPillOnly_andFailedSegmentFetchAllowsRetry() = runTest {
+        val dur = 1_500_000L
+        val markers = com.laterbox.app.intelligence.model.TitleSegmentMarkers(
+            subjectId = "seg_ag_1",
+            imdbId = "tt11280740",
+            mappingVerified = true,
+            markers = listOf(
+                com.laterbox.app.intelligence.model.SegmentMarker(
+                    segmentType = com.laterbox.app.intelligence.model.SegmentType.OUTRO,
+                    startMs = 1_300_000L,
+                    endMs = 1_450_000L,
+                    source = "skipdb",
+                    confidence = 0.88,
+                    matchType = com.laterbox.app.intelligence.model.SegmentMatchClassification.AGNOSTIC,
+                    adjusted = false,
+                    safeForAutoSeek = false
+                )
+            )
+        )
+
+        val pill = SmartAutoplayController.evaluateActiveSkipPill(
+            positionMs = 1_310_000L,
+            durationMs = dur,
+            segmentMarkers = markers,
+            legacyIntro = null,
+            legacyRecap = null,
+            introSkipEnabled = true,
+            isLocked = false,
+            isInPip = false,
+            hasError = false,
+            isScrubbing = false,
+            showNextEpisodeCard = false,
+            showMovieEndCard = false
+        )
+        assertNotNull(pill)
+        assertEquals("Skip Credits", pill!!.label)
+
+        // AGNOSTIC must NEVER auto-seek even with confidence >= 0.75
+        val autoTarget = SmartAutoplayController.evaluateAutoSeekTarget(
+            positionMs = 1_310_000L,
+            durationMs = dur,
+            segmentMarkers = markers,
+            autoSkipEnabled = true,
+            isLocked = false,
+            isInPip = false,
+            hasError = false,
+            isScrubbing = false,
+            autoSkipIntro = true,
+            autoSkipCredits = true
+        )
+        assertNull(autoTarget)
+
+        // Transient failure in MoviePlayerViewModel must not poison loadedSegmentsKey
+        var attempts = 0
+        val okHttp = OkHttpClient()
+        val baseRepo = MoviesRepositoryImpl(
+            moviesDao = db.moviesDao(),
+            internetArchiveProvider = InternetArchiveMoviesProvider(okHttp, "http://127.0.0.1"),
+            tvMazeProvider = TvMazeSeriesProvider(okHttp, "http://127.0.0.1"),
+            tmdbProvider = TmdbOptionalMoviesProvider(okHttp, apiKeyProvider = { "" }, baseUrl = "http://127.0.0.1"),
+            nowMs = { fakeNowMs }
+        )
+        val flakyRepo = object : com.laterbox.app.movies.domain.repository.MoviesRepository by baseRepo {
+            override suspend fun fetchSegmentMarkers(
+                providerId: String,
+                titleId: String,
+                seasonNumber: Int?,
+                episodeNumber: Int?,
+                durationMs: Long?,
+                imdbId: String?
+            ): com.laterbox.app.intelligence.model.TitleSegmentMarkers? {
+                attempts++
+                return if (attempts == 1) null else markers
+            }
+
+            override suspend fun getDetails(providerId: String, id: String, forceRefresh: Boolean) =
+                Result.success(
+                    com.laterbox.app.movies.domain.model.MediaDetails(
+                        summary = MovieTitleSummary(
+                            id = id,
+                            providerId = providerId,
+                            kind = MediaKind.TV_SERIES,
+                            title = "Severance",
+                            imdbId = "tt11280740",
+                            sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
+                        ),
+                        fullDescription = "Test",
+                        seasons = listOf(com.laterbox.app.movies.domain.model.SeasonSummary(seasonNumber = 1, episodeCount = 2))
+                    )
+                )
+
+            override suspend fun resolvePlayback(providerId: String, id: String, seasonNumber: Int?, episodeNumber: Int?) =
+                Result.success(
+                    com.laterbox.app.movies.domain.model.PlaybackResolution.Available(
+                        title = "Severance",
+                        sources = listOf(
+                            com.laterbox.app.movies.domain.model.PlaybackSource(
+                                id = "src_1",
+                                url = "https://example.com/v.mp4",
+                                format = "mp4",
+                                qualityLabel = "720p",
+                                qualityHeight = 720,
+                                providerName = "moviebox"
+                            )
+                        )
+                    )
+                )
+        }
+        val vm = com.laterbox.app.movies.ui.MoviePlayerViewModel(
+            moviesRepository = flakyRepo
+        )
+        vm.load(providerId = "moviebox", titleId = "sev_1", seasonNumber = 1, episodeNumber = 1)
+        advanceUntilIdle()
+        vm.fetchSegmentMarkersIfNeeded(dur)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.segmentMarkers)
+        assertEquals(1, attempts)
+
+        // Second call retries and populates markers cleanly
+        vm.fetchSegmentMarkersIfNeeded(dur)
+        advanceUntilIdle()
+        assertEquals(2, attempts)
+        assertNotNull(vm.uiState.value.segmentMarkers)
+        assertEquals("tt11280740", vm.uiState.value.segmentMarkers!!.imdbId)
     }
 }
