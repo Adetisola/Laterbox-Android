@@ -119,8 +119,8 @@ class SurfaceSanitisationTest {
     fun deepLinksAndShareHelpers_neverExposeMovieBox() {
         val movieUrl = LaterboxDeepLinks.buildTitleUrl("moviebox", "9168495427082149592", MediaKind.MOVIE)
         val seriesUrl = LaterboxDeepLinks.buildTitleUrl("moviebox", "123456", MediaKind.TV_SERIES)
-        assertEquals("https://laterbox-website.vercel.app/movie/9168495427082149592", movieUrl)
-        assertEquals("https://laterbox-website.vercel.app/series/123456", seriesUrl)
+        assertEquals("https://laterbox.xyz/movie/9168495427082149592", movieUrl)
+        assertEquals("https://laterbox.xyz/series/123456", seriesUrl)
         assertCleanCopy("Movie deep link", movieUrl.orEmpty())
         assertCleanCopy("Series deep link", seriesUrl.orEmpty())
 

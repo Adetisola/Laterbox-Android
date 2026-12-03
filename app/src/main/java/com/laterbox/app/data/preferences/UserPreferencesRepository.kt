@@ -66,7 +66,8 @@ enum class CardTapAction(val label: String, val description: String) {
 }
 
 object MovieBoxEndpointConfig {
-    const val DEFAULT_PRODUCTION_BASE_URL = "https://laterbox-moviebox-api.vercel.app/"
+    const val DEFAULT_PRODUCTION_BASE_URL = "https://api.laterbox.xyz/"
+    const val LEGACY_PRODUCTION_BASE_URL = "https://laterbox-moviebox-api.vercel.app/"
     private val DEBUG_LOOPBACK_HOSTS = setOf("10.0.2.2", "localhost", "127.0.0.1")
 
     fun normalizeBaseUrl(rawUrl: String): String {

@@ -746,8 +746,18 @@ class MovieBoxProviderTest {
     @Test
     fun endpointConfig_defaultsToVercelHttpsAndValidatesReleaseUrls() {
         assertEquals(
-            "https://laterbox-moviebox-api.vercel.app/",
+            "https://api.laterbox.xyz/",
             com.laterbox.app.data.preferences.MovieBoxEndpointConfig.DEFAULT_PRODUCTION_BASE_URL
+        )
+        assertEquals(
+            "https://laterbox-moviebox-api.vercel.app/",
+            com.laterbox.app.data.preferences.MovieBoxEndpointConfig.LEGACY_PRODUCTION_BASE_URL
+        )
+        assertTrue(
+            com.laterbox.app.data.preferences.MovieBoxEndpointConfig.isValidBaseUrl(
+                "https://api.laterbox.xyz",
+                allowDebugCleartextLoopback = false
+            )
         )
         assertTrue(
             com.laterbox.app.data.preferences.MovieBoxEndpointConfig.isValidBaseUrl(

@@ -31,12 +31,16 @@ data class ParsedTitleDeepLink(
 object LaterboxDeepLinks {
 
     const val CANONICAL_SCHEME = "https"
-    const val CANONICAL_HOST = "laterbox-website.vercel.app"
+    const val CANONICAL_HOST = "laterbox.xyz"
     const val CANONICAL_ORIGIN = "$CANONICAL_SCHEME://$CANONICAL_HOST"
     private const val PRIMARY_PROVIDER = "moviebox"
     private const val NEUTRAL_ALIAS_PROVIDER = "catalogue"
 
-    val ALLOWED_HOSTS: Set<String> = setOf(CANONICAL_HOST)
+    val ALLOWED_HOSTS: Set<String> = setOf(
+        CANONICAL_HOST,
+        "www.laterbox.xyz",
+        "laterbox-website.vercel.app"
+    )
 
     val ALLOWED_PROVIDERS: Set<String> = setOf(
         PRIMARY_PROVIDER,

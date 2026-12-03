@@ -107,7 +107,7 @@ android {
         }
     }
 
-    val defaultMovieBoxBaseUrl = "https://laterbox-moviebox-api.vercel.app/"
+    val defaultMovieBoxBaseUrl = "https://api.laterbox.xyz/"
     val configuredMovieBoxUrl = resolveMovieBoxApiBaseUrl(project)
 
     buildTypes {

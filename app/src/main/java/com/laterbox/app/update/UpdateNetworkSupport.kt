@@ -165,10 +165,14 @@ internal object UpdateNetworkSupport {
 
     // ---- Official backend host ---------------------------------------------------------
 
-    const val OFFICIAL_BACKEND_HOST = "laterbox-moviebox-api.vercel.app"
+    const val OFFICIAL_BACKEND_HOST = "api.laterbox.xyz"
+    private val LEGACY_BACKEND_HOSTS = setOf("laterbox-moviebox-api.vercel.app")
 
-    fun isOfficialBackendHost(baseUrl: String): Boolean =
-        safeHost(baseUrl).equals(OFFICIAL_BACKEND_HOST, ignoreCase = true)
+    fun isOfficialBackendHost(baseUrl: String): Boolean {
+        val host = safeHost(baseUrl)
+        return host.equals(OFFICIAL_BACKEND_HOST, ignoreCase = true) ||
+            LEGACY_BACKEND_HOSTS.any { host.equals(it, ignoreCase = true) }
+    }
 
     // ---- Public GitHub fallback URLs ----------------------------------------------------
 

@@ -173,7 +173,7 @@ fun AboutLaterboxSection(
                         onClick = {
                             com.laterbox.app.ui.util.BrowserLauncher.openUrl(
                                 context,
-                                "https://laterbox-website.vercel.app/privacy",
+                                "${com.laterbox.app.ui.navigation.LaterboxDeepLinks.CANONICAL_ORIGIN}/privacy",
                                 colors,
                             )
                         },
@@ -184,7 +184,7 @@ fun AboutLaterboxSection(
                         onClick = {
                             com.laterbox.app.ui.util.BrowserLauncher.openUrl(
                                 context,
-                                "https://laterbox-website.vercel.app/terms",
+                                "${com.laterbox.app.ui.navigation.LaterboxDeepLinks.CANONICAL_ORIGIN}/terms",
                                 colors,
                             )
                         },

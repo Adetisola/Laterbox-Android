@@ -28,11 +28,11 @@ class LaterboxDeepLinksAndShareTest {
         val shortDramaUrl = LaterboxDeepLinks.buildTitleUrl("moviebox", "sd_42", MediaKind.SHORT_DRAMA)
         val iaMovieUrl = LaterboxDeepLinks.buildTitleUrl("ia", "charade-1963", MediaKind.MOVIE)
 
-        assertEquals("https://laterbox-website.vercel.app/movie/12345", movieUrl)
-        assertEquals("https://laterbox-website.vercel.app/movie/12345", catalogueMovieUrl)
-        assertEquals("https://laterbox-website.vercel.app/series/tmdb/tv-987", seriesUrl)
-        assertEquals("https://laterbox-website.vercel.app/series/sd_42", shortDramaUrl)
-        assertEquals("https://laterbox-website.vercel.app/movie/ia/charade-1963", iaMovieUrl)
+        assertEquals("https://laterbox.xyz/movie/12345", movieUrl)
+        assertEquals("https://laterbox.xyz/movie/12345", catalogueMovieUrl)
+        assertEquals("https://laterbox.xyz/series/tmdb/tv-987", seriesUrl)
+        assertEquals("https://laterbox.xyz/series/sd_42", shortDramaUrl)
+        assertEquals("https://laterbox.xyz/movie/ia/charade-1963", iaMovieUrl)
 
         assertFalse(movieUrl!!.contains("moviebox", ignoreCase = true))
         assertFalse(shortDramaUrl!!.contains("moviebox", ignoreCase = true))
@@ -40,38 +40,46 @@ class LaterboxDeepLinksAndShareTest {
 
     @Test
     fun `parseUrl accepts neutral, legacy moviebox, catalogue alias, and encoded provider links`() {
-        val neutralMovie = LaterboxDeepLinks.parseUrl("https://laterbox-website.vercel.app/movie/tt123456")
+        val neutralMovie = LaterboxDeepLinks.parseUrl("https://laterbox.xyz/movie/tt123456")
         assertNotNull(neutralMovie)
         assertEquals(DeepLinkMediaType.MOVIE, neutralMovie?.mediaType)
         assertEquals("moviebox", neutralMovie?.providerId)
         assertEquals("tt123456", neutralMovie?.titleId)
         assertEquals("movies/detail/moviebox/tt123456", LaterboxDeepLinks.toDestinationRoute(neutralMovie!!))
 
-        val neutralSeries = LaterboxDeepLinks.parseUrl("https://laterbox-website.vercel.app/series/sd_42/")
+        val wwwMovie = LaterboxDeepLinks.parseUrl("https://www.laterbox.xyz/movie/tt123456")
+        assertNotNull(wwwMovie)
+        assertEquals("tt123456", wwwMovie?.titleId)
+
+        val legacyHostMovie = LaterboxDeepLinks.parseUrl("https://laterbox-website.vercel.app/movie/tt123456")
+        assertNotNull(legacyHostMovie)
+        assertEquals("tt123456", legacyHostMovie?.titleId)
+
+        val neutralSeries = LaterboxDeepLinks.parseUrl("https://laterbox.xyz/series/sd_42/")
         assertNotNull(neutralSeries)
         assertEquals(DeepLinkMediaType.SERIES, neutralSeries?.mediaType)
         assertEquals("moviebox", neutralSeries?.providerId)
         assertEquals("sd_42", neutralSeries?.titleId)
         assertEquals("movies/detail/moviebox/sd_42", LaterboxDeepLinks.toDestinationRoute(neutralSeries!!))
 
-        val legacyMovie = LaterboxDeepLinks.parseUrl("https://laterbox-website.vercel.app/movie/moviebox/tt123456")
+        val legacyMovie = LaterboxDeepLinks.parseUrl("https://laterbox.xyz/movie/moviebox/tt123456")
         assertNotNull(legacyMovie)
         assertEquals("moviebox", legacyMovie?.providerId)
         assertEquals("tt123456", legacyMovie?.titleId)
         assertEquals("movies/detail/moviebox/tt123456", LaterboxDeepLinks.toDestinationRoute(legacyMovie!!))
 
-        val catalogueAlias = LaterboxDeepLinks.parseUrl("https://laterbox-website.vercel.app/series/catalogue/show_99")
+        val catalogueAlias = LaterboxDeepLinks.parseUrl("https://laterbox.xyz/series/catalogue/show_99")
         assertNotNull(catalogueAlias)
         assertEquals(DeepLinkMediaType.SERIES, catalogueAlias?.mediaType)
         assertEquals("moviebox", catalogueAlias?.providerId)
         assertEquals("show_99", catalogueAlias?.titleId)
 
-        val encodedNeutral = LaterboxDeepLinks.parseUrl("https://laterbox-website.vercel.app/movie/tt%3A123456")
+        val encodedNeutral = LaterboxDeepLinks.parseUrl("https://laterbox.xyz/movie/tt%3A123456")
         assertNotNull(encodedNeutral)
         assertEquals("tt:123456", encodedNeutral?.titleId)
         assertEquals("movies/detail/moviebox/tt%3A123456", LaterboxDeepLinks.toDestinationRoute(encodedNeutral!!))
 
-        val parsedSeries = LaterboxDeepLinks.parseUrl("https://laterbox-website.vercel.app/series/TMDB/show_88/")
+        val parsedSeries = LaterboxDeepLinks.parseUrl("https://laterbox.xyz/series/TMDB/show_88/")
         assertNotNull(parsedSeries)
         assertEquals(DeepLinkMediaType.SERIES, parsedSeries?.mediaType)
         assertEquals("tmdb", parsedSeries?.providerId)
@@ -137,7 +145,7 @@ class LaterboxDeepLinksAndShareTest {
             releaseYear = 2025
         )
         assertEquals(
-            "https://laterbox-website.vercel.app/movie/m42",
+            "https://laterbox.xyz/movie/m42",
             LaterboxShareHelper.resolveTitleShareUrl(summary)
         )
 
@@ -155,7 +163,7 @@ class LaterboxDeepLinksAndShareTest {
             sortTimestamp = 100L
         )
         assertEquals(
-            "https://laterbox-website.vercel.app/series/tmdb/777",
+            "https://laterbox.xyz/series/tmdb/777",
             LaterboxShareHelper.resolveSeriesGroupShareUrl(group)
         )
     }

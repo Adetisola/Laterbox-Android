@@ -52,6 +52,10 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="laterbox.xyz" android:pathPrefix="/movie/" />
+                <data android:scheme="https" android:host="laterbox.xyz" android:pathPrefix="/series/" />
+                <data android:scheme="https" android:host="www.laterbox.xyz" android:pathPrefix="/movie/" />
+                <data android:scheme="https" android:host="www.laterbox.xyz" android:pathPrefix="/series/" />
                 <data android:scheme="https" android:host="laterbox-website.vercel.app" android:pathPrefix="/movie/" />
                 <data android:scheme="https" android:host="laterbox-website.vercel.app" android:pathPrefix="/series/" />
             </intent-filter>

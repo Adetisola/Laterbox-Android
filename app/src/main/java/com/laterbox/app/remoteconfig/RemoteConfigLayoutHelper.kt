@@ -227,7 +227,7 @@ object RemoteConfigLayoutHelper {
                 ?: serverBlock.minimumSupportedVersionCode
             val msg = versionPolicy.updateMessage.ifBlank { serverBlock.message }
             val fallbackUrl = targetTag.takeIf { it.isNotBlank() }
-                ?.let { "https://laterbox-website.vercel.app/releases/$it" }
+                ?.let { "${com.laterbox.app.ui.navigation.LaterboxDeepLinks.CANONICAL_ORIGIN}/releases/$it" }
                 ?: serverBlock.updateUrl
             return AdaptiveUpdatePromptPolicy(
                 mode = AdaptiveUpdateModalMode.REQUIRED,
@@ -245,7 +245,7 @@ object RemoteConfigLayoutHelper {
             val targetCode = versionPolicy.recommendedVersionCode.takeIf { it > 0 }
                 ?: versionPolicy.minimumSupportedVersionCode
             val fallbackUrl = targetTag.takeIf { it.isNotBlank() }
-                ?.let { "https://laterbox-website.vercel.app/releases/$it" }
+                ?.let { "${com.laterbox.app.ui.navigation.LaterboxDeepLinks.CANONICAL_ORIGIN}/releases/$it" }
                 ?: VersionEnforcementBlockState.DEFAULT_UPDATE_URL
             return AdaptiveUpdatePromptPolicy(
                 mode = AdaptiveUpdateModalMode.REQUIRED,
@@ -261,7 +261,7 @@ object RemoteConfigLayoutHelper {
         if (shouldShowRecommendedUpdateBanner(versionPolicy, currentVersionCode, dismissedInSession)) {
             val targetTag = versionPolicy.recommendedTag
             val fallbackUrl = targetTag.takeIf { it.isNotBlank() }
-                ?.let { "https://laterbox-website.vercel.app/releases/$it" }
+                ?.let { "${com.laterbox.app.ui.navigation.LaterboxDeepLinks.CANONICAL_ORIGIN}/releases/$it" }
                 ?: VersionEnforcementBlockState.DEFAULT_UPDATE_URL
             return AdaptiveUpdatePromptPolicy(
                 mode = AdaptiveUpdateModalMode.AVAILABLE,

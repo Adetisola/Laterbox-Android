@@ -95,12 +95,14 @@ class UpdaterResilienceTest {
 
     @Test
     fun `production backend host is the official one and wrong hosts are detected`() {
+        assertTrue(UpdateNetworkSupport.isOfficialBackendHost("https://api.laterbox.xyz/"))
+        assertTrue(UpdateNetworkSupport.isOfficialBackendHost("https://API.laterbox.xyz/updates/laterbox/latest"))
         assertTrue(UpdateNetworkSupport.isOfficialBackendHost("https://laterbox-moviebox-api.vercel.app/"))
         assertTrue(UpdateNetworkSupport.isOfficialBackendHost("https://LATERBOX-moviebox-api.vercel.app/updates/laterbox/latest"))
         assertFalse(UpdateNetworkSupport.isOfficialBackendHost("https://letterboxd-moviebox-api.vercel.app/"))
         assertFalse(UpdateNetworkSupport.isOfficialBackendHost("not a url"))
         assertEquals(
-            "https://laterbox-moviebox-api.vercel.app/",
+            "https://api.laterbox.xyz/",
             "https://${UpdateNetworkSupport.OFFICIAL_BACKEND_HOST}/"
         )
     }

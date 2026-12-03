@@ -24,7 +24,7 @@ data class VersionEnforcementBlockState(
     val detectedAtEpochMs: Long = 0L,
 ) {
     companion object {
-        const val DEFAULT_UPDATE_URL = "https://laterbox-website.vercel.app"
+        const val DEFAULT_UPDATE_URL = com.laterbox.app.ui.navigation.LaterboxDeepLinks.CANONICAL_ORIGIN
     }
 }
 
