@@ -205,7 +205,7 @@ class LaterboxShareCardTest {
             ratingSourceLabel = "IMDb",
             durationFormatted = "1h 56m",
             posterUrl = null,
-            shareUrl = "https://laterbox-website.vercel.app/movie/arrival"
+            shareUrl = "https://laterbox.xyz/movie/arrival"
         )
         try {
             repeat(5) { idx ->
@@ -326,7 +326,7 @@ class LaterboxShareCardTest {
         assertEquals(Intent.ACTION_SEND, targetIntent!!.action)
         assertEquals("image/png", targetIntent.type)
         assertEquals(
-            "Watch \"Past Lives\" on Laterbox\nhttps://laterbox-website.vercel.app/movie/m42",
+            "Watch \"Past Lives\" on Laterbox\nhttps://laterbox.xyz/movie/m42",
             targetIntent.getStringExtra(Intent.EXTRA_TEXT)
         )
         @Suppress("DEPRECATION")
@@ -427,7 +427,7 @@ class LaterboxShareCardTest {
         assertNotNull(innerIntent)
         assertEquals("text/plain", innerIntent!!.type)
         assertEquals(
-            "Watch \"Shogun\" on Laterbox\nhttps://laterbox-website.vercel.app/series/tvmaze/s55",
+            "Watch \"Shogun\" on Laterbox\nhttps://laterbox.xyz/series/tvmaze/s55",
             innerIntent.getStringExtra(Intent.EXTRA_TEXT)
         )
         assertEquals(1, dismissedCount)
@@ -618,7 +618,7 @@ class LaterboxShareCardTest {
         assertNotNull(sendIntent)
         assertEquals("image/png", sendIntent!!.type)
         assertEquals(
-            "Watch \"Parasite\" on Laterbox\nhttps://laterbox-website.vercel.app/movie/m901",
+            "Watch \"Parasite\" on Laterbox\nhttps://laterbox.xyz/movie/m901",
             sendIntent.getStringExtra(Intent.EXTRA_TEXT)
         )
         @Suppress("DEPRECATION")
