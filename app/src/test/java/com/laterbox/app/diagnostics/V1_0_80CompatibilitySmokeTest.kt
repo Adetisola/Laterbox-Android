@@ -181,7 +181,7 @@ class V1_0_80CompatibilitySmokeTest {
                         """.trimIndent()
                     )
 
-                    path == "/detail/1001" -> gzipJson(
+                    path.startsWith("/detail/1001") -> gzipJson(
                         cacheControl = "private, max-age=120, stale-while-revalidate=300",
                         json = """
                         {

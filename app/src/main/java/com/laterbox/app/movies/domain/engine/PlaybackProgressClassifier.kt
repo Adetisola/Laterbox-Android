@@ -152,8 +152,16 @@ object PlaybackProgressClassifier {
                 nextState = PlaybackProgressState.STORY_COMPLETED
             }
             cleanDur > 0L && ratio >= input.config.nearCompletionRatio -> {
-                // Critical rule: 95% NEVER auto-completes on its own!
-                nextState = PlaybackProgressState.NEAR_COMPLETION
+                val canFallbackComplete = input.outroStartMs == null &&
+                    input.isGenuineTick &&
+                    !likelyForwardSeekJump &&
+                    (totalWatchedMs >= minGenuineWatchForAutoEnd || input.previousState == PlaybackProgressState.IN_PROGRESS || input.previousState == PlaybackProgressState.NEAR_COMPLETION)
+                if (canFallbackComplete) {
+                    nextState = PlaybackProgressState.STORY_COMPLETED
+                    if (nextStoryAt == null) nextStoryAt = input.nowMs
+                } else {
+                    nextState = PlaybackProgressState.NEAR_COMPLETION
+                }
             }
             meetsMinimumEntryThreshold || input.previousState.isContinueWatchingEligible -> {
                 nextState = PlaybackProgressState.IN_PROGRESS

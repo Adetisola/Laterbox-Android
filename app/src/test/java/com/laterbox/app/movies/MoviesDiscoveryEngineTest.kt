@@ -612,10 +612,67 @@ class MoviesDiscoveryEngineTest {
             hiddenMediaKeys = emptySet(),
             profile = profile
         )
+        val trendingProcessed = processed.first { it.id == "trending_now" }
+        val cyberpunkProcessed = processed.first { it.id == "cyberpunk_picks" }
         // Global Trending stays untouched in canonical order
-        assertEquals(listOf("new_com", "new_sf"), processed[0].items.map { it.id })
+        assertEquals(listOf("new_com", "new_sf"), trendingProcessed.items.map { it.id })
         // Category section subtly reorders aligned items to front while preserving all eligible items
-        assertEquals("new_sf", processed[1].items.first().id)
-        assertEquals(3, processed[1].items.size)
+        assertEquals("new_sf", cyberpunkProcessed.items.first().id)
+        assertEquals(3, cyberpunkProcessed.items.size)
+        // Preference-aligned category section is promoted ahead of neutral sections
+        assertEquals("cyberpunk_picks", processed.first().id)
+    }
+
+    @Test
+    fun personalizeBrowseSections_boostsSeasonalCategoriesWithDefaultAndRemoteRules() {
+        val actionSection = BrowseSection(
+            id = "action_hits",
+            title = "Action Hits",
+            subtitle = null,
+            style = SectionStyle.RAIL,
+            items = listOf(sampleTitle("a1", "Action 1"), sampleTitle("a2", "Action 2"))
+        )
+        val horrorSection = BrowseSection(
+            id = "halloween_horror",
+            title = "Halloween Horror",
+            subtitle = null,
+            style = SectionStyle.RAIL,
+            items = listOf(sampleTitle("h1", "Horror 1"), sampleTitle("h2", "Horror 2"))
+        )
+
+        // In October, default seasonal rules promote Halloween Horror above Action Hits
+        val octoberOrdered = MoviesDiscoveryEngine.personalizeBrowseSections(
+            sections = listOf(actionSection, horrorSection),
+            currentMonth = 10,
+            currentDay = 25
+        )
+        assertEquals(listOf("halloween_horror", "action_hits"), octoberOrdered.map { it.id })
+
+        // In March, no default rule matches, so provider order is preserved
+        val marchOrdered = MoviesDiscoveryEngine.personalizeBrowseSections(
+            sections = listOf(actionSection, horrorSection),
+            currentMonth = 3,
+            currentDay = 15
+        )
+        assertEquals(listOf("action_hits", "halloween_horror"), marchOrdered.map { it.id })
+
+        // Remote config seasonal rule overrides defaults
+        val remoteRule = com.laterbox.app.remoteconfig.SeasonalCategoryRule(
+            id = "spring_action",
+            label = "Spring Action",
+            startMonth = 3,
+            startDay = 1,
+            endMonth = 3,
+            endDay = 31,
+            keywords = listOf("action"),
+            boost = 40.0
+        )
+        val marchRemoteOrdered = MoviesDiscoveryEngine.personalizeBrowseSections(
+            sections = listOf(horrorSection, actionSection),
+            seasonalRules = listOf(remoteRule),
+            currentMonth = 3,
+            currentDay = 15
+        )
+        assertEquals(listOf("action_hits", "halloween_horror"), marchRemoteOrdered.map { it.id })
     }
 }

@@ -187,7 +187,9 @@ fun MoviesCatalogueScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            IconButton(
+            com.laterbox.app.ui.components.LaterboxIconButton(
+                iconRes = LaterboxIcons.ArrowLeft,
+                contentDescription = "Back",
                 onClick = {
                     if (isDropdownOpen) {
                         dismissSearch()
@@ -196,13 +198,7 @@ fun MoviesCatalogueScreen(
                     }
                 },
                 modifier = Modifier.testTag("catalogue_back_button")
-            ) {
-                Icon(
-                    painter = painterResource(LaterboxIcons.ArrowLeft),
-                    contentDescription = "Back",
-                    tint = colors.textPrimary
-                )
-            }
+            )
 
             Surface(
                 modifier = Modifier
@@ -297,12 +293,38 @@ fun MoviesCatalogueScreen(
                     }
                 }
             }
+
+            val hasActiveFilters = uiState.selectedKind != null ||
+                uiState.selectedGenre != "All" ||
+                uiState.selectedCountry != "All" ||
+                uiState.selectedLanguage != "All" ||
+                uiState.selectedYear != "All" ||
+                uiState.selectedRuntimeBucket != RuntimeBucket.ALL ||
+                uiState.activeShortcut != null ||
+                uiState.sort != CatalogueSort.POPULAR
+            val activeFilterCount = listOf(
+                uiState.selectedKind != null,
+                uiState.selectedGenre != "All",
+                uiState.selectedCountry != "All",
+                uiState.selectedLanguage != "All",
+                uiState.selectedYear != "All",
+                uiState.selectedRuntimeBucket != RuntimeBucket.ALL,
+                uiState.activeShortcut != null,
+                uiState.sort != CatalogueSort.POPULAR
+            ).count { it }
+
+            com.laterbox.app.ui.components.LaterboxIconButton(
+                iconRes = LaterboxIcons.Filter,
+                contentDescription = if (activeFilterCount > 0) "Filters ($activeFilterCount active)" else "Filters",
+                selected = showExpandedFilters || hasActiveFilters,
+                onClick = { showExpandedFilters = !showExpandedFilters },
+                modifier = Modifier.testTag("catalogue_filters_toggle")
+            )
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxSize()) {
 
-        // Kind Filters + Expanded Filters Toggle + Reset Row
         val hasActiveFilters = uiState.selectedKind != null ||
             uiState.selectedGenre != "All" ||
             uiState.selectedCountry != "All" ||
@@ -311,82 +333,6 @@ fun MoviesCatalogueScreen(
             uiState.selectedRuntimeBucket != RuntimeBucket.ALL ||
             uiState.activeShortcut != null ||
             uiState.sort != CatalogueSort.POPULAR
-        val expandedCount = listOf(
-            uiState.selectedLanguage != "All",
-            uiState.selectedYear != "All",
-            uiState.selectedRuntimeBucket != RuntimeBucket.ALL
-        ).count { it }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(
-                    null to "All",
-                    MediaKind.MOVIE to "Movies",
-                    MediaKind.TV_SERIES to "TV Series",
-                    MediaKind.SHORT_DRAMA to "Short Dramas"
-                ).forEach { (kind, label) ->
-                    val selected = uiState.selectedKind == kind
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectKind(kind) },
-                        label = {
-                            Text(
-                                text = label,
-                                style = typography.uiLabel.copy(fontSize = 12.sp)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.accentContainer,
-                            selectedLabelColor = colors.accentPrimary,
-                            containerColor = colors.surfacePrimary,
-                            labelColor = colors.textSecondary
-                        ),
-                        modifier = Modifier.testTag("filter_kind_${kind?.wireValue ?: "all"}")
-                    )
-                }
-                FilterChip(
-                    selected = showExpandedFilters || expandedCount > 0,
-                    onClick = { showExpandedFilters = !showExpandedFilters },
-                    label = {
-                        Text(
-                            text = if (expandedCount > 0) "Filters ($expandedCount)" else "Filters",
-                            style = typography.uiLabel.copy(fontSize = 12.sp)
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.accentContainer,
-                        selectedLabelColor = colors.accentPrimary,
-                        containerColor = colors.surfacePrimary,
-                        labelColor = colors.textSecondary
-                    ),
-                    modifier = Modifier.testTag("catalogue_filters_toggle")
-                )
-            }
-            if (hasActiveFilters) {
-                TextButton(
-                    onClick = onResetFilters,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.testTag("catalogue_reset_filters")
-                ) {
-                    Text(
-                        text = "Reset",
-                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.accentPrimary
-                    )
-                }
-            }
-        }
 
         AnimatedVisibility(visible = showExpandedFilters) {
             Surface(
@@ -395,13 +341,188 @@ fun MoviesCatalogueScreen(
                 border = BorderStroke(0.75.dp, colors.borderSubtle),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
                     .testTag("catalogue_expanded_filters_panel")
             ) {
                 Column(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Filters",
+                            style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        if (hasActiveFilters) {
+                            TextButton(
+                                onClick = onResetFilters,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("catalogue_reset_filters")
+                            ) {
+                                Text(
+                                    text = "Reset",
+                                    style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.accentPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    // Type
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item(key = "cat_kind_lbl") {
+                            Text(
+                                text = "Type",
+                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                        }
+                        items(
+                            listOf(
+                                null to "All",
+                                MediaKind.MOVIE to "Movies",
+                                MediaKind.TV_SERIES to "TV Series",
+                                MediaKind.SHORT_DRAMA to "Short Dramas"
+                            ),
+                            key = { (kind, _) -> "kind_${kind?.wireValue ?: "all"}" }
+                        ) { (kind, label) ->
+                            val selected = uiState.selectedKind == kind
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onSelectKind(kind) }
+                                    .testTag("filter_kind_${kind?.wireValue ?: "all"}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = typography.uiLabel.copy(fontSize = 11.sp),
+                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Sort
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item(key = "cat_sort_lbl") {
+                            Text(
+                                text = "Sort",
+                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                        }
+                        items(CatalogueSort.entries, key = { "sort_${it.name}" }) { sort ->
+                            val selected = uiState.sort == sort
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onSelectSort(sort) }
+                                    .testTag("sort_${sort.wireValue}")
+                            ) {
+                                Text(
+                                    text = sort.label,
+                                    style = typography.uiLabel.copy(fontSize = 11.sp),
+                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Genre
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item(key = "cat_genre_lbl") {
+                            Text(
+                                text = "Genre",
+                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                        }
+                        items(
+                            uiState.availableGenres.distinct().filterNot { it.equals("Fantasy", ignoreCase = true) },
+                            key = { "genre_$it" }
+                        ) { genre ->
+                            val selected = uiState.selectedGenre.equals(genre, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onSelectGenre(genre) }
+                                    .testTag("genre_chip_$genre")
+                            ) {
+                                Text(
+                                    text = genre,
+                                    style = typography.uiLabel.copy(fontSize = 11.sp),
+                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Region
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item(key = "cat_region_lbl") {
+                            Text(
+                                text = "Region",
+                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                        }
+                        items(uiState.availableCountries, key = { "country_$it" }) { country ->
+                            val selected = uiState.selectedCountry.equals(country, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onSelectCountry(country) }
+                                    .testTag("catalogue_country_${country.lowercase().replace(' ', '_')}")
+                            ) {
+                                Text(
+                                    text = if (country == "All") "All Regions" else country,
+                                    style = typography.uiLabel.copy(fontSize = 11.sp),
+                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Year
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -434,6 +555,8 @@ fun MoviesCatalogueScreen(
                             }
                         }
                     }
+
+                    // Length
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -466,6 +589,8 @@ fun MoviesCatalogueScreen(
                             }
                         }
                     }
+
+                    // Language
                     if (uiState.availableLanguages.size > 1) {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 12.dp),
@@ -500,118 +625,42 @@ fun MoviesCatalogueScreen(
                             }
                         }
                     }
-                }
-            }
-        }
 
-        if (uiState.query.isBlank()) {
-            // Discovery Shortcuts & Country Row
-            LazyRow(
-                modifier = Modifier.testTag("catalogue_shortcuts_row"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(MoviesDiscoveryShortcut.entries, key = { "shortcut_${it.id}" }) { shortcut ->
-                    val selected = uiState.activeShortcut == shortcut
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (selected) colors.accentPrimary else colors.surfacePrimary,
-                        border = BorderStroke(0.75.dp, if (selected) colors.accentPrimary else colors.borderSubtle),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { onSelectShortcut(shortcut) }
-                            .testTag("catalogue_shortcut_${shortcut.id}")
-                    ) {
-                        Text(
-                            text = shortcut.label,
-                            style = typography.uiLabel.copy(
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-                item(key = "shortcut_country_divider") {
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(18.dp)
-                            .background(colors.borderSubtle)
-                    )
-                }
-                items(uiState.availableCountries, key = { "country_$it" }) { country ->
-                    val selected = uiState.selectedCountry.equals(country, ignoreCase = true)
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (selected) colors.accentContainer else colors.surfacePrimary,
-                        border = BorderStroke(0.75.dp, if (selected) colors.accentPrimary else colors.borderSubtle),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { onSelectCountry(country) }
-                            .testTag("catalogue_country_${country.lowercase().replace(' ', '_')}")
-                    ) {
-                        Text(
-                            text = if (country == "All") "All Regions" else country,
-                            style = typography.uiLabel.copy(
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                            ),
-                            color = if (selected) colors.accentPrimary else colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-
-            // Sort + Genre Row
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items(CatalogueSort.entries, key = { "sort_${it.name}" }, contentType = { "sort_pill" }) { sort ->
-                    val selected = uiState.sort == sort
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) colors.textPrimary else colors.surfaceSecondary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelectSort(sort) }
-                            .testTag("sort_${sort.wireValue}")
-                    ) {
-                        Text(
-                            text = sort.label,
-                            style = typography.metaText.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                            color = if (selected) colors.backgroundPrimary else colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                items(
-                    uiState.availableGenres.distinct(),
-                    key = { "genre_$it" },
-                    contentType = { "genre_pill" }
-                ) { genre ->
-                    val selected = uiState.selectedGenre.equals(genre, ignoreCase = true)
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (selected) colors.accentPrimary else colors.surfacePrimary,
-                        border = BorderStroke(0.75.dp, if (selected) colors.accentPrimary else colors.borderSubtle),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { onSelectGenre(genre) }
-                            .testTag("genre_chip_$genre")
-                    ) {
-                        Text(
-                            text = genre,
-                            style = typography.uiLabel.copy(fontSize = 12.sp),
-                            color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                    // Quick Collections / Shortcuts
+                    if (uiState.query.isBlank()) {
+                        LazyRow(
+                            modifier = Modifier.testTag("catalogue_shortcuts_row"),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            item(key = "cat_shortcut_lbl") {
+                                Text(
+                                    text = "Mood",
+                                    style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                            items(MoviesDiscoveryShortcut.entries, key = { "shortcut_${it.id}" }) { shortcut ->
+                                val selected = uiState.activeShortcut == shortcut
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .clickable { onSelectShortcut(shortcut) }
+                                        .testTag("catalogue_shortcut_${shortcut.id}")
+                                ) {
+                                    Text(
+                                        text = shortcut.label,
+                                        style = typography.uiLabel.copy(fontSize = 11.sp),
+                                        color = if (selected) colors.onAccentPrimary else colors.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

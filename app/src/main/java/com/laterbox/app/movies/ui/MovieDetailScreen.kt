@@ -808,7 +808,7 @@ fun MovieDetailScreen(
                                                                     modifier = Modifier.testTag("detail_action_rewatch")
                                                                 )
                                                                 DropdownMenuItem(
-                                                                    text = { Text("Mark unwatched", color = colors.textPrimary) },
+                                                                    text = { Text("Mark as unwatched", color = colors.textPrimary) },
                                                                     leadingIcon = {
                                                                         Icon(
                                                                             painter = painterResource(LaterboxIcons.EyeOff),
@@ -1348,7 +1348,7 @@ fun MovieDetailScreen(
                                         Text(
                                             text = if (uiState.memberCollectionIds.isNotEmpty()) {
                                                 "In ${uiState.memberCollectionIds.size} Collection${if (uiState.memberCollectionIds.size == 1) "" else "s"}"
-                                            } else "Add to Collection",
+                                            } else "Add to",
                                             style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
                                             color = colors.textPrimary
                                         )
@@ -1418,7 +1418,7 @@ fun MovieDetailScreen(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = if (uiState.isTitleCompleted) "Mark unwatched" else "Mark as watched",
+                                            text = if (uiState.isTitleCompleted) "Mark as unwatched" else "Mark as watched",
                                             style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
                                             color = colors.textPrimary
                                         )
@@ -2342,16 +2342,6 @@ private fun EpisodeRowCard(
                         )
                     }
                 }
-                if (isDownloaded) {
-                    OfflineAvailabilityBadge(
-                        availability = OfflineMediaAvailability(OfflineAvailabilityStatus.EPISODE_READY),
-                        compact = true,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(4.dp)
-                            .testTag("episode_offline_badge_${episode.seasonNumber}_${episode.episodeNumber}")
-                    )
-                }
                 if (partialProgress != null) {
                     LinearProgressIndicator(
                         progress = { partialProgress },
@@ -2388,12 +2378,17 @@ private fun EpisodeRowCard(
                 val epMeta = buildList {
                     episode.runtimeMinutes?.let { add("${it}m") }
                     if (isWatched) add("Watched")
+                    else if (isDownloaded) add("Ready to watch")
                 }.joinToString(" · ")
                 if (epMeta.isNotBlank()) {
                     Text(
                         text = epMeta,
                         style = typography.caption,
-                        color = if (isWatched) colors.accentPrimary else colors.textSecondary
+                        color = when {
+                            isWatched -> colors.accentPrimary
+                            isDownloaded -> Color(0xFF4CAF50)
+                            else -> colors.textSecondary
+                        }
                     )
                 }
                 episode.overview?.let { overview ->
@@ -2580,7 +2575,7 @@ private fun EpisodeDownloadActionButton(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    painter = painterResource(LaterboxIcons.Check),
+                                    painter = painterResource(LaterboxIcons.Download),
                                     contentDescription = contentDesc,
                                     tint = Color(0xFF4CAF50),
                                     modifier = Modifier.size(14.dp)

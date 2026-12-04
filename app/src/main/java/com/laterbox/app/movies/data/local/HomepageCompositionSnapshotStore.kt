@@ -29,6 +29,7 @@ data class PersistedHomepageCompositionSnapshot(
     val generatedAtMs: Long,
     val feed: MoviesHomeFeed,
     val rankedHeroBanners: List<MovieTitleSummary> = emptyList(),
+    val eiHeroPicks: List<PersonalizedTitleRecommendation> = emptyList(),
     val becauseYouWatchedGroups: List<BecauseYouWatchedGroup> = emptyList(),
     val personalizedForYouRail: List<PersonalizedTitleRecommendation> = emptyList(),
     val isPersonalizationActive: Boolean = false,
@@ -131,6 +132,15 @@ internal object HomepageSnapshotJsonCodec {
         put("generatedAtMs", snapshot.generatedAtMs)
         put("feedJson", MoviesCacheJsonCodec.encodeHomeFeed(snapshot.feed))
         put("rankedHeroBanners", encodeSummaryArray(snapshot.rankedHeroBanners))
+        put("eiHeroPicks", JSONArray().apply {
+            snapshot.eiHeroPicks.forEach { rec ->
+                put(JSONObject().apply {
+                    put("item", MoviesCacheJsonCodec.encodeSummary(rec.item))
+                    put("score", rec.score)
+                    put("rationale", rec.rationale)
+                })
+            }
+        })
         put("becauseYouWatchedGroups", JSONArray().apply {
             snapshot.becauseYouWatchedGroups.forEach { g ->
                 put(JSONObject().apply {
@@ -324,6 +334,23 @@ internal object HomepageSnapshotJsonCodec {
 
         val v3Comp = obj.optJSONObject("activeV3Composition")?.let { HomepageCompositionV3Dto.fromJson(it) }
 
+        val heroPicksArr = obj.optJSONArray("eiHeroPicks")
+        val heroPicks = buildList {
+            if (heroPicksArr != null) {
+                for (i in 0 until heroPicksArr.length()) {
+                    val rObj = heroPicksArr.optJSONObject(i) ?: continue
+                    val itemObj = rObj.optJSONObject("item") ?: continue
+                    add(
+                        PersonalizedTitleRecommendation(
+                            item = MoviesCacheJsonCodec.decodeSummary(itemObj),
+                            score = rObj.optDouble("score", 0.0),
+                            rationale = rObj.optString("rationale", "Picked for you")
+                        )
+                    )
+                }
+            }
+        }
+
         PersistedHomepageCompositionSnapshot(
             accountScope = entity.accountScope,
             schemaVersion = entity.schemaVersion,
@@ -332,6 +359,7 @@ internal object HomepageSnapshotJsonCodec {
             generatedAtMs = entity.generatedAtMs,
             feed = feed,
             rankedHeroBanners = decodeSummaryArray(obj.optJSONArray("rankedHeroBanners")),
+            eiHeroPicks = heroPicks,
             becauseYouWatchedGroups = byw,
             personalizedForYouRail = picked,
             isPersonalizationActive = obj.optBoolean("isPersonalizationActive", entity.personalizationEnabled),

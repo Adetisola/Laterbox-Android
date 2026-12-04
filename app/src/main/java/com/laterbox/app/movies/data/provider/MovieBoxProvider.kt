@@ -772,6 +772,7 @@ class MovieBoxProvider(
             val url = requireBaseHttpUrl().newBuilder()
                 .addPathSegment("detail")
                 .addPathSegment(titleId)
+                .addQueryParameter("fast", "1")
                 .build()
 
             val body = executeGet(url)

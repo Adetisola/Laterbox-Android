@@ -2,6 +2,8 @@ package com.laterbox.app.media.share
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -330,6 +332,120 @@ fun LaterboxTitleShareBottomSheet(
                     }
                 }
             }
+
+            val directTargets = remember(context) {
+                LaterboxShareHelper.resolveInstalledDirectShareTargets(context)
+            }
+            if (directTargets.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("share_direct_targets_section"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Share directly to",
+                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textSecondary
+                    )
+                    androidx.compose.foundation.lazy.LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(
+                            count = directTargets.size,
+                            key = { idx -> directTargets[idx].app.id }
+                        ) { idx ->
+                            val target = directTargets[idx]
+                            val appBitmap: ImageBitmap? = remember(target.app.id, target.iconDrawable) {
+                                val drawable = target.iconDrawable
+                                if (drawable == null) {
+                                    null
+                                } else {
+                                    runCatching {
+                                        val bmp = android.graphics.Bitmap.createBitmap(
+                                            96,
+                                            96,
+                                            android.graphics.Bitmap.Config.ARGB_8888
+                                        )
+                                        val canvas = android.graphics.Canvas(bmp)
+                                        drawable.setBounds(0, 0, 96, 96)
+                                        drawable.draw(canvas)
+                                        bmp.asImageBitmap()
+                                    }.getOrNull()
+                                }
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !isExporting) {
+                                        if (isExporting) return@clickable
+                                        isExporting = true
+                                        statusErrorMessage = null
+                                        scope.launch {
+                                            val outcome = try {
+                                                LaterboxShareHelper.shareDirectlyToApp(
+                                                    context = context,
+                                                    target = target,
+                                                    item = item,
+                                                    theme = selectedTheme
+                                                )
+                                            } finally {
+                                                isExporting = false
+                                            }
+                                            when (outcome) {
+                                                is LaterboxShareHelper.CardExportOutcome.Shared -> onDismiss()
+                                                is LaterboxShareHelper.CardExportOutcome.SavedButShareFailed -> {
+                                                    statusErrorMessage = outcome.errorMessage
+                                                }
+                                                is LaterboxShareHelper.CardExportOutcome.Failed -> {
+                                                    statusErrorMessage = outcome.errorMessage
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("share_direct_${target.app.id}")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surfaceSecondary,
+                                    border = BorderStroke(0.75.dp, colors.borderSubtle),
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (appBitmap != null) {
+                                            Image(
+                                                bitmap = appBitmap,
+                                                contentDescription = target.app.label,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(CircleShape)
+                                            )
+                                        } else {
+                                            Icon(
+                                                painter = painterResource(LaterboxIcons.Send),
+                                                contentDescription = target.app.label,
+                                                tint = colors.accentPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = target.app.label,
+                                    style = typography.caption,
+                                    color = colors.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -500,18 +616,11 @@ internal fun TitleShareCardPreview(
                     ) {
                         Row(
                             modifier = Modifier.padding(
-                                horizontal = pxToDp(16f),
+                                horizontal = pxToDp(18f),
                                 vertical = pxToDp(8f)
                             ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(pxToDp(10f))
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(pxToDp(9f))
-                                    .clip(CircleShape)
-                                    .background(palette.accentPrimary)
-                            )
                             Text(
                                 text = card.mediaTypeLabel.uppercase(Locale.US),
                                 style = TextStyle(
@@ -533,7 +642,7 @@ internal fun TitleShareCardPreview(
                 Box(
                     modifier = Modifier
                         .weight(1f, fill = true)
-                        .padding(vertical = pxToDp(26f))
+                        .padding(vertical = pxToDp(12f))
                         .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(pxToDp(22f)))
@@ -594,15 +703,15 @@ internal fun TitleShareCardPreview(
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(pxToDp(12f))
+                    verticalArrangement = Arrangement.spacedBy(pxToDp(10f))
                 ) {
                     Text(
                         text = card.title,
                         style = TextStyle(
                             fontFamily = NewsreaderFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = pxToSp(42f),
-                            lineHeight = pxToSp(46f),
+                            fontSize = pxToSp(48f),
+                            lineHeight = pxToSp(52f),
                             letterSpacing = (-0.4).sp
                         ),
                         color = palette.textPrimary,
@@ -636,8 +745,8 @@ internal fun TitleShareCardPreview(
                             style = TextStyle(
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.Medium,
-                                fontSize = pxToSp(25f),
-                                lineHeight = pxToSp(30f)
+                                fontSize = pxToSp(28f),
+                                lineHeight = pxToSp(33f)
                             ),
                             color = palette.textSecondary,
                             textAlign = TextAlign.Center,
@@ -653,8 +762,8 @@ internal fun TitleShareCardPreview(
                             style = TextStyle(
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.Normal,
-                                fontSize = pxToSp(23f),
-                                lineHeight = pxToSp(28f)
+                                fontSize = pxToSp(25f),
+                                lineHeight = pxToSp(30f)
                             ),
                             color = palette.textTertiary,
                             textAlign = TextAlign.Center,
@@ -664,32 +773,40 @@ internal fun TitleShareCardPreview(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(pxToDp(8f)))
-                    HorizontalDivider(
-                        thickness = 0.75.dp,
-                        color = palette.borderSubtle
-                    )
+                    Spacer(modifier = Modifier.height(pxToDp(6f)))
                     Row(
-                        modifier = Modifier.padding(top = pxToDp(6f)),
+                        modifier = Modifier.padding(top = pxToDp(4f)),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(pxToDp(12f))
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(pxToDp(22f))
-                                .height(pxToDp(4f))
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(palette.accentPrimary)
+                                .size(pxToDp(32f))
+                                .clip(RoundedCornerShape(pxToDp(8f)))
+                                .background(Color(0xFF1B1A18)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                contentDescription = "Laterbox logo",
+                                modifier = Modifier.size(pxToDp(26f))
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(pxToDp(22f))
+                                .background(palette.borderSubtle)
                         )
                         Text(
-                            text = "DISCOVERED ON LATERBOX",
+                            text = "laterbox.xyz",
                             style = TextStyle(
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.Medium,
-                                fontSize = pxToSp(20f),
-                                letterSpacing = 1.sp
+                                fontSize = pxToSp(22f),
+                                letterSpacing = 0.6.sp
                             ),
-                            color = palette.textTertiary,
+                            color = palette.textSecondary,
                             maxLines = 1
                         )
                     }

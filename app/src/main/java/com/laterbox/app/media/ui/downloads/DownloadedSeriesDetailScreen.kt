@@ -283,6 +283,7 @@ fun DownloadedSeriesDetailScreen(
                         onOpen = { onOpenEpisode(asset) },
                         onExport = { onExportEpisode(asset) },
                         onDelete = { pendingDeleteEpisode = asset },
+                        useLandscapeThumbnail = true,
                         isSelected = false,
                         isInSelectionMode = false,
                         onLongClick = {},

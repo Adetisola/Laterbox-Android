@@ -1231,45 +1231,6 @@ private fun ActiveVideoPlayerContent(
             if (!isSeeking && !isHorizontalScrubbing) {
                 clockState.positionMs = cur
             }
-            if (!isLocalFile && exoPlayer.isPlaying && !isSeeking && !isHorizontalScrubbing && dur > 0L) {
-                val prefsNow = latestPlaybackPreferences
-                val autoTarget = com.laterbox.app.movies.domain.engine.SmartAutoplayController.evaluateAutoSeekTarget(
-                    positionMs = cur,
-                    durationMs = dur,
-                    segmentMarkers = latestSegmentMarkers,
-                    autoSkipEnabled = latestIntroSkipEnabled && (prefsNow.autoSkipIntro || prefsNow.autoSkipCredits),
-                    isLocked = isLocked,
-                    isInPip = latestIsInPip,
-                    hasError = playerErrorText != null,
-                    isScrubbing = isHorizontalScrubbing,
-                    autoSkipIntro = latestIntroSkipEnabled && prefsNow.autoSkipIntro,
-                    autoSkipCredits = latestIntroSkipEnabled && prefsNow.autoSkipCredits,
-                    introDbEnabled = latestIntroDbEnabled,
-                    skipDbEnabled = latestSkipDbEnabled
-                )
-                if (autoTarget != null) {
-                    val segKey = "$snapshotEpisodeKey:${autoTarget.segmentType.wireName}:${autoTarget.targetSeekMs}"
-                    if (autoSkippedSegmentKeys.add(segKey)) {
-                        val safeSeekTarget = autoTarget.targetSeekMs.coerceIn(0L, (dur - 500L).coerceAtLeast(0L))
-                        val wasPlaying = exoPlayer.playWhenReady || exoPlayer.isPlaying
-                        exoPlayer.seekTo(safeSeekTarget)
-                        if (wasPlaying) exoPlayer.playWhenReady = true
-                        clockState.positionMs = safeSeekTarget
-                        val withState = latestSaveProgressWithState
-                        if (withState != null) {
-                            withState(safeSeekTarget, dur, snapshotEpisodeKey, false, false)
-                        } else {
-                            latestSaveEpisodeProgress(safeSeekTarget, dur, snapshotEpisodeKey)
-                        }
-                        latestOnLogSegmentSkipped?.invoke(
-                            autoTarget.segmentType.wireName,
-                            cur,
-                            safeSeekTarget,
-                            true
-                        )
-                    }
-                }
-            }
             tick++
             if (tick % 12 == 0 && exoPlayer.isPlaying) {
                 latestSaveEpisodeProgress(cur, dur, snapshotEpisodeKey)
@@ -2396,7 +2357,9 @@ private fun ActiveVideoPlayerContent(
                     showMovieEndCard = showMovieEndCard,
                     showSkipButtons = playbackPreferences.showSkipButtons,
                     introDbEnabled = introDbEnabled,
-                    skipDbEnabled = skipDbEnabled
+                    skipDbEnabled = skipDbEnabled,
+                    isEpisodic = seasonNumber != null || episodeNumber != null || hasNextEpisode,
+                    hasNextEpisode = hasNextEpisode
                 )
             }
         }
@@ -2405,9 +2368,9 @@ private fun ActiveVideoPlayerContent(
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.BottomEnd)
+                .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = if (showControls) 96.dp else 28.dp)
+                .padding(start = 20.dp, bottom = 96.dp)
         ) {
             activeSkipTarget?.let { skipTarget ->
                 Surface(
@@ -2417,6 +2380,19 @@ private fun ActiveVideoPlayerContent(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
+                            if (skipTarget.isNextEpisodeAction) {
+                                hasTriggeredNextEpisode = true
+                                val posNow = exoPlayer.currentPosition.coerceAtLeast(clockState.positionMs).coerceAtLeast(0L)
+                                val durNow = exoPlayer.duration.coerceAtLeast(clockState.durationMs).coerceAtLeast(0L)
+                                val saveWithState = onSaveProgressWithState
+                                if (saveWithState != null) {
+                                    saveWithState(posNow, durNow, playbackEpisodeKey, true, true)
+                                } else {
+                                    latestSaveEpisodeProgress(posNow, durNow, playbackEpisodeKey)
+                                }
+                                latestOnNextEpisode()
+                                return@clickable
+                            }
                             val fromPos = exoPlayer.currentPosition.coerceAtLeast(clockState.positionMs).coerceAtLeast(0L)
                             val dur = exoPlayer.duration.coerceAtLeast(clockState.durationMs).coerceAtLeast(0L)
                             val rawTarget = skipTarget.targetSeekMs.coerceAtLeast(0L)

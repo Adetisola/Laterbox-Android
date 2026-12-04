@@ -431,29 +431,21 @@ class OfflineAvailabilityUnifiedTest {
         }
 
         composeTestRule.onNodeWithTag("hero_offline_badge_m_10", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
-            .assertContentDescriptionContains("Ready to watch offline")
-
+            .assertDoesNotExist()
         composeTestRule.onNodeWithTag("poster_offline_badge_m_10", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
-
+            .assertDoesNotExist()
         composeTestRule.onNodeWithTag("poster_offline_badge_s_20", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("1/4 downloaded")))
-            .assertContentDescriptionContains("1 of 4 episodes ready to watch offline")
+            .assertDoesNotExist()
 
         composeTestRule.runOnUiThread { surfaceStepState.intValue = 1 }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("continue_watching_offline_m_10", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
+            .assertContentDescriptionContains("Ready to watch offline")
 
         composeTestRule.onNodeWithTag("search_suggestion_offline_badge_m_10", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
+            .assertDoesNotExist()
 
         composeTestRule.runOnUiThread { surfaceStepState.intValue = 2 }
         composeTestRule.waitForIdle()
@@ -601,8 +593,9 @@ class OfflineAvailabilityUnifiedTest {
             .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("1/4 downloaded")))
 
         composeTestRule.onNodeWithTag("episode_offline_badge_1_1", useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeTestRule.onNodeWithText("Ready to watch", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Downloaded")))
 
         composeTestRule.onNodeWithTag("episode_offline_badge_1_2", useUnmergedTree = true)
             .assertDoesNotExist()

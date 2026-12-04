@@ -16,6 +16,7 @@ import com.laterbox.app.movies.domain.model.PersonalizedTitleRecommendation
 import com.laterbox.app.movies.domain.model.RuntimeBucket
 import com.laterbox.app.movies.domain.model.SurprisePickResult
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
+import com.laterbox.app.remoteconfig.SeasonalCategoryRule
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
@@ -977,14 +978,63 @@ object MoviesDiscoveryEngine {
      * `Adult Animation`, `Epic Fantasy`, etc.) preserve strict category eligibility while applying
      * subtle EI ordering within eligible items.
      */
+    val DEFAULT_SEASONAL_CATEGORY_RULES: List<SeasonalCategoryRule> = listOf(
+        SeasonalCategoryRule(
+            id = "valentine_romance",
+            label = "Valentine's & Romance",
+            startMonth = 2,
+            startDay = 1,
+            endMonth = 2,
+            endDay = 16,
+            keywords = listOf("romance", "romantic", "love", "valentine", "rom-com"),
+            boost = 30.0
+        ),
+        SeasonalCategoryRule(
+            id = "summer_blockbusters",
+            label = "Summer Blockbusters",
+            startMonth = 6,
+            startDay = 1,
+            endMonth = 8,
+            endDay = 31,
+            keywords = listOf("summer", "blockbuster", "adventure", "action"),
+            boost = 22.0
+        ),
+        SeasonalCategoryRule(
+            id = "halloween_spooky",
+            label = "Halloween & Spooky",
+            startMonth = 10,
+            startDay = 1,
+            endMonth = 11,
+            endDay = 2,
+            keywords = listOf("halloween", "horror", "spooky", "thriller", "supernatural", "ghost", "vampire", "zombie"),
+            boost = 35.0
+        ),
+        SeasonalCategoryRule(
+            id = "holiday_festive",
+            label = "Holiday & Christmas",
+            startMonth = 12,
+            startDay = 1,
+            endMonth = 1,
+            endDay = 5,
+            keywords = listOf("christmas", "holiday", "festive", "winter", "santa", "new year", "family"),
+            boost = 35.0
+        )
+    )
+
     fun personalizeBrowseSections(
         sections: List<BrowseSection>,
         hiddenMediaKeys: Set<String> = emptySet(),
-        profile: IntelligenceDiscoveryProfile = IntelligenceDiscoveryProfile()
+        profile: IntelligenceDiscoveryProfile = IntelligenceDiscoveryProfile(),
+        seasonalRules: List<SeasonalCategoryRule> = emptyList(),
+        currentMonth: Int = LocalDate.now().monthValue,
+        currentDay: Int = LocalDate.now().dayOfMonth
     ): List<BrowseSection> {
         if (sections.isEmpty()) return emptyList()
         val usePersonalization = profile.hasActiveSignals
-        return sections.map { section ->
+        val effectiveRules = (if (seasonalRules.isNotEmpty()) seasonalRules else DEFAULT_SEASONAL_CATEGORY_RULES)
+            .filter { it.isActiveOn(currentMonth, currentDay) }
+
+        val personalizedItems = sections.map { section ->
             val visibleItems = section.items.filter { it.stableMediaKey !in hiddenMediaKeys }
             if (!usePersonalization || isGlobalSection(section) || visibleItems.size <= 2) {
                 section.copy(items = visibleItems)
@@ -1003,6 +1053,40 @@ object MoviesDiscoveryEngine {
                 section.copy(items = indexed.sortedByDescending { it.second }.map { it.first })
             }
         }
+
+        if (personalizedItems.size <= 1) return personalizedItems
+
+        return personalizedItems.mapIndexed { index, section ->
+            val titleLower = section.title.trim().lowercase(Locale.US)
+            val idLower = section.id.trim().lowercase(Locale.US)
+            val subtitleLower = section.subtitle.orEmpty().trim().lowercase(Locale.US)
+            val haystack = "$titleLower $idLower $subtitleLower"
+
+            val seasonalBoost = effectiveRules.maxOfOrNull { rule ->
+                if (rule.keywords.any { kw -> kw.isNotBlank() && kw in haystack }) rule.boost else 0.0
+            } ?: 0.0
+
+            val preferenceBoost = if (usePersonalization && section.items.isNotEmpty() && !isGlobalSection(section)) {
+                val avgItemDelta = section.items.take(6).map { item ->
+                    when (profile.reactionFor(item)) {
+                        TitleReaction.LIKE -> 3.0
+                        TitleReaction.DISLIKE -> -4.0
+                        null -> scoreCandidateWithProfile(item, profile).delta.coerceIn(-3.0, 4.0)
+                    }
+                }.average()
+                val facetTitleMatch = profile.facets.any { facet ->
+                    val label = facet.displayLabel.trim().lowercase(Locale.US)
+                    label.length >= 3 && label in haystack && facet.score > 0.25
+                }
+                avgItemDelta * 2.0 + if (facetTitleMatch) 8.0 else 0.0
+            } else {
+                0.0
+            }
+
+            // Preserve relative provider order when no seasonal or preference boost applies
+            val baseOrderScore = (personalizedItems.size - index).toDouble() * 0.5
+            section to (baseOrderScore + seasonalBoost + preferenceBoost)
+        }.sortedByDescending { it.second }.map { it.first }
     }
 
     internal fun isGlobalSection(section: BrowseSection): Boolean {

@@ -238,6 +238,7 @@ class MoviesUiAndNavigationTest {
 
         composeTestRule.onNodeWithTag("catalogue_suggestions_box").assertIsDisplayed()
         composeTestRule.onNodeWithTag("suggestion_item_his_girl_friday").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("catalogue_filters_toggle").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("filter_kind_movie").assertIsDisplayed()
         composeTestRule.onNodeWithTag("catalogue_grid").assertIsDisplayed()
     }
@@ -928,11 +929,11 @@ class MoviesUiAndNavigationTest {
             }
         }
 
+        composeTestRule.onNodeWithTag("catalogue_filters_toggle").performClick()
         composeTestRule.onNodeWithTag("genre_chip_Fantasy").assertDoesNotExist()
         composeTestRule.onNodeWithTag("catalogue_shortcut_hollywood").assertIsDisplayed().performClick()
         assertEquals(com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut.HOLLYWOOD, clickedShortcut)
 
-        composeTestRule.onNodeWithTag("catalogue_shortcuts_row").performScrollToNode(hasTestTag("catalogue_country_united_states"))
         composeTestRule.onNodeWithTag("catalogue_country_united_states").performClick()
         assertEquals("United States", clickedCountry)
 
@@ -1592,8 +1593,7 @@ class MoviesUiAndNavigationTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("poster_offline_badge_${sampleMovie.id}", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Downloaded", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("poster_offline_badge_${sampleMovie.id}", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithTag("poster_actions_${sampleMovie.id}").performClick()
         composeTestRule.onNodeWithText("Mark as watched").performClick()
         assertEquals(sampleMovie.id, markedWatchedItem?.id)

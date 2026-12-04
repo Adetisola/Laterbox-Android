@@ -401,7 +401,7 @@ fun MoviesSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = spacing.sm)) {
                             Text(
-                                text = "Show Skip Intro & Credits Buttons",
+                                text = "Show skip intro, recap and credits controls",
                                 style = typography.uiMedium,
                                 color = colors.textPrimary
                             )
@@ -419,68 +419,6 @@ fun MoviesSettingsScreen(
                                 checkedTrackColor = colors.accentPrimary
                             ),
                             modifier = Modifier.testTag("movies_setting_show_skip_buttons_switch")
-                        )
-                    }
-
-                    SettingsDivider()
-
-                    // Auto-skip intros & recaps
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = spacing.sm)) {
-                            Text(
-                                text = "Auto-Skip Intros & Recaps",
-                                style = typography.uiMedium,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "Automatically jumps past verified opening titles and recaps when safe.",
-                                style = typography.metaText,
-                                color = colors.textSecondary
-                            )
-                        }
-                        Switch(
-                            checked = preferences.moviesAutoSkipIntro,
-                            onCheckedChange = onAutoSkipIntroChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.surfaceElevated,
-                                checkedTrackColor = colors.accentPrimary
-                            ),
-                            modifier = Modifier.testTag("movies_setting_auto_skip_intro_switch")
-                        )
-                    }
-
-                    SettingsDivider()
-
-                    // Auto-skip credits
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = spacing.sm)) {
-                            Text(
-                                text = "Auto-Skip Credits",
-                                style = typography.uiMedium,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "Automatically skips end credits while preserving verified post-credits scenes.",
-                                style = typography.metaText,
-                                color = colors.textSecondary
-                            )
-                        }
-                        Switch(
-                            checked = preferences.moviesAutoSkipCredits,
-                            onCheckedChange = onAutoSkipCreditsChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.surfaceElevated,
-                                checkedTrackColor = colors.accentPrimary
-                            ),
-                            modifier = Modifier.testTag("movies_setting_auto_skip_credits_switch")
                         )
                     }
 

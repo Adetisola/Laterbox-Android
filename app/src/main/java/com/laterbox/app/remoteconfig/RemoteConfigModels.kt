@@ -258,6 +258,30 @@ data class RemoteUiConfiguration(
     val components: List<RemoteUiComponent> = emptyList(),
 )
 
+data class SeasonalCategoryRule(
+    val id: String,
+    val label: String = "",
+    val startMonth: Int,
+    val startDay: Int = 1,
+    val endMonth: Int,
+    val endDay: Int = 31,
+    val keywords: List<String> = emptyList(),
+    val boost: Double = 30.0,
+    val enabled: Boolean = true,
+) {
+    fun isActiveOn(month: Int, dayOfMonth: Int): Boolean {
+        if (!enabled) return false
+        val currentMd = month * 100 + dayOfMonth
+        val startMd = startMonth.coerceIn(1, 12) * 100 + startDay.coerceIn(1, 31)
+        val endMd = endMonth.coerceIn(1, 12) * 100 + endDay.coerceIn(1, 31)
+        return if (startMd <= endMd) {
+            currentMd in startMd..endMd
+        } else {
+            currentMd >= startMd || currentMd <= endMd
+        }
+    }
+}
+
 data class RemoteConfigSnapshot(
     val schemaVersion: Int = SUPPORTED_REMOTE_CONFIG_SCHEMA_VERSION,
     val revision: Int = 0,
@@ -275,6 +299,7 @@ data class RemoteConfigSnapshot(
     val analyticsCollectionEnabled: Boolean = true,
     val analyticsPausedReason: String = "",
     val notificationPolicy: NotificationIntelligencePolicy = NotificationIntelligencePolicy.DEFAULT,
+    val seasonalCategoryRules: List<SeasonalCategoryRule> = emptyList(),
 ) {
     fun isFeatureEnabled(featureKey: String, defaultValue: Boolean = true): Boolean {
         if (featureKey !in RemoteCapabilities.SUPPORTED_FEATURE_KEYS) {

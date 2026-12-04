@@ -33,6 +33,8 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -1259,11 +1261,19 @@ class ChatViewModel(
             var receivedTerminal = false
 
             try {
-                val prefs = userPreferencesRepository.userPreferencesFlow.first()
-                val builtContext = laterboxContextEngine.buildContextForPrompt(latestPrompt)
-
-                val snapshot = chatRepository.getMessagesSnapshot(conversationId)
-                    .filter { it.id != placeholder.id && it.content.isNotBlank() }
+                val (builtContext, snapshot, prefs) = coroutineScope {
+                    val ctxDeferred = async {
+                        laterboxContextEngine.buildContextForPrompt(latestPrompt)
+                    }
+                    val snapDeferred = async {
+                        chatRepository.getMessagesSnapshot(conversationId)
+                            .filter { it.id != placeholder.id && it.content.isNotBlank() }
+                    }
+                    val prefsDeferred = async {
+                        userPreferencesRepository.userPreferencesFlow.first()
+                    }
+                    Triple(ctxDeferred.await(), snapDeferred.await(), prefsDeferred.await())
+                }
                 val turns = buildTurnsFromSnapshot(snapshot)
                 val recentActionReceipts = extractRecentActionReceipts(snapshot)
 

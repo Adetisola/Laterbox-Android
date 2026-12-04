@@ -315,16 +315,12 @@ class SettingsCollectionsAndReminderUiTest {
     @Test
     fun moviesSettingsScreen_displaysAndTogglesSkipIntroAndCreditsSwitches() {
         var showSkipButtonsChanged: Boolean? = null
-        var autoSkipIntroChanged: Boolean? = null
-        var autoSkipCreditsChanged: Boolean? = null
 
         composeTestRule.setContent {
             LaterboxTheme {
                 MoviesSettingsScreen(
                     preferences = UserPreferences(
-                        moviesShowSkipButtons = true,
-                        moviesAutoSkipIntro = false,
-                        moviesAutoSkipCredits = false
+                        moviesShowSkipButtons = true
                     ),
                     onDoubleTapSeekSecondsChange = {},
                     onSwipeToSeekEnabledChange = {},
@@ -336,8 +332,6 @@ class SettingsCollectionsAndReminderUiTest {
                     onDefaultQualityHeightChange = {},
                     onSubtitleStyleChange = {},
                     onShowSkipButtonsChange = { showSkipButtonsChanged = it },
-                    onAutoSkipIntroChange = { autoSkipIntroChanged = it },
-                    onAutoSkipCreditsChange = { autoSkipCreditsChanged = it },
                     onOpenViewingHistory = {},
                     onBackClick = {}
                 )
@@ -347,15 +341,9 @@ class SettingsCollectionsAndReminderUiTest {
         composeTestRule.onNodeWithTag("movies_setting_show_skip_buttons_switch")
             .performScrollTo()
             .performClick()
-        composeTestRule.onNodeWithTag("movies_setting_auto_skip_intro_switch")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.onNodeWithTag("movies_setting_auto_skip_credits_switch")
-            .performScrollTo()
-            .performClick()
+        composeTestRule.onNodeWithTag("movies_setting_auto_skip_intro_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("movies_setting_auto_skip_credits_switch").assertDoesNotExist()
 
         assertEquals(false, showSkipButtonsChanged)
-        assertEquals(true, autoSkipIntroChanged)
-        assertEquals(true, autoSkipCreditsChanged)
     }
 }

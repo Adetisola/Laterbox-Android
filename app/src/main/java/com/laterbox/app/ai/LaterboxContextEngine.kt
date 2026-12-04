@@ -306,7 +306,7 @@ class LaterboxContextEngine(
             }.getOrDefault("")
             val cloudContext = if (!onlineServicesPaused && eiClient != null) {
                 runCatching {
-                    kotlinx.coroutines.withTimeoutOrNull(1_800L) {
+                    kotlinx.coroutines.withTimeoutOrNull(800L) {
                         eiClient.getAssistantContext(
                             personalContextEnabled = true,
                             remoteIntelligenceEnabled = remoteExperienceIntelligence,

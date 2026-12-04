@@ -351,7 +351,10 @@ class EiSyncCoordinator(
 
         val historyDao = database.moviesDao()
         val recentHistory = runCatching { historyDao.getWatchHistorySnapshot(limit = 80) }.getOrDefault(emptyList())
-        val watchHistoryKeys = recentHistory.map { "${it.providerId}:${it.titleId}" }.distinct().take(100)
+        val watchHistoryKeys = recentHistory
+            .flatMap { listOfNotNull(it.canonicalId?.takeIf { c -> c.isNotBlank() }, "${it.providerId}:${it.titleId}") }
+            .distinct()
+            .take(100)
         val completedKeysSet = com.laterbox.app.movies.domain.engine.WatchCompletionEligibilityResolver
             .resolveEligibleCompletedTitleKeys(historyDao, limit = 500)
         val completedKeys = completedKeysSet
@@ -1098,7 +1101,13 @@ class EiSyncCoordinator(
                 "movie_watch_history" -> {
                     val key = p.optString("historyKey", item.entityId).trim()
                     if (key.isEmpty()) continue
+                    val pulledCanonicalId = optNullableString(p, "canonicalId")
+                    val pulledSeason = if (p.has("seasonNumber") && !p.isNull("seasonNumber")) p.optInt("seasonNumber") else null
+                    val pulledEpisode = if (p.has("episodeNumber") && !p.isNull("episodeNumber")) p.optInt("episodeNumber") else null
                     val existing = mDao.getWatchHistoryByKey(key)
+                        ?: pulledCanonicalId?.let { cid ->
+                            mDao.getWatchHistoryByCanonical(cid, pulledSeason ?: 0, pulledEpisode ?: 0)
+                        }
                     if (item.deleted) {
                         if (existing == null || item.updatedAtMs >= existing.lastWatchedAt) {
                             mDao.deleteWatchHistoryEntry(key)

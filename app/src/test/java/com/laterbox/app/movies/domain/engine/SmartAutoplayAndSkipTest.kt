@@ -569,4 +569,77 @@ class SmartAutoplayAndSkipTest {
             )
         )
     }
+
+    @Test
+    fun evaluateActiveSkipPill_episodicShowsNextEpisodeDuringCreditsAndMovieShowsSkipCredits() {
+        val durationMs = 1_400_000L
+        val outroOnly = TitleSegmentMarkers(
+            subjectId = "ep_outro",
+            mappingVerified = true,
+            markers = listOf(marker(SegmentType.OUTRO, 1_260_000L, 1_395_000L))
+        )
+
+        // TV episode with next episode -> shows manual "Next Episode" pill during credits
+        val tvNextPill = SmartAutoplayController.evaluateActiveSkipPill(
+            positionMs = 1_280_000L,
+            durationMs = durationMs,
+            segmentMarkers = outroOnly,
+            legacyIntro = null,
+            legacyRecap = null,
+            introSkipEnabled = true,
+            isLocked = false,
+            isInPip = false,
+            hasError = false,
+            isScrubbing = false,
+            showNextEpisodeCard = false,
+            showMovieEndCard = false,
+            isEpisodic = true,
+            hasNextEpisode = true
+        )
+        assertNotNull(tvNextPill)
+        assertEquals("Next Episode", tvNextPill!!.label)
+        assertTrue(tvNextPill.isNextEpisodeAction)
+        assertEquals("player_next_episode_skip_button", tvNextPill.testTag)
+
+        // TV episode without next episode and without post-credits -> no generic Skip Credits pill
+        val tvNoNext = SmartAutoplayController.evaluateActiveSkipPill(
+            positionMs = 1_280_000L,
+            durationMs = durationMs,
+            segmentMarkers = outroOnly,
+            legacyIntro = null,
+            legacyRecap = null,
+            introSkipEnabled = true,
+            isLocked = false,
+            isInPip = false,
+            hasError = false,
+            isScrubbing = false,
+            showNextEpisodeCard = false,
+            showMovieEndCard = false,
+            isEpisodic = true,
+            hasNextEpisode = false
+        )
+        assertNull(tvNoNext)
+
+        // Movie -> shows "Skip Credits" pill during credits
+        val movieCreditsPill = SmartAutoplayController.evaluateActiveSkipPill(
+            positionMs = 1_280_000L,
+            durationMs = durationMs,
+            segmentMarkers = outroOnly,
+            legacyIntro = null,
+            legacyRecap = null,
+            introSkipEnabled = true,
+            isLocked = false,
+            isInPip = false,
+            hasError = false,
+            isScrubbing = false,
+            showNextEpisodeCard = false,
+            showMovieEndCard = false,
+            isEpisodic = false,
+            hasNextEpisode = false
+        )
+        assertNotNull(movieCreditsPill)
+        assertEquals("Skip Credits", movieCreditsPill!!.label)
+        assertFalse(movieCreditsPill.isNextEpisodeAction)
+        assertEquals("player_skip_credits_button", movieCreditsPill.testTag)
+    }
 }

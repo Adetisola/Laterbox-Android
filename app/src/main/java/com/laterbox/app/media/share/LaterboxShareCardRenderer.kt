@@ -214,10 +214,9 @@ object LaterboxShareCardRenderer {
             color = palette.textSecondary
         }
         val pillTextWidth = pillTextPaint.measureText(pillText)
-        val dotRadius = 5f
-        val pillHorizontalPad = 20f
+        val pillHorizontalPad = 22f
         val pillHeight = 40f
-        val pillWidth = pillHorizontalPad + (dotRadius * 2f) + 12f + pillTextWidth + pillHorizontalPad
+        val pillWidth = pillHorizontalPad + pillTextWidth + pillHorizontalPad
         val pillRight = CARD_WIDTH_PX - CONTENT_PADDING_X_PX
         val pillTop = headerTop + ((logoSize - pillHeight) / 2f)
         val pillRect = RectF(pillRight - pillWidth, pillTop, pillRight, pillTop + pillHeight)
@@ -225,27 +224,20 @@ object LaterboxShareCardRenderer {
         canvas.drawRoundRect(pillRect, 14f, 14f, fillPaint)
         canvas.drawRoundRect(pillRect, 14f, 14f, strokePaint)
 
-        fillPaint.color = palette.accentPrimary
-        canvas.drawCircle(
-            pillRect.left + pillHorizontalPad + dotRadius,
-            pillRect.centerY(),
-            dotRadius,
-            fillPaint
-        )
         val pillTextBaseline = pillRect.centerY() -
             ((pillTextPaint.ascent() + pillTextPaint.descent()) / 2f)
         canvas.drawText(
             pillText,
-            pillRect.left + pillHorizontalPad + (dotRadius * 2f) + 12f,
+            pillRect.left + pillHorizontalPad,
             pillTextBaseline,
             pillTextPaint
         )
 
         // 3. Hero poster frame (2:3 vertical proportions, prominent & unstretched)
-        val posterWidth = 516f
-        val posterHeight = 774f
+        val posterWidth = 564f
+        val posterHeight = 846f
         val posterLeft = (CARD_WIDTH_PX - posterWidth) / 2f
-        val posterTop = 172f
+        val posterTop = 158f
         val posterRect = RectF(posterLeft, posterTop, posterLeft + posterWidth, posterTop + posterHeight)
         val posterRadius = 22f
 
@@ -279,10 +271,10 @@ object LaterboxShareCardRenderer {
         canvas.drawRoundRect(posterRect, posterRadius, posterRadius, strokePaint)
 
         // 4. Metadata block below poster (centered editorial lockup)
-        val metadataTop = posterRect.bottom + 34f
+        val metadataTop = posterRect.bottom + 26f
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = newsreaderSemiBold
-            textSize = 44f
+            textSize = 50f
             letterSpacing = -0.02f
             color = palette.textPrimary
         }
@@ -299,7 +291,7 @@ object LaterboxShareCardRenderer {
         titleLayout.draw(canvas)
         canvas.restore()
 
-        var cursorY = metadataTop + titleLayout.height.toFloat() + 18f
+        var cursorY = metadataTop + titleLayout.height.toFloat() + 14f
 
         // Metadata line: Release Year · Movie Duration (movies only) · ★ Rating (with source when known)
         val detailParts = buildList {
@@ -311,7 +303,7 @@ object LaterboxShareCardRenderer {
             val metaText = detailParts.joinToString("  ·  ")
             val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = interMedium
-                textSize = 26f
+                textSize = 29f
                 color = palette.textSecondary
             }
             val truncatedMeta = TextUtils.ellipsize(
@@ -343,14 +335,14 @@ object LaterboxShareCardRenderer {
             } else {
                 canvas.drawText(truncatedMeta, startX, baseline, metaPaint)
             }
-            cursorY += metaPaint.fontSpacing + 10f
+            cursorY += metaPaint.fontSpacing + 8f
         }
 
         if (card.genres.isNotEmpty()) {
             val genreText = card.genres.joinToString("  ·  ")
             val genrePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = interBase
-                textSize = 24f
+                textSize = 26f
                 color = palette.textTertiary
             }
             val truncatedGenres = TextUtils.ellipsize(
@@ -364,48 +356,57 @@ object LaterboxShareCardRenderer {
             canvas.drawText(truncatedGenres, (CARD_WIDTH_PX - genreW) / 2f, genreBaseline, genrePaint)
         }
 
-        // 5. Subtle footer
-        val footerDividerY = 1206f
-        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette.borderSubtle
-            strokeWidth = 1.5f
-        }
-        canvas.drawLine(
-            CONTENT_PADDING_X_PX,
-            footerDividerY,
-            CARD_WIDTH_PX - CONTENT_PADDING_X_PX,
-            footerDividerY,
-            dividerPaint
-        )
-
+        // 5. Compact branded footer: Laterbox logo + divider + laterbox.xyz
         val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = monoMedium
-            textSize = 21f
-            letterSpacing = 0.14f
-            color = palette.textTertiary
+            textSize = 22f
+            letterSpacing = 0.06f
+            color = palette.textSecondary
         }
-        val footerLabel = "DISCOVERED ON LATERBOX"
-        val footerTextWidth = footerPaint.measureText(footerLabel)
-        val accentBarW = 24f
-        val accentBarH = 3.5f
-        val totalFooterW = accentBarW + 14f + footerTextWidth
+        val footerDomain = "laterbox.xyz"
+        val footerDomainWidth = footerPaint.measureText(footerDomain)
+        val footerLogoSize = 32f
+        val footerGap = 14f
+        val footerDividerW = 1.5f
+        val footerDividerH = 22f
+        val totalFooterW = footerLogoSize + footerGap + footerDividerW + footerGap + footerDomainWidth
         val footerStartX = (CARD_WIDTH_PX - totalFooterW) / 2f
-        val footerCenterY = 1252f
+        val footerCenterY = 1246f
 
-        fillPaint.color = palette.accentPrimary
-        canvas.drawRoundRect(
-            RectF(
-                footerStartX,
-                footerCenterY - (accentBarH / 2f),
-                footerStartX + accentBarW,
-                footerCenterY + (accentBarH / 2f)
-            ),
-            2f,
-            2f,
-            fillPaint
+        val footerLogoRect = RectF(
+            footerStartX,
+            footerCenterY - (footerLogoSize / 2f),
+            footerStartX + footerLogoSize,
+            footerCenterY + (footerLogoSize / 2f)
         )
+        fillPaint.color = Color.parseColor("#1B1A18")
+        canvas.drawRoundRect(footerLogoRect, 8f, 8f, fillPaint)
+        ContextCompat.getDrawable(context, R.drawable.ic_launcher_foreground)?.let { logoDrawable ->
+            val pad = 3
+            logoDrawable.setBounds(
+                (footerLogoRect.left + pad).roundToInt(),
+                (footerLogoRect.top + pad).roundToInt(),
+                (footerLogoRect.right - pad).roundToInt(),
+                (footerLogoRect.bottom - pad).roundToInt()
+            )
+            logoDrawable.draw(canvas)
+        }
+
+        val vDivX = footerLogoRect.right + footerGap
+        val vDivPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = palette.borderSubtle
+            strokeWidth = footerDividerW
+        }
+        canvas.drawLine(
+            vDivX,
+            footerCenterY - (footerDividerH / 2f),
+            vDivX,
+            footerCenterY + (footerDividerH / 2f),
+            vDivPaint
+        )
+
         val footerBaseline = footerCenterY - ((footerPaint.ascent() + footerPaint.descent()) / 2f)
-        canvas.drawText(footerLabel, footerStartX + accentBarW + 14f, footerBaseline, footerPaint)
+        canvas.drawText(footerDomain, vDivX + footerDividerW + footerGap, footerBaseline, footerPaint)
     }
 
     private fun drawPosterFallback(

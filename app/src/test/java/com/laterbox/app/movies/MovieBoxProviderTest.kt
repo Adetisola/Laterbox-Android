@@ -292,7 +292,7 @@ class MovieBoxProviderTest {
     fun detailsAndEpisodes_parseMetadataDubsAndSynthesizeEpisodeNumbers() = runTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                return when (request.path) {
+                return when (request.requestUrl?.encodedPath) {
                     "/detail/6207982430134357800" -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
@@ -357,7 +357,7 @@ class MovieBoxProviderTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 return when {
-                    path == "/detail/8906247916759695608" -> MockResponse().setResponseCode(200).setBody(
+                    path.startsWith("/detail/8906247916759695608") -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
                           "subject_id": "8906247916759695608",
@@ -530,7 +530,7 @@ class MovieBoxProviderTest {
     fun homeFeed_retainsShortTvExcludesPromoBannersAndPreservesCachedTrailerIntoDetails() = runTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                return when (request.path) {
+                return when (request.requestUrl?.encodedPath) {
                     "/home" -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
@@ -859,7 +859,7 @@ class MovieBoxProviderTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 return when {
-                    path == "/detail/777" -> MockResponse().setResponseCode(200).setBody(
+                    path.startsWith("/detail/777") -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
                           "subject_id": "777",
@@ -1151,7 +1151,7 @@ class MovieBoxProviderTest {
                         }
                         """.trimIndent()
                     )
-                    path == "/detail/sd1" -> MockResponse().setResponseCode(200).setBody(
+                    path.startsWith("/detail/sd1") -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
                           "subject_id": "sd1",
@@ -1297,7 +1297,7 @@ class MovieBoxProviderTest {
                         }
                         """.trimIndent()
                     )
-                    path == "/detail/cs1" -> MockResponse().setResponseCode(200).setBody(
+                    path.startsWith("/detail/cs1") -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
                           "subject_id": "cs1",

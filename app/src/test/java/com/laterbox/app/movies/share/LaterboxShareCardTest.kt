@@ -397,7 +397,7 @@ class LaterboxShareCardTest {
         composeRule.onNodeWithTag("title_share_preview_title").assertIsDisplayed()
         composeRule.onNodeWithTag("title_share_preview_meta").assertIsDisplayed()
         composeRule.onNodeWithText("2024").assertIsDisplayed()
-        composeRule.onNodeWithText("DISCOVERED ON LATERBOX").assertIsDisplayed()
+        composeRule.onNodeWithText("laterbox.xyz").assertIsDisplayed()
         // TV series must not render movie duration; missing rating must not render star
         assertTrue(
             composeRule.onAllNodes(

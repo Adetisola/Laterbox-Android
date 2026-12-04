@@ -292,7 +292,8 @@ fun LibraryAssetCard(
     subtitleSummary: com.laterbox.app.movies.data.download.AssetSubtitleSummary? = null,
     isRetryingSubtitles: Boolean = false,
     onRetrySubtitles: (() -> Unit)? = null,
-    playbackProgress: DownloadPlaybackProgressEntity? = null
+    playbackProgress: DownloadPlaybackProgressEntity? = null,
+    useLandscapeThumbnail: Boolean = false
 ) {
     val context = LocalContext.current
     val colors = LaterboxTheme.colors
@@ -317,7 +318,15 @@ fun LibraryAssetCard(
             // Thumbnail or Media Type Icon
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .then(
+                        if (useLandscapeThumbnail) {
+                            Modifier
+                                .width(96.dp)
+                                .aspectRatio(16f / 9f)
+                        } else {
+                            Modifier.size(56.dp)
+                        }
+                    )
                     .clip(LaterboxTheme.shapes.Thumbnail)
                     .background(colors.surfaceSecondary),
                 contentAlignment = Alignment.Center

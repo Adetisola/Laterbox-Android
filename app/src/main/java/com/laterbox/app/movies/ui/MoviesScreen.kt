@@ -1010,8 +1010,8 @@ fun MoviesScreen(
                                 contentPadding = PaddingValues(top = 4.dp, bottom = bottomPaddingDp.dp),
                                 verticalArrangement = Arrangement.spacedBy(20.dp)
                             ) {
-                                // Notice banner for offline cache / sample fixtures
-                                if (feed != null && (feed.isOfflineCached || feed.containsSampleFixtures || !feed.activeProviderNotice.isNullOrBlank())) {
+                                // Notice banner for sample fixtures or explicit provider notices
+                                if (feed != null && (feed.containsSampleFixtures || !feed.activeProviderNotice.isNullOrBlank())) {
                                     item(key = "notice_banner") {
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
@@ -1485,17 +1485,6 @@ fun MoviesScreen(
                                                                             tint = colors.accentPrimary
                                                                         )
                                                                     }
-                                                                    val surpriseOffline = offlineLookup.availabilityForTitle(surprise.pick)
-                                                                    if (surpriseOffline.isAnyReady) {
-                                                                        OfflineAvailabilityBadge(
-                                                                            availability = surpriseOffline,
-                                                                            compact = true,
-                                                                            modifier = Modifier
-                                                                                .align(Alignment.TopStart)
-                                                                                .padding(4.dp)
-                                                                                .testTag("surprise_offline_badge_${surprise.pick.id}")
-                                                                        )
-                                                                    }
                                                                 }
                                                                 Column(
                                                                     modifier = Modifier.weight(1f),
@@ -1669,11 +1658,49 @@ fun MoviesScreen(
                                                 if (visibleSections.isNotEmpty()) {
                                                     items(visibleSections.distinctBy { (section, _) -> section.id }, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
                                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                            val inferKind = sectionItems.firstOrNull()?.kind
+                                                            val sectionTitleLower = section.title.lowercase(java.util.Locale.ROOT)
+                                                            val sectionIdLower = section.id.lowercase(java.util.Locale.ROOT)
+                                                            val distinctKinds = sectionItems.map { it.kind }.distinct()
+                                                            val resolvedKind = when {
+                                                                sectionTitleLower.contains("k-drama") || sectionTitleLower.contains("kdrama") -> MediaKind.TV_SERIES
+                                                                distinctKinds.size == 1 -> distinctKinds.first()
+                                                                else -> sectionItems.firstOrNull()?.kind
+                                                            }
+                                                            val resolvedGenre = com.laterbox.app.movies.data.provider.MovieBoxProvider.DEFAULT_GENRES
+                                                                .firstOrNull { g ->
+                                                                    g != "All" && (
+                                                                        sectionTitleLower.contains(g.lowercase(java.util.Locale.ROOT)) ||
+                                                                            sectionIdLower.contains(g.lowercase(java.util.Locale.ROOT))
+                                                                        )
+                                                                }
+                                                                ?: when {
+                                                                    sectionTitleLower.contains("sci fi") || sectionTitleLower.contains("science fiction") -> "Sci-Fi"
+                                                                    sectionTitleLower.contains("romantic") -> "Romance"
+                                                                    sectionTitleLower.contains("animated") || sectionTitleLower.contains("anime") || sectionIdLower.contains("anime") -> "Animation"
+                                                                    else -> null
+                                                                }
+                                                            val resolvedCountry = com.laterbox.app.movies.data.provider.MovieBoxProvider.VERIFIED_COUNTRIES
+                                                                .firstOrNull { c ->
+                                                                    sectionTitleLower.contains(c.lowercase(java.util.Locale.ROOT)) ||
+                                                                        sectionIdLower.contains(c.lowercase(java.util.Locale.ROOT))
+                                                                }
+                                                                ?: when {
+                                                                    sectionTitleLower.contains("k-drama") || sectionTitleLower.contains("kdrama") || sectionTitleLower.contains("korean") -> "South Korea"
+                                                                    sectionTitleLower.contains("nollywood") -> "Nigeria"
+                                                                    sectionTitleLower.contains("bollywood") -> "India"
+                                                                    else -> null
+                                                                }
+                                                            val resolvedSort = when {
+                                                                sectionTitleLower.contains("top rated") || sectionTitleLower.contains("highest rated") -> CatalogueSort.TOP_RATED
+                                                                sectionTitleLower.contains("new release") || sectionTitleLower.contains("latest") || sectionTitleLower.contains("newest") -> CatalogueSort.NEWEST
+                                                                else -> null
+                                                            }
                                                             SectionHeaderRow(
                                                                 title = section.title,
                                                                 subtitle = section.subtitle,
-                                                                onSeeAll = { onOpenCatalogue(inferKind, null) }
+                                                                onSeeAll = {
+                                                                    onOpenCatalogueWithSort(resolvedKind, resolvedGenre, resolvedSort, resolvedCountry)
+                                                                }
                                                             )
                                                             LazyRow(
                                                                 contentPadding = PaddingValues(horizontal = 16.dp),

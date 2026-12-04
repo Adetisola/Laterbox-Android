@@ -186,6 +186,7 @@ object RemoteConfigValidator {
 
         val notifObj = root.optJSONObject("notifications")
         val notificationPolicy = parseNotificationPolicy(notifObj)
+        val seasonalCategoryRules = parseSeasonalCategoryRules(root.optJSONArray("seasonalCategoryRules"))
 
         return RemoteConfigParseResult.Valid(
             RemoteConfigSnapshot(
@@ -205,8 +206,45 @@ object RemoteConfigValidator {
                 analyticsCollectionEnabled = analyticsCollectionEnabled,
                 analyticsPausedReason = analyticsPausedReason,
                 notificationPolicy = notificationPolicy,
+                seasonalCategoryRules = seasonalCategoryRules,
             )
         )
+    }
+
+    private fun parseSeasonalCategoryRules(arr: org.json.JSONArray?): List<SeasonalCategoryRule> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val rules = mutableListOf<SeasonalCategoryRule>()
+        for (i in 0 until minOf(arr.length(), 24)) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = sanitizePlainText(obj.optString("id", ""), 64)
+            if (id.isBlank()) continue
+            val startMonth = obj.optInt("startMonth", 0)
+            val endMonth = obj.optInt("endMonth", 0)
+            if (startMonth !in 1..12 || endMonth !in 1..12) continue
+            val startDay = obj.optInt("startDay", 1).coerceIn(1, 31)
+            val endDay = obj.optInt("endDay", 31).coerceIn(1, 31)
+            val keywordsArr = obj.optJSONArray("keywords")
+            val keywords = mutableListOf<String>()
+            if (keywordsArr != null) {
+                for (k in 0 until minOf(keywordsArr.length(), 20)) {
+                    val kw = sanitizePlainText(keywordsArr.optString(k, ""), 48).lowercase()
+                    if (kw.isNotBlank()) keywords += kw
+                }
+            }
+            if (keywords.isEmpty()) continue
+            rules += SeasonalCategoryRule(
+                id = id,
+                label = sanitizePlainText(obj.optString("label", ""), 80),
+                startMonth = startMonth,
+                startDay = startDay,
+                endMonth = endMonth,
+                endDay = endDay,
+                keywords = keywords,
+                boost = obj.optDouble("boost", 30.0).coerceIn(0.0, 100.0),
+                enabled = obj.optBoolean("enabled", true),
+            )
+        }
+        return rules
     }
 
     private fun parseNotificationPolicy(obj: org.json.JSONObject?): NotificationIntelligencePolicy {

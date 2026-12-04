@@ -101,7 +101,7 @@ class PlaybackProgressClassifierAndSegmentsTest {
         assertEquals(PlaybackProgressState.IN_PROGRESS, inProgress.progressState)
         assertTrue(inProgress.isEligibleForContinueWatching)
 
-        // 96% watched without outro or STATE_ENDED -> NEAR_COMPLETION (NEVER auto-completes at 95%!)
+        // 96% genuine watch without outro -> STORY_COMPLETED (fallback watched completion)
         val at96Percent = PlaybackProgressClassifier.classify(
             PlaybackProgressClassifier.Input(
                 kind = MediaKind.MOVIE,
@@ -111,13 +111,14 @@ class PlaybackProgressClassifierAndSegmentsTest {
                 previousPositionMs = 6_850_000L,
                 previousCumulativeWatchedMs = 600_000L,
                 cumulativeWatchedDeltaMs = 15_000L,
+                isGenuineTick = true,
                 isPlaybackEnded = false,
                 nowMs = fakeNowMs
             )
         )
-        assertEquals(PlaybackProgressState.NEAR_COMPLETION, at96Percent.progressState)
-        assertTrue(at96Percent.isEligibleForContinueWatching)
-        assertFalse(at96Percent.isCompleted)
+        assertEquals(PlaybackProgressState.STORY_COMPLETED, at96Percent.progressState)
+        assertFalse(at96Percent.isEligibleForContinueWatching)
+        assertTrue(at96Percent.isCompleted)
     }
 
     @Test
@@ -300,10 +301,10 @@ class PlaybackProgressClassifierAndSegmentsTest {
 
         val cases = listOf(
             CaseSpec("94_pct", MediaKind.MOVIE, 5_640_000L, dur, expectedState = PlaybackProgressState.IN_PROGRESS, expectedExcluded = false),
-            CaseSpec("95_pct", MediaKind.MOVIE, 5_700_000L, dur, expectedState = PlaybackProgressState.NEAR_COMPLETION, expectedExcluded = false),
-            CaseSpec("96_pct", MediaKind.MOVIE, 5_760_000L, dur, expectedState = PlaybackProgressState.NEAR_COMPLETION, expectedExcluded = false),
-            CaseSpec("99_pct", MediaKind.MOVIE, 5_940_000L, dur, expectedState = PlaybackProgressState.NEAR_COMPLETION, expectedExcluded = false),
-            CaseSpec("100_pct_not_ended", MediaKind.MOVIE, dur, dur, expectedState = PlaybackProgressState.NEAR_COMPLETION, expectedExcluded = false),
+            CaseSpec("95_pct", MediaKind.MOVIE, 5_700_000L, dur, expectedState = PlaybackProgressState.STORY_COMPLETED, expectedExcluded = true),
+            CaseSpec("96_pct", MediaKind.MOVIE, 5_760_000L, dur, expectedState = PlaybackProgressState.STORY_COMPLETED, expectedExcluded = true),
+            CaseSpec("99_pct", MediaKind.MOVIE, 5_940_000L, dur, expectedState = PlaybackProgressState.STORY_COMPLETED, expectedExcluded = true),
+            CaseSpec("100_pct_not_ended", MediaKind.MOVIE, dur, dur, expectedState = PlaybackProgressState.STORY_COMPLETED, expectedExcluded = true),
             CaseSpec(
                 "short_form_video_96_pct",
                 MediaKind.SHORT_DRAMA,
@@ -311,8 +312,8 @@ class PlaybackProgressClassifierAndSegmentsTest {
                 100_000L,
                 previousPosMs = 50_000L,
                 prevWatchedMs = 45_000L,
-                expectedState = PlaybackProgressState.NEAR_COMPLETION,
-                expectedExcluded = false
+                expectedState = PlaybackProgressState.STORY_COMPLETED,
+                expectedExcluded = true
             ),
             CaseSpec(
                 "missing_duration_tick",
@@ -376,6 +377,7 @@ class PlaybackProgressClassifierAndSegmentsTest {
                     previousPositionMs = c.previousPosMs,
                     previousCumulativeWatchedMs = c.prevWatchedMs,
                     isPlaybackEnded = c.isEnded,
+                    isGenuineTick = !c.manualCompleted && (c.isEnded || c.posMs > c.previousPosMs),
                     manualCompleted = c.manualCompleted,
                     outroStartMs = c.outroStartMs
                 )
@@ -417,7 +419,8 @@ class PlaybackProgressClassifierAndSegmentsTest {
                 )
             )
             val stillRecommended = generated.any { it.item.id == candidate.id }
-            assertEquals("Recommendation exclusion mismatch for ${c.label}", !c.expectedExcluded, stillRecommended)
+            val expectedRecommendable = !c.expectedExcluded || c.kind.isEpisodic
+            assertEquals("Recommendation exclusion mismatch for ${c.label}", expectedRecommendable, stillRecommended)
         }
     }
 

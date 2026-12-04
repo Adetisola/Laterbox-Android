@@ -379,6 +379,7 @@ class MoviesHomeViewModel(
             generatedAtMs = System.currentTimeMillis(),
             feed = feed,
             rankedHeroBanners = state.rankedHeroBanners,
+            eiHeroPicks = state.eiHeroPicks,
             becauseYouWatchedGroups = state.becauseYouWatchedGroups,
             personalizedForYouRail = state.personalizedForYouRail,
             isPersonalizationActive = state.isPersonalizationActive,
@@ -1071,6 +1072,7 @@ class MoviesHomeViewModel(
                             isCatalogueRowsLoading = false,
                             feed = persisted.feed,
                             rankedHeroBanners = persisted.rankedHeroBanners,
+                            eiHeroPicks = persisted.eiHeroPicks,
                             becauseYouWatchedGroups = persisted.becauseYouWatchedGroups,
                             personalizedForYouRail = persisted.personalizedForYouRail,
                             isPersonalizationActive = persisted.isPersonalizationActive,
@@ -1476,6 +1478,7 @@ class MoviesHomeViewModel(
                             generatedAtMs = System.currentTimeMillis(),
                             feed = freshFeed,
                             rankedHeroBanners = nextState.rankedHeroBanners,
+                            eiHeroPicks = nextState.eiHeroPicks,
                             becauseYouWatchedGroups = nextState.becauseYouWatchedGroups,
                             personalizedForYouRail = nextState.personalizedForYouRail,
                             isPersonalizationActive = nextState.isPersonalizationActive,
@@ -2584,7 +2587,8 @@ class MoviesHomeViewModel(
                 val personalizedSections = MoviesDiscoveryEngine.personalizeBrowseSections(
                     sections = state.feed?.sections.orEmpty(),
                     hiddenMediaKeys = hidden,
-                    profile = profile
+                    profile = profile,
+                    seasonalRules = remoteConfigManager?.currentConfig?.seasonalCategoryRules.orEmpty()
                 )
                 val languages = MoviesDiscoveryEngine.extractAvailableLanguages(candidatePool)
                 val surpriseFallback = MoviesDiscoveryEngine.pickSurpriseMe(
@@ -2864,7 +2868,18 @@ class MoviesHomeViewModel(
                 }
                 val dedupedSections = personalizedSections.map { sec ->
                     val kept = sec.items.filterNot { matchesExcludedKeys(it, heroDedupeKeys) }
-                    if (kept.isNotEmpty()) sec.copy(items = kept) else sec
+                    val base = kept.ifEmpty { sec.items }
+                    val filled = if (base.size < 8 && candidatePool.size >= 8) {
+                        backfillSummaries(
+                            base = base,
+                            preferredPool = sec.items + candidatePool,
+                            minTarget = 8,
+                            maxCap = maxOf(8, sec.items.size)
+                        )
+                    } else {
+                        base
+                    }
+                    sec.copy(items = filled)
                 }
 
                 val surprise = if (personalizationActive && surpriseMeSelector != null) {

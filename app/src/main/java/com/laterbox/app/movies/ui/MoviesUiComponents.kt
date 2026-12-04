@@ -309,17 +309,6 @@ fun MoviePosterCard(
                     )
             )
 
-            if (resolvedAvailability.isAnyReady) {
-                OfflineAvailabilityBadge(
-                    availability = resolvedAvailability,
-                    compact = true,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .testTag("poster_offline_badge_${item.id}")
-                )
-            }
-
             // Contextual menu (top-right)
             if (hasContextualActions) {
                 Row(
@@ -396,7 +385,7 @@ fun MoviePosterCard(
                                     }
                                     if (isWatched && onMarkUnwatched != null) {
                                         DropdownMenuItem(
-                                            text = { Text("Mark unwatched", color = colors.textPrimary) },
+                                            text = { Text("Mark as unwatched", color = colors.textPrimary) },
                                             leadingIcon = {
                                                 Icon(
                                                     painter = painterResource(LaterboxIcons.EyeOff),
@@ -788,14 +777,28 @@ fun ContinueWatchingCard(
                     }
                 }
                 if (resolvedAvailability.isAnyReady) {
-                    OfflineAvailabilityBadge(
-                        availability = resolvedAvailability,
-                        compact = true,
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF1B5E20),
+                        border = BorderStroke(0.75.dp, Color(0xFF4CAF50)),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(6.dp)
+                            .size(22.dp)
+                            .semantics {
+                                contentDescription = resolvedAvailability.accessibilityDescription() ?: "Available offline"
+                            }
                             .testTag("continue_watching_offline_${item.titleId}")
-                    )
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(LaterboxIcons.Download),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
                 }
                 if (hasMenuActions) {
                     Box(
@@ -1420,12 +1423,6 @@ fun MoviesHeroCarousel(
                                                 modifier = Modifier.testTag("hero_rating_badge_${item.id}")
                                             )
                                         }
-                                    }
-                                    if (heroOffline.isAnyReady) {
-                                        OfflineAvailabilityBadge(
-                                            availability = heroOffline,
-                                            modifier = Modifier.testTag("hero_offline_badge_${item.id}")
-                                        )
                                     }
                                 }
                                 IconButton(
@@ -2925,15 +2922,6 @@ fun MoviesSearchSuggestionsDropdown(
                                     color = colors.textSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            val suggestionAvailability = offlineLookup?.availabilityForTitle(summary)
-                                ?: entry.offlineAvailability
-                            if (suggestionAvailability.isAnyReady) {
-                                OfflineAvailabilityBadge(
-                                    availability = suggestionAvailability,
-                                    compact = true,
-                                    modifier = Modifier.testTag("search_suggestion_offline_badge_${summary.id}")
                                 )
                             }
                             Icon(

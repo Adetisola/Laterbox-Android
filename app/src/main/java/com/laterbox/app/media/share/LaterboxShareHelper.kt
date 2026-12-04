@@ -584,4 +584,192 @@ object LaterboxShareHelper {
             false
         }
     }
+
+    enum class DirectShareApp(
+        val id: String,
+        val label: String,
+        val candidatePackages: List<String>,
+        val isSms: Boolean = false,
+    ) {
+        WHATSAPP("whatsapp", "WhatsApp", listOf("com.whatsapp", "com.whatsapp.w4b")),
+        X("x", "X", listOf("com.twitter.android")),
+        TELEGRAM("telegram", "Telegram", listOf("org.telegram.messenger", "org.telegram.messenger.web")),
+        INSTAGRAM("instagram", "Instagram", listOf("com.instagram.android")),
+        PINTEREST("pinterest", "Pinterest", listOf("com.pinterest")),
+        SMS("sms", "Messages", emptyList(), isSms = true),
+    }
+
+    data class InstalledDirectShareTarget(
+        val app: DirectShareApp,
+        val resolvedPackage: String?,
+        val iconDrawable: android.graphics.drawable.Drawable?,
+    )
+
+    fun resolveInstalledDirectShareTargets(context: Context): List<InstalledDirectShareTarget> {
+        val pm = context.packageManager
+        return DirectShareApp.entries.mapNotNull { app ->
+            if (app.isSms) {
+                val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))
+                val resolved = pm.resolveActivity(smsIntent, 0)
+                if (resolved != null) {
+                    val icon = runCatching { resolved.loadIcon(pm) }.getOrNull()
+                    InstalledDirectShareTarget(app = app, resolvedPackage = resolved.activityInfo?.packageName, iconDrawable = icon)
+                } else {
+                    null
+                }
+            } else {
+                val installedPkg = app.candidatePackages.firstOrNull { pkg ->
+                    runCatching {
+                        pm.getPackageInfo(pkg, 0)
+                        true
+                    }.getOrDefault(false)
+                }
+                if (installedPkg != null) {
+                    val icon = runCatching { pm.getApplicationIcon(installedPkg) }.getOrNull()
+                    InstalledDirectShareTarget(app = app, resolvedPackage = installedPkg, iconDrawable = icon)
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    suspend fun shareDirectlyToApp(
+        context: Context,
+        target: InstalledDirectShareTarget,
+        item: MovieTitleSummary,
+        theme: ShareCardTheme,
+        nowMs: Long = System.currentTimeMillis(),
+    ): CardExportOutcome {
+        val shareUrl = resolveTitleShareUrl(item)
+            ?: return CardExportOutcome.Failed("Unable to create share link for this title.")
+        val caption = buildTitleShareCaption(item.title, shareUrl)
+
+        if (target.app.isSms) {
+            val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).apply {
+                putExtra("sms_body", caption)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            val launched = runCatching {
+                context.startActivity(smsIntent)
+                true
+            }.getOrDefault(false)
+            return if (launched) {
+                recordShareIntelligenceSignal(context, item)
+                CardExportOutcome.Shared(uri = Uri.parse(shareUrl), savedToPublicGallery = false)
+            } else {
+                val fallback = launchTextShare(context, item.title, shareUrl)
+                if (fallback) {
+                    recordShareIntelligenceSignal(context, item)
+                    CardExportOutcome.Shared(uri = Uri.parse(shareUrl), savedToPublicGallery = false)
+                } else {
+                    CardExportOutcome.Failed("Unable to open Messages.")
+                }
+            }
+        }
+
+        val cardData = TitleShareCardMetadataMapper.fromSummary(item)
+        val bitmap = try {
+            LaterboxShareCardRenderer.renderCardBitmap(
+                context = context,
+                card = cardData,
+                theme = theme
+            )
+        } catch (t: Throwable) {
+            return CardExportOutcome.Failed(
+                t.message?.takeIf { it.isNotBlank() } ?: "Unable to render share card."
+            )
+        }
+
+        val savedImage = try {
+            val filename = buildShareCardFilename(item.title, theme, nowMs)
+            saveBitmapToShareUri(
+                context = context,
+                bitmap = bitmap,
+                filename = filename
+            )
+        } catch (t: Throwable) {
+            return CardExportOutcome.Failed(
+                t.message?.takeIf { it.isNotBlank() } ?: "Unable to save share card image."
+            )
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+
+        val pkg = target.resolvedPackage
+        val directIntent = buildCardShareIntent(
+            title = item.title,
+            url = shareUrl,
+            contentUri = savedImage.uri
+        ).apply {
+            if (!pkg.isNullOrBlank()) {
+                setPackage(pkg)
+            }
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+        val directLaunched = runCatching {
+            context.startActivity(directIntent)
+            true
+        }.getOrDefault(false)
+
+        if (directLaunched) {
+            recordShareIntelligenceSignal(context, item)
+            return CardExportOutcome.Shared(
+                uri = savedImage.uri,
+                savedToPublicGallery = savedImage.savedToPublicGallery
+            )
+        }
+
+        if (target.app == DirectShareApp.INSTAGRAM) {
+            val storyIntent = Intent("com.instagram.share.ADD_TO_STORY").apply {
+                setDataAndType(savedImage.uri, "image/png")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (!pkg.isNullOrBlank()) setPackage(pkg)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val storyLaunched = runCatching {
+                context.startActivity(storyIntent)
+                true
+            }.getOrDefault(false)
+            if (storyLaunched) {
+                recordShareIntelligenceSignal(context, item)
+                return CardExportOutcome.Shared(
+                    uri = savedImage.uri,
+                    savedToPublicGallery = savedImage.savedToPublicGallery
+                )
+            }
+        }
+
+        val fallbackIntent = buildCardShareIntent(
+            title = item.title,
+            url = shareUrl,
+            contentUri = savedImage.uri
+        )
+        val fallbackLaunched = launchChooser(
+            context = context,
+            sendIntent = fallbackIntent,
+            chooserTitle = "Share ${item.title}",
+            showFailureToast = false
+        )
+        return if (fallbackLaunched) {
+            recordShareIntelligenceSignal(context, item)
+            CardExportOutcome.Shared(
+                uri = savedImage.uri,
+                savedToPublicGallery = savedImage.savedToPublicGallery
+            )
+        } else {
+            CardExportOutcome.SavedButShareFailed(
+                uri = savedImage.uri,
+                savedToPublicGallery = savedImage.savedToPublicGallery,
+                errorMessage = "Unable to open ${target.app.label}."
+            )
+        }
+    }
 }

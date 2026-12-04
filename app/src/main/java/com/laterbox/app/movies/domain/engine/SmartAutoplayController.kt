@@ -9,7 +9,8 @@ data class SkipPillTarget(
     val segmentType: SegmentType,
     val label: String,
     val targetSeekMs: Long,
-    val testTag: String
+    val testTag: String,
+    val isNextEpisodeAction: Boolean = false
 )
 
 /**
@@ -33,7 +34,9 @@ object SmartAutoplayController {
         showMovieEndCard: Boolean,
         showSkipButtons: Boolean = true,
         introDbEnabled: Boolean = true,
-        skipDbEnabled: Boolean = true
+        skipDbEnabled: Boolean = true,
+        isEpisodic: Boolean = false,
+        hasNextEpisode: Boolean = false
     ): SkipPillTarget? {
         if (!introSkipEnabled || !showSkipButtons || isLocked || isInPip || hasError || isScrubbing || showMovieEndCard) {
             return null
@@ -86,22 +89,45 @@ object SmartAutoplayController {
         val outroMarker = segmentMarkers?.outroMarker?.takeIf {
             isSegmentSourceAllowed(it.source, introDbEnabled, skipDbEnabled)
         }
-        if (!showNextEpisodeCard && outroMarker != null && outroMarker.contains(positionMs)) {
+        if (outroMarker != null && outroMarker.contains(positionMs)) {
             val postStart = findEarliestPostCreditsOrPreviewStart(segmentMarkers, afterMs = outroMarker.startMs)
-            val targetMs = if (postStart != null && postStart < outroMarker.endMs) {
-                postStart
-            } else if (durationMs > 2_000L) {
-                outroMarker.endMs.coerceAtMost(durationMs - 1_500L).coerceAtLeast(positionMs)
-            } else {
-                outroMarker.endMs
+            if (isEpisodic) {
+                if (postStart != null && postStart < outroMarker.endMs && postStart > positionMs + 1_000L) {
+                    return SkipPillTarget(
+                        segmentType = SegmentType.OUTRO,
+                        label = "Skip Credits",
+                        targetSeekMs = postStart,
+                        testTag = "player_skip_credits_button"
+                    )
+                }
+                if (hasNextEpisode && !showNextEpisodeCard) {
+                    return SkipPillTarget(
+                        segmentType = SegmentType.OUTRO,
+                        label = "Next Episode",
+                        targetSeekMs = outroMarker.endMs,
+                        testTag = "player_next_episode_skip_button",
+                        isNextEpisodeAction = true
+                    )
+                }
+                return null
             }
-            if (targetMs > positionMs + 1_000L) {
-                return SkipPillTarget(
-                    segmentType = SegmentType.OUTRO,
-                    label = "Skip Credits",
-                    targetSeekMs = targetMs,
-                    testTag = "player_skip_credits_button"
-                )
+
+            if (!showNextEpisodeCard) {
+                val targetMs = if (postStart != null && postStart < outroMarker.endMs) {
+                    postStart
+                } else if (durationMs > 2_000L) {
+                    outroMarker.endMs.coerceAtMost(durationMs - 1_500L).coerceAtLeast(positionMs)
+                } else {
+                    outroMarker.endMs
+                }
+                if (targetMs > positionMs + 1_000L) {
+                    return SkipPillTarget(
+                        segmentType = SegmentType.OUTRO,
+                        label = "Skip Credits",
+                        targetSeekMs = targetMs,
+                        testTag = "player_skip_credits_button"
+                    )
+                }
             }
         }
 
