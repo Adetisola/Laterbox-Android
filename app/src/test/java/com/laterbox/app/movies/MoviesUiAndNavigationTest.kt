@@ -2597,7 +2597,7 @@ class MoviesUiAndNavigationTest {
 
         // Movie detail shows lowercase duration beside title
         composeTestRule.onNodeWithText("Inception").assertIsDisplayed()
-        composeTestRule.onNodeWithText("2hrs 28mins").assertIsDisplayed()
+        composeTestRule.onNodeWithText("2 hr 28 min").assertIsDisplayed()
 
         // TV Series must NOT display duration on detail screen
         composeTestRule.runOnIdle {
@@ -2605,13 +2605,13 @@ class MoviesUiAndNavigationTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Severance").assertIsDisplayed()
-        composeTestRule.onNodeWithText("55mins").assertDoesNotExist()
+        composeTestRule.onNodeWithText("55 min").assertDoesNotExist()
 
         // Home screen hero banner keeps lowercase duration, while ordinary poster card omits duration
         composeTestRule.runOnIdle { showPosterCard = true }
         composeTestRule.waitForIdle()
         // Exactly one match exists (on hero banner only); poster card "2010 · Action" omits duration
-        composeTestRule.onNodeWithText("2hrs 28mins", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("2 hr 28 min", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -2730,9 +2730,9 @@ class MoviesUiAndNavigationTest {
         // Scroll to episode 1 -> displays "Nov 27, 26" below title, NOT raw ISO string
         composeTestRule.onNodeWithTag("movie_detail_list").performScrollToNode(hasTestTag("episode_row_1_1"))
         composeTestRule.onNodeWithTag("episode_release_date_1_1", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Nov 27, 26", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Nov 27, 26", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("2026-11-27", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeTestRule.onNodeWithText("57m", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("57 min", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Scroll to episode 2 -> omits date node entirely when airDate is missing
         composeTestRule.onNodeWithTag("movie_detail_list").performScrollToNode(hasTestTag("episode_row_1_2"))

@@ -48,6 +48,7 @@ class UserPreferencesTest {
         val prefs = UserPreferences(
             userName = "Alex Developer",
             smartRemindersEnabled = true,
+            customSmartReminderEnabled = true,
             morningEveningEnabled = true,
             morningHour = 8,
             morningMinute = 30,
@@ -66,11 +67,8 @@ class UserPreferencesTest {
 
         val settings = prefs.toSmartReminderSettings()
         assertTrue(settings.enabled)
-        assertTrue(settings.morningEvening.enabled)
-        assertEquals(8, settings.morningEvening.morningHour)
-        assertEquals(21, settings.morningEvening.eveningHour)
-        assertTrue(settings.weekendRoundup.enabled)
-        assertEquals(11, settings.weekendRoundup.hour)
+        assertFalse(settings.morningEvening.enabled)
+        assertFalse(settings.weekendRoundup.enabled)
         assertFalse(settings.dailyDigest.enabled)
         assertTrue(settings.custom.enabled)
         assertEquals(setOf(1, 3, 5), settings.custom.daysOfWeek)

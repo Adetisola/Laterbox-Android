@@ -11,13 +11,13 @@ class DurationFormatterTest {
 
     @Test
     fun formatMinutes_usesHumanReadableGrammar() {
-        assertEquals("1min", DurationFormatter.formatMinutes(1))
-        assertEquals("30mins", DurationFormatter.formatMinutes(30))
-        assertEquals("1hr", DurationFormatter.formatMinutes(60))
-        assertEquals("1hr 1min", DurationFormatter.formatMinutes(61))
-        assertEquals("1hr 30mins", DurationFormatter.formatMinutes(90))
-        assertEquals("2hrs", DurationFormatter.formatMinutes(120))
-        assertEquals("2hrs 30mins", DurationFormatter.formatMinutes(150))
+        assertEquals("1 min", DurationFormatter.formatMinutes(1))
+        assertEquals("30 min", DurationFormatter.formatMinutes(30))
+        assertEquals("1 hr", DurationFormatter.formatMinutes(60))
+        assertEquals("1 hr 1 min", DurationFormatter.formatMinutes(61))
+        assertEquals("1 hr 30 min", DurationFormatter.formatMinutes(90))
+        assertEquals("2 hr", DurationFormatter.formatMinutes(120))
+        assertEquals("2 hr 30 min", DurationFormatter.formatMinutes(150))
     }
 
     @Test
