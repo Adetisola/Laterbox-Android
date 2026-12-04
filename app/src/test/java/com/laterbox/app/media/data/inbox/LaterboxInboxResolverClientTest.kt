@@ -89,7 +89,7 @@ class LaterboxInboxResolverClientTest {
     }
 
     @Test
-    fun backendInboxAdapter_routesInstagramRefererMediaThroughProxyWithAuthHeaders() = runBlocking {
+    fun backendInboxAdapter_usesDirectInstagramCdnWithSafeRefererAndNoLaterboxAuthHeaders() = runBlocking {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val req = chain.request()
@@ -103,9 +103,11 @@ class LaterboxInboxResolverClientTest {
                         {
                           "type": "carousel",
                           "requires_referer": true,
+                          "download_headers": {"Referer": "https://www.instagram.com/", "Authorization": "should-be-stripped"},
                           "items": [
                             {"type": "image", "url": "https://scontent.cdninstagram.com/a.jpg", "thumbnail": "https://scontent.cdninstagram.com/a.jpg"},
-                            {"type": "video", "url": "https://scontent.cdninstagram.com/b.mp4", "thumbnail": "https://scontent.cdninstagram.com/b_th.jpg"}
+                            {"type": "video", "url": "https://scontent.cdninstagram.com/b.mp4", "thumbnail": "https://scontent.cdninstagram.com/b_th.jpg"},
+                            {"type": "video", "url": "https://evil.example.com/blocked.mp4", "thumbnail": null}
                           ]
                         }
                         """.trimIndent().toResponseBody("application/json".toMediaType())
@@ -128,8 +130,10 @@ class LaterboxInboxResolverClientTest {
         assertEquals(MediaType.VIDEO, available.candidates[1].mediaType)
 
         val src0 = available.candidates[0].source as AcquisitionSource.DirectHttp
-        assertTrue(src0.url.startsWith("https://api.example.com/api/inbox/download/instagram?url="))
-        assertEquals("appcheck-ig", src0.headers["X-Firebase-AppCheck"])
+        assertEquals("https://scontent.cdninstagram.com/a.jpg", src0.url)
+        assertEquals("https://www.instagram.com/", src0.headers["Referer"])
+        assertEquals(null, src0.headers["X-Firebase-AppCheck"])
+        assertEquals(null, src0.headers["Authorization"])
     }
 
     @Test

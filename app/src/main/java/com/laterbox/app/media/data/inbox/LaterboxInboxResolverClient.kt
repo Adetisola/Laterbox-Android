@@ -125,7 +125,8 @@ sealed interface InboxResolveOutcome {
         val mediaType: MediaType,
         val url: String,
         val thumbnailUrl: String?,
-        val requiresReferer: Boolean
+        val requiresReferer: Boolean,
+        val downloadHeaders: Map<String, String> = emptyMap()
     ) : InboxResolveOutcome
 
     data class AudioMedia(
@@ -141,7 +142,8 @@ sealed interface InboxResolveOutcome {
     data class Carousel(
         val platform: InboxResolvePlatform,
         val items: List<InboxCarouselItem>,
-        val requiresReferer: Boolean
+        val requiresReferer: Boolean,
+        val downloadHeaders: Map<String, String> = emptyMap()
     ) : InboxResolveOutcome
 
     data class Unsupported(
@@ -256,10 +258,49 @@ class LaterboxInboxResolverClient(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        fun buildInstagramProxyUrl(baseUrl: String, cdnUrl: String): String {
-            val cleanBase = baseUrl.trim().trimEnd('/')
-            val encoded = URLEncoder.encode(cdnUrl, "UTF-8")
-            return "$cleanBase/api/inbox/download/instagram?url=$encoded"
+        private val IG_CDN_HOST_SUFFIXES = listOf(".cdninstagram.com", ".fbcdn.net")
+        private val SAFE_DOWNLOAD_HEADER_NAMES = setOf("referer", "user-agent", "accept", "accept-language")
+
+        fun isTrustedInstagramCdnUrl(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return false
+            return try {
+                val parsed = java.net.URI(trimmed)
+                if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+                if (!parsed.userInfo.isNullOrEmpty()) return false
+                if (parsed.port != -1 && parsed.port != 443) return false
+                val host = parsed.host?.lowercase()?.trimEnd('.') ?: return false
+                IG_CDN_HOST_SUFFIXES.any { suffix ->
+                    host.endsWith(suffix) && host.length > suffix.length
+                }
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        internal fun parseSafeDownloadHeaders(
+            json: JSONObject,
+            requiresReferer: Boolean,
+            platform: InboxResolvePlatform
+        ): Map<String, String> {
+            val result = linkedMapOf<String, String>()
+            val headersObj = json.optJSONObject("download_headers")
+            if (headersObj != null) {
+                val keys = headersObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (key.lowercase() in SAFE_DOWNLOAD_HEADER_NAMES) {
+                        val value = headersObj.optString(key).trim()
+                        if (value.isNotEmpty() && !value.contains('\r') && !value.contains('\n')) {
+                            result[key] = value
+                        }
+                    }
+                }
+            }
+            if (requiresReferer && platform == InboxResolvePlatform.INSTAGRAM && result.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                result["Referer"] = "https://www.instagram.com/"
+            }
+            return result
         }
 
         internal fun parseResolveResponse(
@@ -291,6 +332,7 @@ class LaterboxInboxResolverClient(
                             }
                         } else {
                             val directUrl = json.optString("url").trim()
+                            val reqReferer = json.optBoolean("requires_referer", false)
                             if (directUrl.isEmpty()) {
                                 InboxResolveOutcome.Unavailable(platform, 404)
                             } else {
@@ -299,7 +341,8 @@ class LaterboxInboxResolverClient(
                                     mediaType = MediaType.VIDEO,
                                     url = directUrl,
                                     thumbnailUrl = json.optString("thumbnail").takeIf { it.isNotBlank() && it != "null" },
-                                    requiresReferer = json.optBoolean("requires_referer", false)
+                                    requiresReferer = reqReferer,
+                                    downloadHeaders = parseSafeDownloadHeaders(json, reqReferer, platform)
                                 )
                             }
                         }
@@ -307,6 +350,7 @@ class LaterboxInboxResolverClient(
 
                     "image" -> {
                         val directUrl = json.optString("url").trim()
+                        val reqReferer = json.optBoolean("requires_referer", false)
                         if (directUrl.isEmpty()) {
                             InboxResolveOutcome.Unavailable(platform, 404)
                         } else {
@@ -315,7 +359,8 @@ class LaterboxInboxResolverClient(
                                 mediaType = MediaType.IMAGE,
                                 url = directUrl,
                                 thumbnailUrl = directUrl,
-                                requiresReferer = json.optBoolean("requires_referer", false)
+                                requiresReferer = reqReferer,
+                                downloadHeaders = parseSafeDownloadHeaders(json, reqReferer, platform)
                             )
                         }
                     }
@@ -336,13 +381,15 @@ class LaterboxInboxResolverClient(
                                 add(InboxCarouselItem(mediaType = mType, url = url, thumbnailUrl = thumb))
                             }
                         }
+                        val reqReferer = json.optBoolean("requires_referer", false)
                         if (items.isEmpty()) {
                             InboxResolveOutcome.Unavailable(platform, 404)
                         } else {
                             InboxResolveOutcome.Carousel(
                                 platform = platform,
                                 items = items,
-                                requiresReferer = json.optBoolean("requires_referer", false)
+                                requiresReferer = reqReferer,
+                                downloadHeaders = parseSafeDownloadHeaders(json, reqReferer, platform)
                             )
                         }
                     }
@@ -477,11 +524,12 @@ class LaterboxInboxResolverClient(
                 }
 
                 is InboxResolveOutcome.DirectMedia -> {
-                    val useProxy = outcome.requiresReferer &&
-                        outcome.platform == InboxResolvePlatform.INSTAGRAM &&
-                        baseUrl.isNotBlank()
-                    val downloadUrl = if (useProxy) buildInstagramProxyUrl(baseUrl, outcome.url) else outcome.url
-                    val headers = if (useProxy) proxyHeaders else emptyMap()
+                    if (outcome.platform == InboxResolvePlatform.INSTAGRAM && !isTrustedInstagramCdnUrl(outcome.url)) {
+                        return InspectionResult.Unsupported(
+                            reason = "Untrusted Instagram media URL"
+                        )
+                    }
+                    val headers = outcome.downloadHeaders
                     val isVideo = outcome.mediaType == MediaType.VIDEO
                     val ext = if (isVideo) "mp4" else "jpg"
                     val label = if (isVideo) "Video MP4" else "Photo JPG"
@@ -493,7 +541,7 @@ class LaterboxInboxResolverClient(
                         durationMs = null,
                         width = null,
                         height = null,
-                        source = AcquisitionSource.DirectHttp(url = downloadUrl, headers = headers),
+                        source = AcquisitionSource.DirectHttp(url = outcome.url, headers = headers),
                         ext = ext,
                         hasVideo = isVideo,
                         hasAudio = isVideo,
@@ -563,12 +611,16 @@ class LaterboxInboxResolverClient(
                 }
 
                 is InboxResolveOutcome.Carousel -> {
-                    val useProxy = outcome.requiresReferer &&
-                        outcome.platform == InboxResolvePlatform.INSTAGRAM &&
-                        baseUrl.isNotBlank()
-                    val headers = if (useProxy) proxyHeaders else emptyMap()
-                    val candidates = outcome.items.mapIndexed { idx, item ->
-                        val downloadUrl = if (useProxy) buildInstagramProxyUrl(baseUrl, item.url) else item.url
+                    val headers = outcome.downloadHeaders
+                    val trustedItems = outcome.items.filter { item ->
+                        outcome.platform != InboxResolvePlatform.INSTAGRAM || isTrustedInstagramCdnUrl(item.url)
+                    }
+                    if (trustedItems.isEmpty()) {
+                        return InspectionResult.Unsupported(
+                            reason = "No trusted Instagram media URLs"
+                        )
+                    }
+                    val candidates = trustedItems.mapIndexed { idx, item ->
                         val isVideo = item.mediaType == MediaType.VIDEO
                         val ext = if (isVideo) "mp4" else "jpg"
                         val kind = if (isVideo) "Video" else "Photo"
@@ -580,7 +632,7 @@ class LaterboxInboxResolverClient(
                             durationMs = null,
                             width = null,
                             height = null,
-                            source = AcquisitionSource.DirectHttp(url = downloadUrl, headers = headers),
+                            source = AcquisitionSource.DirectHttp(url = item.url, headers = headers),
                             ext = ext,
                             hasVideo = isVideo,
                             hasAudio = isVideo,
@@ -590,7 +642,7 @@ class LaterboxInboxResolverClient(
                     }
                     InspectionResult.Available(
                         platform = outcome.platform.displayName,
-                        thumbnailUrl = outcome.items.firstNotNullOfOrNull { it.thumbnailUrl },
+                        thumbnailUrl = trustedItems.firstNotNullOfOrNull { it.thumbnailUrl },
                         candidates = candidates,
                         isComplete = true
                     )

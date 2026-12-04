@@ -358,12 +358,7 @@ class DownloadWorker(
                     }
 
                     suspend fun executeHttpDownload(currentTask: com.laterbox.app.media.data.db.entity.DownloadTaskEntity): DownloadResult {
-                        val effectiveHeaders = if (currentTask.sourceUrl.contains("/api/inbox/download/instagram") && container != null) {
-                            val fresh = runCatching { container.inboxResolverClient.buildProxyAuthHeaders() }.getOrDefault(emptyMap())
-                            currentTask.toDomain().headers + fresh
-                        } else {
-                            currentTask.toDomain().headers
-                        }
+                        val effectiveHeaders = currentTask.toDomain().headers
                         val readyCache = com.laterbox.app.movies.data.cache.MoviesMediaCache.getCacheIfReady()
                             ?: com.laterbox.app.movies.data.cache.MoviesMediaCache.warmUp(appContext)
                         if (readyCache != null && (!partFile.exists() || partFile.length() == 0L)) {
