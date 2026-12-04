@@ -647,6 +647,34 @@ class DownloadWorker(
                         assetDao.insertAsset(assetEntity)
                         taskDao.updateStatusAndStage(taskId, DownloadState.COMPLETED.name, DownloadStage.COMPLETED.name, null)
                         taskDao.markCompleted(taskId, assetId)
+                        if (assetEntity.contentCategory.equals(com.laterbox.app.movies.data.download.MoviesDownloadBridge.CATEGORY_EPISODE, ignoreCase = true)) {
+                            val parts = assetEntity.sourceRef?.trim()?.split("|").orEmpty()
+                            if (parts.size >= 4) {
+                                val pId = parts[0].trim()
+                                val tId = parts[1].trim()
+                                val sNum = parts[2].trim().toIntOrNull()
+                                val eNum = parts[3].trim().toIntOrNull()
+                                if (pId.isNotBlank() && tId.isNotBlank() && sNum != null && sNum > 0 && eNum != null && eNum > 0) {
+                                    val seriesKey = "$pId:$tId"
+                                    val episodeKey = "$seriesKey|$sNum|$eNum"
+                                    val readStateDao = database.downloadedEpisodeReadStateDao()
+                                    val existing = readStateDao.getEpisodeState(episodeKey)
+                                    val nextLatest = maxOf(existing?.latestDownloadAtMs ?: 0L, assetEntity.createdAt)
+                                    if (existing == null || existing.openedAtMs == null) {
+                                        readStateDao.upsertEpisodeState(
+                                            com.laterbox.app.media.data.db.entity.DownloadedEpisodeReadStateEntity(
+                                                episodeKey = episodeKey,
+                                                seriesKey = seriesKey,
+                                                seasonNumber = sNum,
+                                                episodeNumber = eNum,
+                                                latestDownloadAtMs = nextLatest,
+                                                openedAtMs = null
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (activeTask.sourceRef != null) {
                             try {
                                 val parsed = DownloadSourceRefresher.parseSourceRef(activeTask.sourceRef)

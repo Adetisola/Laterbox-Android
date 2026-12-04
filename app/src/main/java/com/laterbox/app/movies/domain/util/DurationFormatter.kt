@@ -12,10 +12,10 @@ object DurationFormatter {
         val remainingMinutes = minutes % 60
         val parts = buildList {
             if (hours > 0) {
-                add(if (hours == 1) "1hr" else "${hours}hrs")
+                add("$hours hr")
             }
             if (remainingMinutes > 0) {
-                add(if (remainingMinutes == 1) "1min" else "${remainingMinutes}mins")
+                add("$remainingMinutes min")
             }
         }
         return parts.joinToString(" ").takeIf { it.isNotBlank() }

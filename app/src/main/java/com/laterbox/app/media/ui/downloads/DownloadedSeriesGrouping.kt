@@ -10,7 +10,9 @@ data class ParsedEpisodeSourceRef(
     val seasonNumber: Int,
     val episodeNumber: Int,
     val qualityLabel: String?
-)
+) {
+    val episodeKey: String get() = "$seriesKey|$seasonNumber|$episodeNumber"
+}
 
 data class DownloadedEpisodeEntry(
     val asset: MediaAsset,
@@ -59,6 +61,19 @@ object DownloadedSeriesGrouper {
         RegexOption.IGNORE_CASE
     )
     private val QUALITY_SUFFIX_REGEX = Regex("""\s*\([^)]*\)\s*$""")
+
+    fun resolveMovieDetailTarget(asset: MediaAsset): Pair<String, String>? {
+        if (!asset.contentCategory.equals(MoviesDownloadBridge.CATEGORY_MOVIE, ignoreCase = true)) {
+            return null
+        }
+        val rawRef = asset.sourceRef?.trim().takeIf { !it.isNullOrEmpty() } ?: return null
+        val parts = rawRef.split("|")
+        if (parts.size < 2) return null
+        val providerId = parts[0].trim()
+        val titleId = parts[1].trim()
+        if (providerId.isBlank() || titleId.isBlank()) return null
+        return providerId to titleId
+    }
 
     fun parseEpisodeSourceRef(asset: MediaAsset): ParsedEpisodeSourceRef? {
         if (!asset.contentCategory.equals(MoviesDownloadBridge.CATEGORY_EPISODE, ignoreCase = true)) {

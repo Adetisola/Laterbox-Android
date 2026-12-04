@@ -339,6 +339,7 @@ class MoviesRepositoryImpl(
     private val tvMazeShowIdByMovieBoxSeries = ConcurrentHashMap<String, String>()
     private val tvMazeShowLookupCooldown = ConcurrentHashMap<String, Long>()
     private val tvMazeStillCooldownBySeason = ConcurrentHashMap<String, Long>()
+    private val movieBoxEpisodeEnrichCooldownBySeason = ConcurrentHashMap<String, Long>()
     private val totalMoviesObservedCount = AtomicInteger(0)
     private val initialDurationMoviesCount = AtomicInteger(0)
     private val enrichedMoviesCount = AtomicInteger(0)
@@ -1560,17 +1561,25 @@ class MoviesRepositoryImpl(
                 MoviesCacheJsonCodec.decodeEpisodes(cachedEntry.payloadJson)
             }
             if (decoded != null) {
-                if (decoded.isNotEmpty() &&
-                    decoded.needsTvMazeMetadataEnrichment() &&
-                    isTvMazeEnabled() &&
-                    !isTvMazeStillInCooldown(resolvedSeriesId, seasonNumber, currentMs)
-                ) {
-                    val enriched = try {
-                        enrichEpisodesWithTvMazeMetadata(resolvedSeriesId, seasonNumber, decoded, currentMs)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Throwable) {
-                        decoded
+                if (decoded.isNotEmpty() && decoded.needsTvMazeMetadataEnrichment()) {
+                    var enriched = enrichEpisodesWithMovieBoxMetadata(
+                        resolvedProviderId = resolvedProviderId,
+                        resolvedSeriesId = resolvedSeriesId,
+                        seasonNumber = seasonNumber,
+                        episodes = decoded,
+                        currentMs = currentMs
+                    )
+                    if (enriched.needsTvMazeMetadataEnrichment() &&
+                        isTvMazeEnabled() &&
+                        !isTvMazeStillInCooldown(resolvedSeriesId, seasonNumber, currentMs)
+                    ) {
+                        enriched = try {
+                            enrichEpisodesWithTvMazeMetadata(resolvedSeriesId, seasonNumber, enriched, currentMs)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            enriched
+                        }
                     }
                     if (enriched != decoded) {
                         val encoded = withContext(defaultDispatcher) {
@@ -1599,33 +1608,13 @@ class MoviesRepositoryImpl(
             markMovieBoxAvailable()
             var episodes = result.getOrThrow()
             if (episodes.isNotEmpty() && episodes.needsTvMazeMetadataEnrichment()) {
-                val cachedEntryDetail = moviesDao.getCacheEntry("details:$resolvedProviderId:$resolvedSeriesId")
-                    ?: moviesDao.getCacheEntry("detail:$resolvedProviderId:$resolvedSeriesId")
-                val cachedImdb = cachedEntryDetail?.let {
-                    withContext(defaultDispatcher) {
-                        MoviesCacheJsonCodec.decodeDetails(it.payloadJson)?.summary?.imdbId
-                    }
-                }
-                val enrichment = runCatching {
-                    activeMovieBox()?.getSeasonEpisodeMetadata(
-                        seriesId = resolvedSeriesId,
-                        seasonNumber = seasonNumber,
-                        imdbId = cachedImdb
-                    ).orEmpty()
-                }.getOrDefault(emptyMap())
-                if (enrichment.isNotEmpty()) {
-                    episodes = episodes.map { ep ->
-                        val patch = enrichment[ep.episodeNumber] ?: return@map ep
-                        val genericTitle = ep.title == "Episode ${ep.episodeNumber}"
-                        ep.copy(
-                            title = if (genericTitle && !patch.title.isNullOrBlank()) patch.title else ep.title,
-                            overview = ep.overview ?: patch.overview,
-                            runtimeMinutes = ep.runtimeMinutes ?: patch.runtimeMinutes,
-                            airDate = ep.airDate?.takeIf { it.isNotBlank() } ?: patch.airDate,
-                            stillUrl = ep.stillUrl?.takeIf { it.isNotBlank() } ?: patch.stillUrl
-                        )
-                    }
-                }
+                episodes = enrichEpisodesWithMovieBoxMetadata(
+                    resolvedProviderId = resolvedProviderId,
+                    resolvedSeriesId = resolvedSeriesId,
+                    seasonNumber = seasonNumber,
+                    episodes = episodes,
+                    currentMs = currentMs
+                )
                 if (episodes.needsTvMazeMetadataEnrichment() && isTvMazeEnabled()) {
                     episodes = try {
                         enrichEpisodesWithTvMazeMetadata(
@@ -1670,8 +1659,89 @@ class MoviesRepositoryImpl(
         Result.failure(error)
     }
 
+    private fun isGenericEpisodeTitle(title: String?, episodeNumber: Int): Boolean {
+        val clean = title?.trim().orEmpty()
+        if (clean.isBlank()) return true
+        val lower = clean.lowercase(java.util.Locale.ROOT)
+        return lower == "episode $episodeNumber" ||
+            lower == "ep $episodeNumber" ||
+            lower == "ep. $episodeNumber" ||
+            lower == "e$episodeNumber" ||
+            lower == "$episodeNumber"
+    }
+
     private fun List<EpisodeItem>.needsTvMazeMetadataEnrichment(): Boolean =
-        any { it.stillUrl.isNullOrBlank() || it.airDate.isNullOrBlank() }
+        any {
+            it.stillUrl.isNullOrBlank() ||
+                it.airDate.isNullOrBlank() ||
+                isGenericEpisodeTitle(it.title, it.episodeNumber) ||
+                (it.runtimeMinutes == null || it.runtimeMinutes <= 0)
+        }
+
+    private fun isMovieBoxEpisodeEnrichInCooldown(seriesId: String, seasonNumber: Int, currentMs: Long): Boolean {
+        val lastMiss = movieBoxEpisodeEnrichCooldownBySeason["$seriesId:$seasonNumber"] ?: return false
+        return (currentMs - lastMiss) in 0L until TVMAZE_STILL_ENRICH_COOLDOWN_MS
+    }
+
+    private suspend fun enrichEpisodesWithMovieBoxMetadata(
+        resolvedProviderId: String,
+        resolvedSeriesId: String,
+        seasonNumber: Int,
+        episodes: List<EpisodeItem>,
+        currentMs: Long,
+    ): List<EpisodeItem> {
+        if (episodes.isEmpty() || !episodes.needsTvMazeMetadataEnrichment()) return episodes
+        if (isMovieBoxEpisodeEnrichInCooldown(resolvedSeriesId, seasonNumber, currentMs)) return episodes
+
+        val cachedEntryDetail = moviesDao.getCacheEntry("details:$resolvedProviderId:$resolvedSeriesId")
+            ?: moviesDao.getCacheEntry("detail:$resolvedProviderId:$resolvedSeriesId")
+        val cachedImdb = cachedEntryDetail?.let {
+            withContext(defaultDispatcher) {
+                MoviesCacheJsonCodec.decodeDetails(it.payloadJson)?.summary?.imdbId
+            }
+        }
+        val enrichment = runCatching {
+            activeMovieBox()?.getSeasonEpisodeMetadata(
+                seriesId = resolvedSeriesId,
+                seasonNumber = seasonNumber,
+                imdbId = cachedImdb
+            ).orEmpty()
+        }.getOrDefault(emptyMap())
+        if (enrichment.isEmpty()) {
+            movieBoxEpisodeEnrichCooldownBySeason["$resolvedSeriesId:$seasonNumber"] = currentMs
+            return episodes
+        }
+        var patchedCount = 0
+        val patched = episodes.map { ep ->
+            val patch = enrichment[ep.episodeNumber] ?: return@map ep
+            val genericTitle = isGenericEpisodeTitle(ep.title, ep.episodeNumber)
+            val nextTitle = if (genericTitle && !patch.title.isNullOrBlank() && !isGenericEpisodeTitle(patch.title, ep.episodeNumber)) {
+                patch.title.trim()
+            } else {
+                ep.title
+            }
+            val nextOverview = ep.overview?.takeIf { it.isNotBlank() } ?: patch.overview?.takeIf { it.isNotBlank() }
+            val nextRuntime = ep.runtimeMinutes?.takeIf { it > 0 } ?: patch.runtimeMinutes?.takeIf { it > 0 }
+            val nextAirDate = ep.airDate?.takeIf { it.isNotBlank() } ?: patch.airDate?.takeIf { it.isNotBlank() }
+            val nextStill = ep.stillUrl?.takeIf { it.isNotBlank() } ?: patch.stillUrl?.takeIf { it.isNotBlank() }
+            if (nextTitle != ep.title || nextOverview != ep.overview || nextRuntime != ep.runtimeMinutes || nextAirDate != ep.airDate || nextStill != ep.stillUrl) {
+                patchedCount++
+                ep.copy(
+                    title = nextTitle,
+                    overview = nextOverview,
+                    runtimeMinutes = nextRuntime,
+                    airDate = nextAirDate,
+                    stillUrl = nextStill
+                )
+            } else {
+                ep
+            }
+        }
+        if (patchedCount == 0) {
+            movieBoxEpisodeEnrichCooldownBySeason["$resolvedSeriesId:$seasonNumber"] = currentMs
+        }
+        return patched
+    }
 
     private fun isTvMazeStillInCooldown(seriesId: String, seasonNumber: Int, currentMs: Long): Boolean {
         val lastMiss = tvMazeStillCooldownBySeason["$seriesId:$seasonNumber"] ?: return false
@@ -1737,6 +1807,9 @@ class MoviesRepositoryImpl(
 
         val stillsBySeasonEpisode = HashMap<Pair<Int, Int>, String>(tvEpisodes.size)
         val airDatesBySeasonEpisode = HashMap<Pair<Int, Int>, String>(tvEpisodes.size)
+        val titlesBySeasonEpisode = HashMap<Pair<Int, Int>, String>(tvEpisodes.size)
+        val runtimesBySeasonEpisode = HashMap<Pair<Int, Int>, Int>(tvEpisodes.size)
+        val overviewsBySeasonEpisode = HashMap<Pair<Int, Int>, String>(tvEpisodes.size)
         for (tvEp in tvEpisodes) {
             val key = tvEp.seasonNumber to tvEp.episodeNumber
             tvEp.stillUrl?.trim()?.takeIf { it.isNotBlank() }?.let { url ->
@@ -1745,8 +1818,22 @@ class MoviesRepositoryImpl(
             tvEp.airDate?.trim()?.takeIf { it.isNotBlank() }?.let { date ->
                 airDatesBySeasonEpisode.putIfAbsent(key, date)
             }
+            tvEp.title.trim().takeIf { it.isNotBlank() && !isGenericEpisodeTitle(it, tvEp.episodeNumber) }?.let { title ->
+                titlesBySeasonEpisode.putIfAbsent(key, title)
+            }
+            tvEp.runtimeMinutes?.takeIf { it > 0 }?.let { runtime ->
+                runtimesBySeasonEpisode.putIfAbsent(key, runtime)
+            }
+            tvEp.overview?.trim()?.takeIf { it.isNotBlank() }?.let { overview ->
+                overviewsBySeasonEpisode.putIfAbsent(key, overview)
+            }
         }
-        if (stillsBySeasonEpisode.isEmpty() && airDatesBySeasonEpisode.isEmpty()) {
+        if (stillsBySeasonEpisode.isEmpty() &&
+            airDatesBySeasonEpisode.isEmpty() &&
+            titlesBySeasonEpisode.isEmpty() &&
+            runtimesBySeasonEpisode.isEmpty() &&
+            overviewsBySeasonEpisode.isEmpty()
+        ) {
             tvMazeStillCooldownBySeason[cooldownKey] = currentMs
             return episodes
         }
@@ -1756,11 +1843,30 @@ class MoviesRepositoryImpl(
             val key = ep.seasonNumber to ep.episodeNumber
             val currentStill = ep.stillUrl?.takeIf { it.isNotBlank() }
             val currentAirDate = ep.airDate?.takeIf { it.isNotBlank() }
+            val currentOverview = ep.overview?.takeIf { it.isNotBlank() }
             val nextStill = currentStill ?: stillsBySeasonEpisode[key] ?: ep.stillUrl
             val nextAirDate = currentAirDate ?: airDatesBySeasonEpisode[key] ?: ep.airDate
-            if (nextStill != ep.stillUrl || nextAirDate != ep.airDate) {
+            val nextTitle = if (isGenericEpisodeTitle(ep.title, ep.episodeNumber)) {
+                titlesBySeasonEpisode[key] ?: ep.title
+            } else {
+                ep.title
+            }
+            val nextRuntime = ep.runtimeMinutes?.takeIf { it > 0 } ?: runtimesBySeasonEpisode[key] ?: ep.runtimeMinutes
+            val nextOverview = currentOverview ?: overviewsBySeasonEpisode[key] ?: ep.overview
+            if (nextStill != ep.stillUrl ||
+                nextAirDate != ep.airDate ||
+                nextTitle != ep.title ||
+                nextRuntime != ep.runtimeMinutes ||
+                nextOverview != ep.overview
+            ) {
                 patchedCount++
-                ep.copy(stillUrl = nextStill, airDate = nextAirDate)
+                ep.copy(
+                    title = nextTitle,
+                    stillUrl = nextStill,
+                    airDate = nextAirDate,
+                    runtimeMinutes = nextRuntime,
+                    overview = nextOverview
+                )
             } else {
                 ep
             }

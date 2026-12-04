@@ -587,10 +587,9 @@ class OfflineAvailabilityUnifiedTest {
         composeTestRule.runOnUiThread { surfaceStepState.intValue = 1 }
         composeTestRule.waitForIdle()
 
-        // Partial series badge on Series detail must NOT claim whole series is ready
+        // Redundant title-level offline pill is removed; per-episode Ready to watch remains
         composeTestRule.onNodeWithTag("detail_offline_ready_badge", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assert(androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("1/4 downloaded")))
+            .assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("episode_offline_badge_1_1", useUnmergedTree = true)
             .assertDoesNotExist()

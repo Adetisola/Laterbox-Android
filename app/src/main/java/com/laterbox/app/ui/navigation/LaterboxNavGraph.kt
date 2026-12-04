@@ -1289,8 +1289,14 @@ fun LaterboxApp(
                                     }
                                 },
                                 onOpenSeries = { series ->
+                                    downloadsViewModel.onSeriesOpened(series.seriesKey)
                                     navController.navigate(
                                         LaterboxDestination.DownloadedSeriesDetail.createRoute(series.seriesKey)
+                                    )
+                                },
+                                onOpenTitleDetails = { providerId, titleId ->
+                                    navController.navigate(
+                                        LaterboxDestination.MovieDetail.createRoute(providerId, titleId)
                                     )
                                 },
                                 listState = downloadsListState,
@@ -1315,8 +1321,10 @@ fun LaterboxApp(
                                 subtitleSummaries = dlState.subtitleSummaries,
                                 retryingSubtitleAssetIds = dlState.retryingSubtitleAssetIds,
                                 playbackProgressByAssetId = dlState.playbackProgressByAssetId,
+                                newEpisodeKeys = dlState.newEpisodeKeys,
                                 onBackClick = { navController.popBackStack() },
                                 onOpenEpisode = { asset ->
+                                    downloadsViewModel.onEpisodeOpened(asset)
                                     if (asset.mediaType == com.laterbox.app.media.domain.model.MediaType.VIDEO) {
                                         context.startActivity(
                                             com.laterbox.app.movies.playback.PlayerActivity.createLocalVideoIntent(
@@ -1849,7 +1857,12 @@ fun LaterboxApp(
                                 onSetTitleReaction = movieDetailViewModel::setTitleReaction,
                                 onSetRelatedTitleReaction = movieDetailViewModel::setRelatedTitleReaction,
                                 onMarkRelatedWatched = movieDetailViewModel::markRelatedWatched,
-                                onMarkRelatedUnwatched = movieDetailViewModel::markRelatedUnwatched
+                                onMarkRelatedUnwatched = movieDetailViewModel::markRelatedUnwatched,
+                                onHideRelatedTitle = movieDetailViewModel::hideRelatedTitle,
+                                onLoadRelatedCollectionMembership = movieDetailViewModel::loadRelatedCollectionMembership,
+                                onToggleRelatedCollectionMembership = movieDetailViewModel::toggleRelatedCollectionMembership,
+                                onCreateAndAddRelatedToCollection = movieDetailViewModel::createAndAddRelatedToCollection,
+                                onScheduleRelatedViewingReminder = movieDetailViewModel::scheduleRelatedViewingReminder
                             )
                         }
 

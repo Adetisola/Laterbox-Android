@@ -235,7 +235,8 @@ class MoviesHomeViewModel(
     private val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator? = null,
     private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null,
     private val eiSyncCoordinator: com.laterbox.app.intelligence.EiSyncCoordinator? = null,
-    private val homepageSnapshotStore: com.laterbox.app.movies.data.local.HomepageCompositionSnapshotStore? = null
+    private val homepageSnapshotStore: com.laterbox.app.movies.data.local.HomepageCompositionSnapshotStore? = null,
+    private val coldStartRevalidationGate: java.util.concurrent.atomic.AtomicBoolean = processColdStartEiRevalidated
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -289,6 +290,7 @@ class MoviesHomeViewModel(
     private var suggestJob: Job? = null
     private var discoveryJob: Job? = null
     private var cloudDiscoveryJob: Job? = null
+    private var coldStartRevalidateJob: Job? = null
     private var surpriseJob: Job? = null
     private var feedbackMapJob: Job? = null
     private val loadGeneration = AtomicLong(0L)
@@ -1093,8 +1095,10 @@ class MoviesHomeViewModel(
                     hasEstablishedSessionFeed = true
                     updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
                     syncSectionFlowsFromUiState()
-                    // Quietly warm caches / next-launch snapshot without mutating the pinned active session
-                    warmNextLaunchCachesInBackground(scopeNow)
+                    // On a genuine process cold start, revalidate EI once in the background and update the active session.
+                    if (coldStartRevalidationGate.compareAndSet(false, true)) {
+                        revalidateColdStartCompositionInBackground(scopeNow)
+                    }
                     return@launch
                 }
             }
@@ -1429,6 +1433,83 @@ class MoviesHomeViewModel(
                     return@launch
                 }
             )
+        }
+    }
+
+    private fun revalidateColdStartCompositionInBackground(scope: String) {
+        if (coldStartRevalidateJob?.isActive == true) return
+        val currentFeed = _uiState.value.feed ?: return
+        coldStartRevalidateJob = viewModelScope.launch {
+            val freshFeed = runCatching {
+                moviesRepository.getHomeFeed(forceRefresh = true).getOrNull()
+            }.getOrNull() ?: currentFeed
+
+            val baseState = _uiState.value.copy(feed = freshFeed)
+            val bundle = runCatching {
+                computeDiscoveryBundleOffMain(baseState)
+            }.getOrNull() ?: return@launch
+
+            val coordinator = hybridRecommendationCoordinator
+            val overlay = if (coordinator != null &&
+                remoteExperienceIntelligenceEnabled &&
+                baseState.cloudPersonalizationConsent &&
+                bundle.candidatePool.isNotEmpty()
+            ) {
+                runCatching {
+                    coordinator.fetchHybridOverlay(
+                        candidatePool = bundle.candidatePool,
+                        watchHistory = latestNonTrailerHistory,
+                        watchlist = effectiveWatchlist(),
+                        hiddenMediaKeys = baseState.hiddenMediaKeys,
+                        sessionExposureCounts = sessionExposureCounts.toMap(),
+                        recentSearchHints = baseState.recentSearches.take(8),
+                        forceRefresh = true
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+
+            if (overlay == null && freshFeed == currentFeed) {
+                // Network/backend unavailable: preserve existing cached feed as-is.
+                return@launch
+            }
+
+            val nextStaged = applyDiscoveryBundle(
+                current = baseState,
+                bundle = bundle,
+                overlay = overlay
+            )
+            val excludedNow = _uiState.value.hiddenMediaKeys + _uiState.value.titleReactions
+                .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
+                .keys
+
+            _uiState.update { current ->
+                val updated = current.copy(
+                    isLoading = false,
+                    isRefreshing = false,
+                    feed = freshFeed,
+                    rankedHeroBanners = nextStaged.rankedHeroBanners,
+                    eiHeroPicks = nextStaged.eiHeroPicks,
+                    becauseYouWatchedGroups = nextStaged.becauseYouWatchedGroups,
+                    personalizedForYouRail = nextStaged.personalizedForYouRail,
+                    isPersonalizationActive = nextStaged.isPersonalizationActive,
+                    recentlyAddedRail = nextStaged.recentlyAddedRail,
+                    recommendedDiscoveriesRail = nextStaged.recommendedDiscoveriesRail,
+                    popularInInterestsRail = nextStaged.popularInInterestsRail,
+                    newEpisodesRail = nextStaged.newEpisodesRail,
+                    personalizedSections = nextStaged.personalizedSections,
+                    availableLanguages = nextStaged.availableLanguages,
+                    surprisePick = nextStaged.surprisePick,
+                    homepagePlan = nextStaged.homepagePlan ?: current.homepagePlan,
+                    activeV3Composition = nextStaged.activeV3Composition ?: current.activeV3Composition,
+                    errorMessage = null
+                )
+                if (excludedNow.isEmpty()) updated else excludeKeysFromDiscoveryState(excludedNow, updated)
+            }
+            syncSectionFlowsFromUiState()
+            activeAccountScope = scope
+            persistCurrentLayoutSnapshotAsync()
         }
     }
 
@@ -2560,18 +2641,26 @@ class MoviesHomeViewModel(
                     sessionExposureCounts = exposureSnapshot
                 )
 
-                val eligibleCompletedKeys = runCatching {
+                val completedLookupResult = runCatching {
                     moviesRepository.getEligibleCompletedTitleKeys()
-                }.getOrDefault(emptySet())
+                }
+                val eligibleCompletedKeys: Set<String>? = if (completedLookupResult.isSuccess) {
+                    completedLookupResult.getOrNull()
+                } else {
+                    _uiState.value.completedTitleIds.takeIf { it.isNotEmpty() }
+                }
 
-                val byw = MoviesDiscoveryEngine.buildBecauseYouWatchedGroups(
+                val bywResult = MoviesDiscoveryEngine.buildBecauseYouWatchedGroupsWithDiagnostics(
                     watchHistory = historySnapshot,
                     watchlist = watchlistSnapshot,
                     candidatePool = candidatePool,
                     hiddenMediaKeys = hidden,
                     profile = profile,
-                    completedKeysOverride = eligibleCompletedKeys
+                    completedKeysOverride = eligibleCompletedKeys,
+                    eligibilityLookupFailed = completedLookupResult.isFailure
                 )
+                val byw = bywResult.groups
+                val resolvedCompletedKeysForExclusion = eligibleCompletedKeys ?: _uiState.value.completedTitleIds
                 val forYou = MoviesDiscoveryEngine.buildPersonalizedForYouRail(
                     watchHistory = historySnapshot,
                     watchlist = watchlistSnapshot,
@@ -2608,7 +2697,7 @@ class MoviesHomeViewModel(
                     hiddenKeys = hidden,
                     watchlist = watchlistSnapshot
                 )
-                val completedKeys = eligibleCompletedKeys
+                val completedKeys = resolvedCompletedKeysForExclusion
 
                 val followedSeriesKeys = (
                     historySnapshot.filter { it.kind == MediaKind.TV_SERIES || it.kind == MediaKind.SHORT_DRAMA }
@@ -2633,9 +2722,9 @@ class MoviesHomeViewModel(
                 val recRanker = recommendationRanker
                 val rankedCandidates = if (candGen != null && recRanker != null && personalizationActive) {
                     val anchorTitles = candidatePool.filter { item ->
-                        item.stableMediaKey in eligibleCompletedKeys ||
-                            item.compositeId in eligibleCompletedKeys ||
-                            (!item.canonicalId.isNullOrBlank() && item.canonicalId in eligibleCompletedKeys)
+                        item.stableMediaKey in resolvedCompletedKeysForExclusion ||
+                            item.compositeId in resolvedCompletedKeysForExclusion ||
+                            (!item.canonicalId.isNullOrBlank() && item.canonicalId in resolvedCompletedKeysForExclusion)
                     }.take(4)
                     val cands = candGen.generate(
                         com.laterbox.app.movies.domain.engine.CandidateGenerationInput(
@@ -3370,8 +3459,11 @@ class MoviesHomeViewModel(
             if (shouldApplyDirectly) {
                 _uiState.update { current ->
                     val merged = current.copy(
-                        becauseYouWatchedGroups = filteredByw.takeIf { it.isNotEmpty() }
-                            ?: current.becauseYouWatchedGroups,
+                        becauseYouWatchedGroups = if (v3Comp != null && !v3Comp.refreshStatus.startsWith("STALE", ignoreCase = true)) {
+                            filteredByw
+                        } else {
+                            filteredByw.takeIf { it.isNotEmpty() } ?: current.becauseYouWatchedGroups
+                        },
                         personalizedForYouRail = filteredPicked.takeIf { it.isNotEmpty() }
                             ?: current.personalizedForYouRail,
                         recentlyAddedRail = filteredRecent.takeIf { it.isNotEmpty() }
@@ -3749,6 +3841,7 @@ class MoviesHomeViewModel(
     }
 
     companion object {
+        private val processColdStartEiRevalidated = java.util.concurrent.atomic.AtomicBoolean(false)
         private val HOME_MULTI_SPACE_REGEX = Regex("\\s+")
         private val YEAR_REGEX = Regex("\\d{4}")
     }

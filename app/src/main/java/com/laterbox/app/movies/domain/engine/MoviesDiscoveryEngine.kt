@@ -611,6 +611,88 @@ object MoviesDiscoveryEngine {
         }
     }
 
+    data class BywDiagnostics(
+        val historyCount: Int,
+        val eligibleAnchorCount: Int,
+        val anchorMissingSummaryCount: Int,
+        val candidatePoolCount: Int,
+        val producedGroupCount: Int,
+        val eligibilityLookupFailed: Boolean,
+        val reason: String
+    )
+
+    data class BywBuildResult(
+        val groups: List<BecauseYouWatchedGroup>,
+        val diagnostics: BywDiagnostics
+    )
+
+    fun buildBecauseYouWatchedGroupsWithDiagnostics(
+        watchHistory: List<WatchHistoryItem>,
+        watchlist: List<MovieTitleSummary>,
+        candidatePool: List<MovieTitleSummary>,
+        hiddenMediaKeys: Set<String> = emptySet(),
+        anchorSummaries: Map<String, MovieTitleSummary> = emptyMap(),
+        maxGroups: Int = 2,
+        maxItemsPerGroup: Int = 10,
+        profile: IntelligenceDiscoveryProfile = IntelligenceDiscoveryProfile(),
+        anchorDetailsByKey: Map<String, com.laterbox.app.movies.domain.model.MediaDetails> = emptyMap(),
+        completedKeysOverride: Set<String>? = null,
+        eligibilityLookupFailed: Boolean = false
+    ): BywBuildResult {
+        val groups = buildBecauseYouWatchedGroups(
+            watchHistory = watchHistory,
+            watchlist = watchlist,
+            candidatePool = candidatePool,
+            hiddenMediaKeys = hiddenMediaKeys,
+            anchorSummaries = anchorSummaries,
+            maxGroups = maxGroups,
+            maxItemsPerGroup = maxItemsPerGroup,
+            profile = profile,
+            anchorDetailsByKey = anchorDetailsByKey,
+            completedKeysOverride = completedKeysOverride
+        )
+        val eligibleAnchors = if (watchHistory.isEmpty()) {
+            emptyList()
+        } else {
+            WatchCompletionEligibilityResolver.filterEligibleBywAnchors(
+                watchHistory = watchHistory,
+                detailsByKey = anchorDetailsByKey,
+                completedKeysOverride = completedKeysOverride
+            )
+        }
+        val summaryKeys = buildSet {
+            watchlist.forEach { add(it.stableMediaKey); add(it.compositeId) }
+            candidatePool.forEach { add(it.stableMediaKey); add(it.compositeId) }
+            anchorSummaries.forEach { (k, v) -> add(k); add(v.stableMediaKey); add(v.compositeId) }
+        }
+        val missingSummaryCount = eligibleAnchors.count { anchor ->
+            anchor.stableMediaKey !in summaryKeys &&
+                anchor.compositeId !in summaryKeys &&
+                (anchor.canonicalId == null || anchor.canonicalId !in summaryKeys)
+        }
+        val reason = when {
+            groups.isNotEmpty() -> "ok"
+            eligibilityLookupFailed -> "eligibility_lookup_failed_fallback"
+            watchHistory.isEmpty() -> "empty_history"
+            candidatePool.isEmpty() -> "empty_candidate_pool"
+            eligibleAnchors.isEmpty() -> "no_eligible_anchors"
+            missingSummaryCount == eligibleAnchors.size -> "missing_anchor_summaries"
+            else -> "no_matching_candidates"
+        }
+        return BywBuildResult(
+            groups = groups,
+            diagnostics = BywDiagnostics(
+                historyCount = watchHistory.size,
+                eligibleAnchorCount = eligibleAnchors.size,
+                anchorMissingSummaryCount = missingSummaryCount,
+                candidatePoolCount = candidatePool.size,
+                producedGroupCount = groups.size,
+                eligibilityLookupFailed = eligibilityLookupFailed,
+                reason = reason
+            )
+        )
+    }
+
     fun buildBecauseYouWatchedGroups(
         watchHistory: List<WatchHistoryItem>,
         watchlist: List<MovieTitleSummary>,

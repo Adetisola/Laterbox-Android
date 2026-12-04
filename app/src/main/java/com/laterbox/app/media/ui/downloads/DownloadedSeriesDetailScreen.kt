@@ -65,6 +65,7 @@ fun DownloadedSeriesDetailScreen(
     onExportAllSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit,
     onDeleteSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit,
     onRetrySubtitles: (String) -> Unit,
+    newEpisodeKeys: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -278,6 +279,7 @@ fun DownloadedSeriesDetailScreen(
                     contentType = { "episode_asset" }
                 ) { episodeEntry ->
                     val asset = episodeEntry.asset
+                    val episodeKey = "${seriesGroup.seriesKey}|${episodeEntry.seasonNumber}|${episodeEntry.episodeNumber}"
                     LibraryAssetCard(
                         asset = asset,
                         onOpen = { onOpenEpisode(asset) },
@@ -290,7 +292,8 @@ fun DownloadedSeriesDetailScreen(
                         subtitleSummary = subtitleSummaries[asset.id],
                         isRetryingSubtitles = retryingSubtitleAssetIds.contains(asset.id),
                         onRetrySubtitles = { onRetrySubtitles(asset.id) },
-                        playbackProgress = playbackProgressByAssetId[asset.id]
+                        playbackProgress = playbackProgressByAssetId[asset.id],
+                        isNew = episodeKey in newEpisodeKeys
                     )
                 }
             }

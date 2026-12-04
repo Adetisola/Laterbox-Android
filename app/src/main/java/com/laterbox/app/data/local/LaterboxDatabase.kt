@@ -93,9 +93,11 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
         SyncTombstoneEntity::class,
         LocalEvaluationEventEntity::class,
         LocalExperimentEntity::class,
-        com.laterbox.app.data.local.entity.HomepageCompositionSnapshotEntity::class
+        com.laterbox.app.data.local.entity.HomepageCompositionSnapshotEntity::class,
+        com.laterbox.app.media.data.db.entity.DownloadedEpisodeReadStateEntity::class,
+        com.laterbox.app.media.data.db.entity.DownloadedSeriesViewStateEntity::class
     ],
-    version = 27,
+    version = 28,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -105,6 +107,7 @@ abstract class LaterboxDatabase : RoomDatabase() {
     abstract fun collectionDao(): CollectionDao
     abstract fun notificationHistoryDao(): NotificationHistoryDao
     abstract fun downloadedAssetDao(): DownloadedAssetDao
+    abstract fun downloadedEpisodeReadStateDao(): com.laterbox.app.media.data.db.dao.DownloadedEpisodeReadStateDao
     abstract fun downloadTaskDao(): DownloadTaskDao
     abstract fun downloadBatchDao(): DownloadBatchDao
     abstract fun mediaInspectionDao(): MediaInspectionDao
@@ -1406,6 +1409,81 @@ abstract class LaterboxDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_27_28 = object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `downloaded_episode_read_state` (
+                        `episode_key` TEXT NOT NULL,
+                        `series_key` TEXT NOT NULL,
+                        `season_number` INTEGER NOT NULL,
+                        `episode_number` INTEGER NOT NULL,
+                        `latest_download_at_ms` INTEGER NOT NULL,
+                        `opened_at_ms` INTEGER,
+                        PRIMARY KEY(`episode_key`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_downloaded_episode_read_state_series_key` " +
+                        "ON `downloaded_episode_read_state` (`series_key`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `downloaded_series_view_state` (
+                        `series_key` TEXT NOT NULL,
+                        `last_viewed_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`series_key`)
+                    )
+                    """.trimIndent()
+                )
+
+                val seriesMaxTs = HashMap<String, Long>()
+                val episodeMaxTs = HashMap<String, Triple<String, Pair<Int, Int>, Long>>()
+                db.query(
+                    "SELECT sourceRef, createdAt FROM downloaded_asset " +
+                        "WHERE UPPER(COALESCE(contentCategory, '')) = 'EPISODE' AND sourceRef IS NOT NULL"
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val rawRef = cursor.getString(0)?.trim().orEmpty()
+                        val createdAt = cursor.getLong(1)
+                        val parts = rawRef.split("|")
+                        if (parts.size < 4) continue
+                        val providerId = parts[0].trim()
+                        val titleId = parts[1].trim()
+                        val seasonNumber = parts[2].trim().toIntOrNull() ?: continue
+                        val episodeNumber = parts[3].trim().toIntOrNull() ?: continue
+                        if (providerId.isBlank() || titleId.isBlank() || seasonNumber <= 0 || episodeNumber <= 0) continue
+                        val seriesKey = "$providerId:$titleId"
+                        val episodeKey = "$seriesKey|$seasonNumber|$episodeNumber"
+                        val prevEp = episodeMaxTs[episodeKey]?.third ?: 0L
+                        if (createdAt >= prevEp) {
+                            episodeMaxTs[episodeKey] = Triple(seriesKey, seasonNumber to episodeNumber, createdAt)
+                        }
+                        val prevSeries = seriesMaxTs[seriesKey] ?: 0L
+                        if (createdAt >= prevSeries) {
+                            seriesMaxTs[seriesKey] = createdAt
+                        }
+                    }
+                }
+                for ((episodeKey, info) in episodeMaxTs) {
+                    val (seriesKey, se, ts) = info
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO `downloaded_episode_read_state` " +
+                            "(`episode_key`, `series_key`, `season_number`, `episode_number`, `latest_download_at_ms`, `opened_at_ms`) " +
+                            "VALUES (?, ?, ?, ?, ?, ?)",
+                        arrayOf<Any>(episodeKey, seriesKey, se.first, se.second, ts, ts)
+                    )
+                }
+                for ((seriesKey, ts) in seriesMaxTs) {
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO `downloaded_series_view_state` (`series_key`, `last_viewed_at_ms`) VALUES (?, ?)",
+                        arrayOf<Any>(seriesKey, ts)
+                    )
+                }
+            }
+        }
+
         @Volatile
         private var INSTANCE: LaterboxDatabase? = null
 
@@ -1442,7 +1520,8 @@ abstract class LaterboxDatabase : RoomDatabase() {
                         MIGRATION_23_24,
                         MIGRATION_24_25,
                         MIGRATION_25_26,
-                        MIGRATION_26_27
+                        MIGRATION_26_27,
+                        MIGRATION_27_28
                     )
                     .build()
                     .also { INSTANCE = it }

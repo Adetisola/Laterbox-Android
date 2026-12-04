@@ -53,7 +53,9 @@ data class DownloadsUiState(
     val subtitleSummaries: Map<String, com.laterbox.app.movies.data.download.AssetSubtitleSummary> = emptyMap(),
     val retryingSubtitleAssetIds: Set<String> = emptySet(),
     val playbackProgressByAssetId: Map<String, com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressEntity> = emptyMap(),
-    val libraryEntries: List<DownloadLibraryEntry> = emptyList()
+    val libraryEntries: List<DownloadLibraryEntry> = emptyList(),
+    val newEpisodeKeys: Set<String> = emptySet(),
+    val newSeriesKeys: Set<String> = emptySet()
 )
 
 private data class ViewSelections(
@@ -71,7 +73,8 @@ class DownloadsViewModel(
     private val mediaRepository: MediaRepository,
     private val inspectionDao: MediaInspectionDao? = null,
     private val subtitleDownloadManager: com.laterbox.app.movies.data.download.SubtitleDownloadManager? = null,
-    private val progressDao: com.laterbox.app.media.data.db.dao.DownloadPlaybackProgressDao? = null
+    private val progressDao: com.laterbox.app.media.data.db.dao.DownloadPlaybackProgressDao? = null,
+    private val episodeReadStateDao: com.laterbox.app.media.data.db.dao.DownloadedEpisodeReadStateDao? = null
 ) : ViewModel() {
 
     private val _selectedTab = MutableStateFlow(DownloadsTab.LIBRARY)
@@ -114,6 +117,10 @@ class DownloadsViewModel(
     private val _completedInspections = inspectionDao?.getCompletedInspections() ?: flowOf(emptyList())
     private val _subtitleSummaries = subtitleDownloadManager?.summaries ?: flowOf(emptyMap())
     private val _progressEntries = progressDao?.observeAll() ?: flowOf(emptyList())
+    private val _readStatesPair = combine(
+        episodeReadStateDao?.observeAllEpisodeStates() ?: flowOf(emptyList()),
+        episodeReadStateDao?.observeAllSeriesViewStates() ?: flowOf(emptyList())
+    ) { epStates, seriesStates -> epStates to seriesStates }
 
     val uiState: StateFlow<DownloadsUiState> = combine(
         _selections,
@@ -123,7 +130,8 @@ class DownloadsViewModel(
         _completedInspections,
         _subtitleSummaries,
         _retryingSubtitleAssetIds,
-        _progressEntries
+        _progressEntries,
+        _readStatesPair
     ) { args: Array<Any?> ->
         @Suppress("UNCHECKED_CAST")
         val selections = args[0] as ViewSelections
@@ -141,6 +149,25 @@ class DownloadsViewModel(
         val retryingSubIds = args[6] as Set<String>
         @Suppress("UNCHECKED_CAST")
         val progressEntries = args[7] as List<com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressEntity>
+        @Suppress("UNCHECKED_CAST")
+        val readStatesPair = args[8] as Pair<
+            List<com.laterbox.app.media.data.db.entity.DownloadedEpisodeReadStateEntity>,
+            List<com.laterbox.app.media.data.db.entity.DownloadedSeriesViewStateEntity>
+        >
+        val (epReadStates, seriesViewStates) = readStatesPair
+        val seriesViewByKey = seriesViewStates.associateBy { it.seriesKey }
+        val activeEpisodeKeys = assets.mapNotNull { DownloadedSeriesGrouper.parseEpisodeSourceRef(it)?.episodeKey }.toSet()
+        val unreadEpStates = epReadStates.filter { state ->
+            state.episodeKey in activeEpisodeKeys &&
+                (state.openedAtMs == null || state.latestDownloadAtMs > state.openedAtMs)
+        }
+        val newEpisodeKeys = unreadEpStates.mapTo(mutableSetOf()) { it.episodeKey }
+        val newSeriesKeys = unreadEpStates
+            .filter { ep ->
+                val lastViewed = seriesViewByKey[ep.seriesKey]?.lastViewedAtMs ?: 0L
+                ep.latestDownloadAtMs > lastViewed
+            }
+            .mapTo(mutableSetOf()) { it.seriesKey }
 
         val progressByKey = progressEntries.associateBy { it.progressKey }
         val progressByAssetId = assets.mapNotNull { asset ->
@@ -195,7 +222,9 @@ class DownloadsViewModel(
             subtitleSummaries = subtitleSummaries,
             retryingSubtitleAssetIds = retryingSubIds,
             playbackProgressByAssetId = progressByAssetId,
-            libraryEntries = DownloadedSeriesGrouper.group(assets)
+            libraryEntries = DownloadedSeriesGrouper.group(assets),
+            newEpisodeKeys = newEpisodeKeys,
+            newSeriesKeys = newSeriesKeys
         )
     }.stateIn(
         scope = viewModelScope,
@@ -358,9 +387,67 @@ class DownloadsViewModel(
         }
     }
 
+    fun onSeriesOpened(seriesKey: String) {
+        val dao = episodeReadStateDao ?: return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val prev = dao.getSeriesViewState(seriesKey)?.lastViewedAtMs ?: 0L
+            val maxAssetCreatedAt = uiState.value.assets
+                .filter { DownloadedSeriesGrouper.parseEpisodeSourceRef(it)?.seriesKey == seriesKey }
+                .maxOfOrNull { it.createdAt } ?: 0L
+            dao.upsertSeriesViewState(
+                com.laterbox.app.media.data.db.entity.DownloadedSeriesViewStateEntity(
+                    seriesKey = seriesKey,
+                    lastViewedAtMs = maxOf(now, prev, maxAssetCreatedAt)
+                )
+            )
+        }
+    }
+
+    fun onEpisodeOpened(asset: MediaAsset) {
+        val dao = episodeReadStateDao ?: return
+        val parsed = DownloadedSeriesGrouper.parseEpisodeSourceRef(asset) ?: return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = dao.getEpisodeState(parsed.episodeKey)
+            val openedAt = maxOf(now, existing?.latestDownloadAtMs ?: 0L, asset.createdAt)
+            if (existing != null) {
+                dao.markEpisodeOpened(parsed.episodeKey, openedAt)
+            } else {
+                dao.upsertEpisodeState(
+                    com.laterbox.app.media.data.db.entity.DownloadedEpisodeReadStateEntity(
+                        episodeKey = parsed.episodeKey,
+                        seriesKey = parsed.seriesKey,
+                        seasonNumber = parsed.seasonNumber,
+                        episodeNumber = parsed.episodeNumber,
+                        latestDownloadAtMs = asset.createdAt,
+                        openedAtMs = openedAt
+                    )
+                )
+            }
+        }
+    }
+
     fun onDeleteAsset(assetId: String) {
         viewModelScope.launch {
+            val snapshotAssets = uiState.value.assets
+            val targetAsset = snapshotAssets.firstOrNull { it.id == assetId }
             mediaRepository.deleteAsset(assetId)
+            val dao = episodeReadStateDao ?: return@launch
+            val parsed = targetAsset?.let { DownloadedSeriesGrouper.parseEpisodeSourceRef(it) } ?: return@launch
+            val remaining = snapshotAssets.filter { it.id != assetId }
+            val hasOtherAssetForEpisode = remaining.any {
+                DownloadedSeriesGrouper.parseEpisodeSourceRef(it)?.episodeKey == parsed.episodeKey
+            }
+            if (!hasOtherAssetForEpisode) {
+                dao.deleteEpisodeState(parsed.episodeKey)
+            }
+            val hasOtherAssetForSeries = remaining.any {
+                DownloadedSeriesGrouper.parseEpisodeSourceRef(it)?.seriesKey == parsed.seriesKey
+            }
+            if (!hasOtherAssetForSeries) {
+                dao.deleteSeriesViewState(parsed.seriesKey)
+            }
         }
     }
 

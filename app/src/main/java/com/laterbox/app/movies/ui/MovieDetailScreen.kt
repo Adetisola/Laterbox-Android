@@ -231,6 +231,11 @@ fun MovieDetailScreen(
     onSetRelatedTitleReaction: (MovieTitleSummary, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
     onMarkRelatedWatched: (MovieTitleSummary) -> Unit = {},
     onMarkRelatedUnwatched: (MovieTitleSummary) -> Unit = {},
+    onHideRelatedTitle: (MovieTitleSummary) -> Unit = {},
+    onLoadRelatedCollectionMembership: (MovieTitleSummary) -> Unit = {},
+    onToggleRelatedCollectionMembership: (MovieTitleSummary, Long) -> Unit = { _, _ -> },
+    onCreateAndAddRelatedToCollection: (MovieTitleSummary, String) -> Unit = { _, _ -> },
+    onScheduleRelatedViewingReminder: (MovieTitleSummary, Long, String?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -242,6 +247,8 @@ fun MovieDetailScreen(
     var showMoreActionsMenu by remember { mutableStateOf(false) }
     var showCollectionDialog by remember { mutableStateOf(false) }
     var showReminderPicker by remember { mutableStateOf(false) }
+    var collectionPickerTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
+    var reminderPickerTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
     var reminderNoteDraft by remember { mutableStateOf("") }
     var newCollectionNameDraft by remember { mutableStateOf("") }
 
@@ -341,6 +348,35 @@ fun MovieDetailScreen(
                 onScheduleViewingReminder(triggerAt, reminderNoteDraft.trim().takeIf { it.isNotBlank() })
                 reminderNoteDraft = ""
                 showReminderPicker = false
+            }
+        )
+    }
+
+    collectionPickerTarget?.let { target ->
+        MovieCollectionPickerBottomSheet(
+            title = target.title,
+            collections = uiState.collections,
+            memberCollectionIds = uiState.relatedCollectionIdsByCompositeId[target.compositeId].orEmpty(),
+            onSelectCollection = { colId -> onToggleRelatedCollectionMembership(target, colId) },
+            onCreateAndAddCollection = { colName -> onCreateAndAddRelatedToCollection(target, colName) },
+            onDismiss = { collectionPickerTarget = null },
+            sheetTestTag = "related_collection_dialog"
+        )
+    }
+
+    reminderPickerTarget?.let { target ->
+        val reminderContext = if (target.kind == MediaKind.TV_SERIES) {
+            ReminderContext.TV_SERIES
+        } else {
+            ReminderContext.MOVIE
+        }
+        CustomReminderPickerDialog(
+            initialTimestamp = null,
+            contextType = reminderContext,
+            onDismissRequest = { reminderPickerTarget = null },
+            onConfirm = { triggerAt ->
+                onScheduleRelatedViewingReminder(target, triggerAt, null)
+                reminderPickerTarget = null
             }
         )
     }
@@ -1424,36 +1460,6 @@ fun MovieDetailScreen(
                                         )
                                     }
                                 }
-
-                                if (titleOfflineAvailability.isAnyReady) {
-                                    val pillColor = if (titleOfflineAvailability.isFullyReady) {
-                                        Color(0xFF4CAF50)
-                                    } else {
-                                        Color(0xFF42A5F5)
-                                    }
-                                    val pillBg = if (titleOfflineAvailability.isFullyReady) {
-                                        Color(0xFF1B5E20).copy(alpha = 0.18f)
-                                    } else {
-                                        Color(0xFF1565C0).copy(alpha = 0.18f)
-                                    }
-                                    val pillLabel = titleOfflineAvailability.badgeText().orEmpty()
-                                    val pillA11y = titleOfflineAvailability.accessibilityDescription() ?: pillLabel
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = pillBg,
-                                        border = BorderStroke(0.75.dp, pillColor.copy(alpha = 0.5f)),
-                                        modifier = Modifier
-                                            .semantics { contentDescription = pillA11y }
-                                            .testTag("detail_offline_ready_badge")
-                                    ) {
-                                        Text(
-                                            text = pillLabel,
-                                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                            color = pillColor,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
                             }
 
                             uiState.viewingReminder?.let { rem ->
@@ -1847,6 +1853,12 @@ fun MovieDetailScreen(
                                         MoviePosterCard(
                                             item = rel,
                                             offlineAvailability = relOffline,
+                                            onAddToCollection = {
+                                                onLoadRelatedCollectionMembership(it)
+                                                collectionPickerTarget = it
+                                            },
+                                            onRemindMe = { reminderPickerTarget = it },
+                                            onHideTitle = onHideRelatedTitle,
                                             onShareTitle = { shareSheetTarget = it },
                                             titleReaction = uiState.titleReactions[rel.stableMediaKey]
                                                 ?: rel.canonicalId?.let { uiState.titleReactions[it] }
@@ -2366,29 +2378,32 @@ private fun EpisodeRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                formatEpisodeReleaseDate(episode.airDate)?.let { releaseDateText ->
+                val releaseDateText = formatEpisodeReleaseDate(episode.airDate)
+                val formattedRuntime = com.laterbox.app.movies.domain.util.DurationFormatter.formatMinutes(episode.runtimeMinutes)
+                val dateAndDuration = listOfNotNull(releaseDateText, formattedRuntime).joinToString(" · ")
+                if (dateAndDuration.isNotBlank()) {
                     Text(
-                        text = releaseDateText,
+                        text = dateAndDuration,
                         style = typography.caption,
                         color = colors.textSecondary,
                         maxLines = 1,
-                        modifier = Modifier.testTag("episode_release_date_${episode.seasonNumber}_${episode.episodeNumber}")
+                        modifier = if (releaseDateText != null) {
+                            Modifier.testTag("episode_release_date_${episode.seasonNumber}_${episode.episodeNumber}")
+                        } else {
+                            Modifier.testTag("episode_runtime_${episode.seasonNumber}_${episode.episodeNumber}")
+                        }
                     )
                 }
-                val epMeta = buildList {
-                    episode.runtimeMinutes?.let { add("${it}m") }
-                    if (isWatched) add("Watched")
-                    else if (isDownloaded) add("Ready to watch")
-                }.joinToString(" · ")
-                if (epMeta.isNotBlank()) {
+                val epStatus = when {
+                    isWatched -> "Watched"
+                    isDownloaded -> "Ready to watch"
+                    else -> null
+                }
+                if (epStatus != null) {
                     Text(
-                        text = epMeta,
+                        text = epStatus,
                         style = typography.caption,
-                        color = when {
-                            isWatched -> colors.accentPrimary
-                            isDownloaded -> Color(0xFF4CAF50)
-                            else -> colors.textSecondary
-                        }
+                        color = if (isWatched) colors.accentPrimary else Color(0xFF4CAF50)
                     )
                 }
                 episode.overview?.let { overview ->

@@ -293,7 +293,9 @@ fun LibraryAssetCard(
     isRetryingSubtitles: Boolean = false,
     onRetrySubtitles: (() -> Unit)? = null,
     playbackProgress: DownloadPlaybackProgressEntity? = null,
-    useLandscapeThumbnail: Boolean = false
+    useLandscapeThumbnail: Boolean = false,
+    isNew: Boolean = false,
+    onViewDetails: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val colors = LaterboxTheme.colors
@@ -397,6 +399,14 @@ fun LibraryAssetCard(
                         style = typography.bodySmall,
                         color = colors.textSecondary
                     )
+                    if (isNew) {
+                        Spacer(modifier = Modifier.width(spacing.xs))
+                        LaterboxBadge(
+                            text = "NEW",
+                            variant = LaterboxBadgeVariant.SUCCESS,
+                            modifier = Modifier.testTag("episode_new_badge_${asset.id}")
+                        )
+                    }
                     if (asset.fileStatus == AssetFileStatus.MISSING) {
                         Spacer(modifier = Modifier.width(spacing.xs))
                         LaterboxBadge(
@@ -442,21 +452,17 @@ fun LibraryAssetCard(
                         )
                     }
                 }
-                if (subtitleSummary != null && subtitleSummary.totalCount > 0) {
+                if (subtitleSummary != null && subtitleSummary.totalCount > 0 && subtitleSummary.hasFailures) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         LaterboxBadge(
                             text = subtitleSummary.formatBadgeText(),
-                            variant = if (subtitleSummary.hasFailures) {
-                                LaterboxBadgeVariant.WARNING
-                            } else {
-                                LaterboxBadgeVariant.SUCCESS
-                            },
+                            variant = LaterboxBadgeVariant.WARNING,
                             modifier = Modifier.testTag("asset_subtitle_status_${asset.id}")
                         )
-                        if (subtitleSummary.hasFailures && onRetrySubtitles != null) {
+                        if (onRetrySubtitles != null) {
                             Surface(
                                 onClick = { if (!isRetryingSubtitles) onRetrySubtitles() },
                                 shape = LaterboxTheme.shapes.Badge,
@@ -496,6 +502,30 @@ fun LibraryAssetCard(
                         onDismissRequest = { showMoreMenu = false },
                         containerColor = colors.surfaceElevated
                     ) {
+                        onViewDetails?.let { viewDetailsAction ->
+                            DropdownMenuItem(
+                                modifier = Modifier.testTag("asset_menu_view_details_${asset.id}"),
+                                text = {
+                                    Text(
+                                        text = "View Details",
+                                        style = typography.bodyPrimary,
+                                        color = colors.textPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(LaterboxIcons.ArrowUpRight),
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewDetailsAction()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             modifier = Modifier.testTag("asset_menu_export_${asset.id}"),
                             text = {
@@ -581,6 +611,8 @@ fun DownloadedSeriesGroupCard(
     isSelected: Boolean = false,
     isInSelectionMode: Boolean = false,
     onLongClick: () -> Unit = {},
+    isNew: Boolean = false,
+    onViewDetails: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -665,6 +697,13 @@ fun DownloadedSeriesGroupCard(
                         text = "TV Series",
                         variant = LaterboxBadgeVariant.ACCENT
                     )
+                    if (isNew) {
+                        LaterboxBadge(
+                            text = "NEW",
+                            variant = LaterboxBadgeVariant.SUCCESS,
+                            modifier = Modifier.testTag("series_new_badge_${group.seriesKey}")
+                        )
+                    }
                     val epLabel = if (group.distinctEpisodeCount == 1) {
                         "1 episode"
                     } else {
@@ -713,6 +752,30 @@ fun DownloadedSeriesGroupCard(
                         onDismissRequest = { showMoreMenu = false },
                         containerColor = colors.surfaceElevated
                     ) {
+                        onViewDetails?.let { viewDetailsAction ->
+                            DropdownMenuItem(
+                                modifier = Modifier.testTag("series_menu_view_details_${group.seriesKey}"),
+                                text = {
+                                    Text(
+                                        text = "View Details",
+                                        style = typography.bodyPrimary,
+                                        color = colors.textPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(LaterboxIcons.ArrowUpRight),
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewDetailsAction()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             modifier = Modifier.testTag("series_menu_export_${group.seriesKey}"),
                             text = {

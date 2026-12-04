@@ -91,6 +91,7 @@ fun DownloadsScreen(
     onMenuClick: (() -> Unit)? = null,
     onOpenVideoAsset: ((MediaAsset) -> Unit)? = null,
     onOpenSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
+    onOpenTitleDetails: (providerId: String, titleId: String) -> Unit = { _, _ -> },
     playbackPreferences: com.laterbox.app.movies.ui.PlayerPlaybackPreferences = com.laterbox.app.movies.ui.PlayerPlaybackPreferences(),
     onSubtitleStyleChange: (com.laterbox.app.data.preferences.SubtitleStyleConfig) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
@@ -165,6 +166,7 @@ fun DownloadsScreen(
         onDismissTask = viewModel::onDismissTask,
         onRetrySubtitles = viewModel::onRetryAssetSubtitles,
         onOpenSeries = onOpenSeries,
+        onOpenTitleDetails = onOpenTitleDetails,
         onExportSeries = { group ->
             viewModel.onExportAssets(group.allAssets.map { it.id }) { succeeded, total ->
                 com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
@@ -259,6 +261,7 @@ internal fun DownloadsScreenContent(
     onDismissTask: (String) -> Unit,
     onRetrySubtitles: (String) -> Unit = {},
     onOpenSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
+    onOpenTitleDetails: (providerId: String, titleId: String) -> Unit = { _, _ -> },
     onExportSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
     onDeleteSeries: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
     onToggleSeriesSelection: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
@@ -856,7 +859,13 @@ internal fun DownloadsScreenContent(
                                         },
                                         isSelected = allGroupIdsSelected,
                                         isInSelectionMode = uiState.isSelectionMode,
-                                        onLongClick = { onToggleSeriesSelection(entry) }
+                                        onLongClick = { onToggleSeriesSelection(entry) },
+                                        isNew = entry.seriesKey in uiState.newSeriesKeys,
+                                        onViewDetails = if (entry.providerId.isNotBlank() && entry.titleId.isNotBlank()) {
+                                            { onOpenTitleDetails(entry.providerId, entry.titleId) }
+                                        } else {
+                                            null
+                                        }
                                     )
                                 }
                                 is DownloadLibraryEntry.SingleAsset -> {
@@ -864,6 +873,7 @@ internal fun DownloadsScreenContent(
                                     val isSelected = uiState.selectedAssetIds.contains(asset.id)
                                     val assetContext = androidx.compose.ui.platform.LocalContext.current
                                     val canShareAsset = !com.laterbox.app.media.share.LaterboxShareHelper.isBlockedEpisodeAsset(asset)
+                                    val movieDetailTarget = DownloadedSeriesGrouper.resolveMovieDetailTarget(asset)
                                     LibraryAssetCard(
                                         asset = asset,
                                         onOpen = {
@@ -891,7 +901,10 @@ internal fun DownloadsScreenContent(
                                         subtitleSummary = uiState.subtitleSummaries[asset.id],
                                         isRetryingSubtitles = uiState.retryingSubtitleAssetIds.contains(asset.id),
                                         onRetrySubtitles = { onRetrySubtitles(asset.id) },
-                                        playbackProgress = uiState.playbackProgressByAssetId[asset.id]
+                                        playbackProgress = uiState.playbackProgressByAssetId[asset.id],
+                                        onViewDetails = movieDetailTarget?.let { (pid, tid) ->
+                                            { onOpenTitleDetails(pid, tid) }
+                                        }
                                     )
                                 }
                             }

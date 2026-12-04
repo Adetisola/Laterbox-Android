@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -72,6 +73,7 @@ data class MovieDetailUiState(
     val isTitleCompleted: Boolean = false,
     val collections: List<Collection> = emptyList(),
     val memberCollectionIds: Set<Long> = emptySet(),
+    val relatedCollectionIdsByCompositeId: Map<String, Set<Long>> = emptyMap(),
     val offlineMatches: List<OfflineMediaMatch> = emptyList(),
     val viewingReminder: ViewingReminderItem? = null,
     val seriesPreferences: SeriesPreferences? = null,
@@ -1058,6 +1060,125 @@ class MovieDetailViewModel(
                 providerId = summary.providerId,
                 titleId = summary.id,
                 title = summary.title,
+                triggerAtMillis = triggerAtMillis,
+                note = cleanNote
+            )
+            _uiState.update { it.copy(actionFeedbackMessage = "Viewing reminder scheduled") }
+        }
+    }
+
+    fun hideRelatedTitle(item: MovieTitleSummary) {
+        val prevHidden = _uiState.value.hiddenMediaKeys
+        val prevRanked = _uiState.value.rankedRelatedTitles
+        val keysToHide = buildSet {
+            add(item.stableMediaKey)
+            add(item.compositeId)
+            item.canonicalId?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
+        val updatedHidden = prevHidden + keysToHide
+        _uiState.update { state ->
+            state.copy(
+                hiddenMediaKeys = updatedHidden,
+                rankedRelatedTitles = state.rankedRelatedTitles.filterNot { rel ->
+                    rel.stableMediaKey in keysToHide ||
+                        rel.compositeId in keysToHide ||
+                        (!rel.canonicalId.isNullOrBlank() && rel.canonicalId in keysToHide)
+                },
+                actionFeedbackMessage = "Title hidden from discovery",
+                actionErrorMessage = null
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                moviesRepository.setTitleHidden(item, true)
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        hiddenMediaKeys = prevHidden,
+                        rankedRelatedTitles = prevRanked,
+                        actionFeedbackMessage = null,
+                        actionErrorMessage = "Couldn't hide ${item.title}. Please try again."
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadRelatedCollectionMembership(item: MovieTitleSummary) {
+        viewModelScope.launch {
+            val ids = runCatching {
+                moviesRepository.observeCollectionIdsForMedia(item.providerId, item.id).first().toSet()
+            }.getOrDefault(emptySet())
+            _uiState.update { state ->
+                state.copy(
+                    relatedCollectionIdsByCompositeId = state.relatedCollectionIdsByCompositeId + (item.compositeId to ids)
+                )
+            }
+        }
+    }
+
+    fun toggleRelatedCollectionMembership(item: MovieTitleSummary, collectionId: Long) {
+        viewModelScope.launch {
+            val currentIds = _uiState.value.relatedCollectionIdsByCompositeId[item.compositeId]
+                ?: runCatching {
+                    moviesRepository.observeCollectionIdsForMedia(item.providerId, item.id).first().toSet()
+                }.getOrDefault(emptySet())
+            val isMember = collectionId in currentIds
+            if (isMember) {
+                moviesRepository.removeMediaFromCollection(item, collectionId)
+                val updated = currentIds - collectionId
+                _uiState.update { state ->
+                    state.copy(
+                        relatedCollectionIdsByCompositeId = state.relatedCollectionIdsByCompositeId + (item.compositeId to updated),
+                        actionFeedbackMessage = "Removed from collection"
+                    )
+                }
+            } else {
+                moviesRepository.addMediaToCollection(item, collectionId)
+                collectionRepository?.recordCollectionSelection(collectionId)
+                val updated = currentIds + collectionId
+                _uiState.update { state ->
+                    state.copy(
+                        relatedCollectionIdsByCompositeId = state.relatedCollectionIdsByCompositeId + (item.compositeId to updated),
+                        actionFeedbackMessage = "Added to collection"
+                    )
+                }
+            }
+        }
+    }
+
+    fun createAndAddRelatedToCollection(item: MovieTitleSummary, name: String) {
+        val repo = collectionRepository ?: return
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val colId = repo.createCollection(clean)
+            moviesRepository.addMediaToCollection(item, colId)
+            val currentIds = _uiState.value.relatedCollectionIdsByCompositeId[item.compositeId].orEmpty()
+            _uiState.update { state ->
+                state.copy(
+                    relatedCollectionIdsByCompositeId = state.relatedCollectionIdsByCompositeId + (item.compositeId to (currentIds + colId)),
+                    actionFeedbackMessage = "Added to \"$clean\""
+                )
+            }
+        }
+    }
+
+    fun scheduleRelatedViewingReminder(item: MovieTitleSummary, triggerAtMillis: Long, note: String? = null) {
+        val cleanNote = note?.trim()?.takeIf { it.isNotBlank() }
+        viewModelScope.launch {
+            moviesRepository.scheduleViewingReminder(
+                item = item,
+                triggerAtMillis = triggerAtMillis,
+                note = cleanNote,
+                seasonNumber = null,
+                episodeNumber = null
+            )
+            reminderScheduler?.scheduleMovieViewingReminder(
+                mediaKey = item.stableMediaKey,
+                providerId = item.providerId,
+                titleId = item.id,
+                title = item.title,
                 triggerAtMillis = triggerAtMillis,
                 note = cleanNote
             )

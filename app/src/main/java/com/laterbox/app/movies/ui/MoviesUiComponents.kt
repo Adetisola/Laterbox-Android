@@ -216,6 +216,7 @@ fun MoviePosterCard(
     isWatched: Boolean = false,
     onToggleWatchlist: ((MovieTitleSummary) -> Unit)? = null,
     onAddToCollection: ((MovieTitleSummary) -> Unit)? = null,
+    onRemindMe: ((MovieTitleSummary) -> Unit)? = null,
     onMarkWatched: ((MovieTitleSummary) -> Unit)? = null,
     onMarkUnwatched: ((MovieTitleSummary) -> Unit)? = null,
     onHideTitle: ((MovieTitleSummary) -> Unit)? = null,
@@ -233,6 +234,7 @@ fun MoviePosterCard(
     var menuExpanded by remember { mutableStateOf(false) }
     val hasContextualActions = onToggleWatchlist != null ||
         onAddToCollection != null ||
+        onRemindMe != null ||
         onMarkWatched != null ||
         onMarkUnwatched != null ||
         onHideTitle != null ||
@@ -380,6 +382,24 @@ fun MoviePosterCard(
                                             onClick = {
                                                 menuExpanded = false
                                                 addCol(item)
+                                            }
+                                        )
+                                    }
+                                    onRemindMe?.let { remind ->
+                                        DropdownMenuItem(
+                                            text = { Text("Remind Me", color = colors.textPrimary) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    painter = painterResource(LaterboxIcons.Bell),
+                                                    contentDescription = null,
+                                                    tint = colors.textSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("poster_remind_${item.id}"),
+                                            onClick = {
+                                                menuExpanded = false
+                                                remind(item)
                                             }
                                         )
                                     }
@@ -755,27 +775,6 @@ fun ContinueWatchingCard(
                     blurPosterFallback = false,
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.28f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.accentPrimary.copy(alpha = 0.94f),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(LaterboxIcons.Play),
-                                contentDescription = "Resume",
-                                modifier = Modifier.size(16.dp),
-                                tint = colors.onAccentPrimary
-                            )
-                        }
-                    }
-                }
                 if (resolvedAvailability.isAnyReady) {
                     Surface(
                         shape = CircleShape,
@@ -922,23 +921,47 @@ fun ContinueWatchingCard(
                     trackColor = Color.White.copy(alpha = 0.25f)
                 )
             }
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                Text(
-                    text = item.title,
-                    style = typography.uiLabel.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { contentDescription = item.title }
-                )
-                val subText = item.episodeLabel ?: formatResumeTime(item.positionMs, item.durationMs)
-                Text(
-                    text = subText,
-                    style = typography.metaText.copy(fontSize = 10.sp),
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = typography.uiLabel.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { contentDescription = item.title }
+                    )
+                    val subText = item.episodeLabel ?: formatResumeTime(item.positionMs, item.durationMs)
+                    Text(
+                        text = subText,
+                        style = typography.metaText.copy(fontSize = 10.sp),
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = colors.accentPrimary,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .testTag("continue_watching_play_${item.compositeId}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(LaterboxIcons.Play),
+                            contentDescription = "Resume",
+                            modifier = Modifier.size(12.dp),
+                            tint = colors.onAccentPrimary
+                        )
+                    }
+                }
             }
         }
     }

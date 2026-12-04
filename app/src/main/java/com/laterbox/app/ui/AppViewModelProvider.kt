@@ -86,7 +86,8 @@ object AppViewModelProvider {
                 mediaRepository = app.container.mediaRepository,
                 inspectionDao = app.container.database.mediaInspectionDao(),
                 subtitleDownloadManager = app.container.subtitleDownloadManager,
-                progressDao = app.container.database.downloadPlaybackProgressDao()
+                progressDao = app.container.database.downloadPlaybackProgressDao(),
+                episodeReadStateDao = app.container.database.downloadedEpisodeReadStateDao()
             )
         }
         initializer {
