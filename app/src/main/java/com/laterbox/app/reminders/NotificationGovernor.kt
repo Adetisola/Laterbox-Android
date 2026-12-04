@@ -38,7 +38,8 @@ enum class NotificationCategory(val tier: NotificationTier) {
     HELPFUL_TIP(NotificationTier.SUGGESTION),
     MOVIES_CONTINUE_WATCHING(NotificationTier.SUGGESTION),
     MOVIES_NEW_SEASON(NotificationTier.SUGGESTION),
-    MOVIES_WATCHLIST(NotificationTier.SUGGESTION)
+    MOVIES_WATCHLIST(NotificationTier.SUGGESTION),
+    MOVIES_DISCOVERY(NotificationTier.SUGGESTION)
 }
 
 sealed class GovernorDecision {
@@ -102,9 +103,18 @@ class NotificationGovernor(
                 return GovernorDecision.Allow
             }
             val toggleEnabled = when (category) {
-                NotificationCategory.EXTRACTION_FAILURE -> effectivePrefs.smartNotificationsExtractionFailure
-                NotificationCategory.DOWNLOAD_FAILURE -> effectivePrefs.smartNotificationsDownloadFailure
-                NotificationCategory.APP_HEALTH -> effectivePrefs.smartNotificationsAppHealth
+                NotificationCategory.EXTRACTION_FAILURE ->
+                    effectivePrefs.defaultNotificationsEnabled &&
+                        effectivePrefs.inboxNotificationsEnabled &&
+                        effectivePrefs.smartNotificationsExtractionFailure
+                NotificationCategory.DOWNLOAD_FAILURE ->
+                    effectivePrefs.defaultNotificationsEnabled &&
+                        effectivePrefs.inboxNotificationsEnabled &&
+                        effectivePrefs.smartNotificationsDownloadFailure
+                NotificationCategory.APP_HEALTH ->
+                    effectivePrefs.defaultNotificationsEnabled &&
+                        effectivePrefs.inboxNotificationsEnabled &&
+                        effectivePrefs.smartNotificationsAppHealth
                 NotificationCategory.FOREGROUND_PROGRESS -> true
                 else -> true
             }
@@ -136,18 +146,38 @@ class NotificationGovernor(
         }
         val isMoviesCategory = category == NotificationCategory.MOVIES_CONTINUE_WATCHING ||
             category == NotificationCategory.MOVIES_NEW_SEASON ||
-            category == NotificationCategory.MOVIES_WATCHLIST
+            category == NotificationCategory.MOVIES_WATCHLIST ||
+            category == NotificationCategory.MOVIES_DISCOVERY
         if (isMoviesCategory && !policy.moviesTvEnabled) {
             return GovernorDecision.Suppress("domain_disabled")
         }
         val tier3ToggleEnabled = when (category) {
-            NotificationCategory.SMART_DIGEST -> effectivePrefs.smartRemindersEnabled
-            NotificationCategory.CONTEXTUAL_SUMMARY -> effectivePrefs.smartNotificationsSummaries
-            NotificationCategory.HELPFUL_TIP -> effectivePrefs.smartNotificationsTips
-            NotificationCategory.MOVIES_CONTINUE_WATCHING,
-            NotificationCategory.MOVIES_NEW_SEASON,
+            // Custom Smart Reminder is independent of the default Notifications master switch
+            NotificationCategory.SMART_DIGEST -> effectivePrefs.customSmartReminderEnabled
+            NotificationCategory.CONTEXTUAL_SUMMARY ->
+                effectivePrefs.defaultNotificationsEnabled &&
+                    effectivePrefs.inboxNotificationsEnabled &&
+                    effectivePrefs.smartNotificationsSummaries
+            NotificationCategory.HELPFUL_TIP ->
+                effectivePrefs.defaultNotificationsEnabled &&
+                    effectivePrefs.inboxNotificationsEnabled &&
+                    effectivePrefs.smartNotificationsTips
+            NotificationCategory.MOVIES_NEW_SEASON ->
+                effectivePrefs.defaultNotificationsEnabled &&
+                    effectivePrefs.smartNotificationsMoviesTv &&
+                    effectivePrefs.moviesNotificationsNewEpisodes
+            NotificationCategory.MOVIES_CONTINUE_WATCHING ->
+                effectivePrefs.defaultNotificationsEnabled &&
+                    effectivePrefs.smartNotificationsMoviesTv &&
+                    effectivePrefs.moviesNotificationsContinueWatching
             NotificationCategory.MOVIES_WATCHLIST ->
-                effectivePrefs.smartRemindersEnabled && effectivePrefs.smartNotificationsMoviesTv
+                effectivePrefs.defaultNotificationsEnabled &&
+                    effectivePrefs.smartNotificationsMoviesTv &&
+                    effectivePrefs.moviesNotificationsWatchlist
+            NotificationCategory.MOVIES_DISCOVERY ->
+                effectivePrefs.defaultNotificationsEnabled &&
+                    effectivePrefs.smartNotificationsMoviesTv &&
+                    effectivePrefs.moviesNotificationsDiscoveries
             else -> false
         }
         if (!tier3ToggleEnabled) {
@@ -199,7 +229,8 @@ class NotificationGovernor(
                     (nowMs - effectivePrefs.lastTipNotificationAt) < TIP_COOLDOWN_MS
             NotificationCategory.MOVIES_CONTINUE_WATCHING,
             NotificationCategory.MOVIES_NEW_SEASON,
-            NotificationCategory.MOVIES_WATCHLIST ->
+            NotificationCategory.MOVIES_WATCHLIST,
+            NotificationCategory.MOVIES_DISCOVERY ->
                 effectivePrefs.lastMoviesNotificationAt > 0L &&
                     nowMs >= effectivePrefs.lastMoviesNotificationAt &&
                     (nowMs - effectivePrefs.lastMoviesNotificationAt) < policy.moviesNudgeCooldownMs
@@ -219,7 +250,8 @@ class NotificationGovernor(
         }
 
         val effectiveProfile = engagementProfile ?: effectivePrefs.toHourlyEngagementProfile()
-        if (policy.timingPersonalizationEnabled &&
+        if (category != NotificationCategory.SMART_DIGEST &&
+            policy.timingPersonalizationEnabled &&
             !NotificationTimingEngine.isGoodTimeNow(
                 effectiveProfile,
                 currentHour,

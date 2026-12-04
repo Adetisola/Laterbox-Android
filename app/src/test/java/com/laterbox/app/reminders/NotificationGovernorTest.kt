@@ -228,6 +228,7 @@ class NotificationGovernorTest {
 
         val basePrefs = UserPreferences(
             smartRemindersEnabled = true,
+            customSmartReminderEnabled = true,
             smartNotificationsSummaries = true,
             smartNotificationsTips = true,
             smartNotificationsMoviesTv = true,
@@ -397,7 +398,8 @@ class NotificationGovernorTest {
         )
 
         prefsRepo.setSmartRemindersEnabled(true)
-        prefsRepo.setDailyDigestEnabled(true)
+        prefsRepo.setCustomSmartReminderEnabled(true)
+        prefsRepo.setCustomScheduleDays(setOf(1, 2, 3, 4, 5, 6, 7))
         prefsRepo.setSmartNotificationsSummaries(true)
         prefsRepo.setSmartNotificationsTips(true)
         prefsRepo.setSmartNotificationsMoviesTv(true)
@@ -407,19 +409,19 @@ class NotificationGovernorTest {
         realNm.cancelAll()
         val nm = Shadows.shadowOf(realNm)
 
-        val slotKey = ScheduleCalculator.slotKey(SmartScheduleType.DAILY, ZonedDateTime.now())
+        val slotKey = ScheduleCalculator.slotKey(SmartScheduleType.CUSTOM, ZonedDateTime.now())
         val receiver = ReminderReceiver()
         val intent = Intent(app, ReminderReceiver::class.java).apply {
             action = ReminderReceiver.ACTION_TRIGGER_SMART_SCHEDULE
-            putExtra(ReminderReceiver.EXTRA_SCHEDULE_TYPE, SmartScheduleType.DAILY.name)
+            putExtra(ReminderReceiver.EXTRA_SCHEDULE_TYPE, SmartScheduleType.CUSTOM.name)
             putExtra(ReminderReceiver.EXTRA_SLOT_KEY, slotKey)
             putExtra(ReminderReceiver.EXTRA_TARGET_MILLIS, now)
         }
         receiver.onReceive(app, intent)
 
-        fun findNextDailyAlarm(): PendingIntent? = PendingIntent.getBroadcast(
+        fun findNextCustomAlarm(): PendingIntent? = PendingIntent.getBroadcast(
             app,
-            SmartReminderScheduler.requestCodeFor(SmartScheduleType.DAILY),
+            SmartReminderScheduler.requestCodeFor(SmartScheduleType.CUSTOM),
             Intent(app, ReminderReceiver::class.java).apply {
                 action = ReminderReceiver.ACTION_TRIGGER_SMART_SCHEDULE
             },
@@ -429,7 +431,7 @@ class NotificationGovernorTest {
         val deadline = System.currentTimeMillis() + 10_000L
         while (System.currentTimeMillis() < deadline &&
             (app.container.userPreferencesRepository.userPreferencesFlow.first().tier3DailyCount == 0 ||
-                findNextDailyAlarm() == null)
+                findNextCustomAlarm() == null)
         ) {
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             Thread.sleep(25)
@@ -440,8 +442,8 @@ class NotificationGovernorTest {
         assertEquals(1, nm.allNotifications.size)
         assertEquals(1, prefsRepo.userPreferencesFlow.first().tier3DailyCount)
 
-        // scheduleNext registered the next DAILY alarm on 930_005
-        assertNotNull(findNextDailyAlarm())
+        // scheduleNext registered the next CUSTOM alarm
+        assertNotNull(findNextCustomAlarm())
     }
 
     @Test
@@ -551,7 +553,7 @@ class NotificationGovernorTest {
         // Active future alarms must be rescheduled on new disjoint bands
         assertNotNull(findPi(NotificationIds.linkReminderAlarmRequestCode(linkId), ReminderReceiver.ACTION_TRIGGER_REMINDER))
         assertNotNull(findPi(NotificationIds.movieReminderId(mediaKey), ReminderReceiver.ACTION_TRIGGER_MOVIE_REMINDER))
-        assertNotNull(findPi(SmartReminderScheduler.requestCodeFor(SmartScheduleType.DAILY), ReminderReceiver.ACTION_TRIGGER_SMART_SCHEDULE))
+        assertNotNull(findPi(SmartReminderScheduler.requestCodeFor(SmartScheduleType.CUSTOM), ReminderReceiver.ACTION_TRIGGER_SMART_SCHEDULE))
     }
 
     @Test

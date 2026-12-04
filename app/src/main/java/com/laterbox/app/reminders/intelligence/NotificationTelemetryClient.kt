@@ -451,7 +451,8 @@ class NotificationTelemetryClient(
         fun domainFor(category: NotificationCategory): String = when (category) {
             NotificationCategory.MOVIES_CONTINUE_WATCHING,
             NotificationCategory.MOVIES_NEW_SEASON,
-            NotificationCategory.MOVIES_WATCHLIST -> "movies_tv"
+            NotificationCategory.MOVIES_WATCHLIST,
+            NotificationCategory.MOVIES_DISCOVERY -> "movies_tv"
             NotificationCategory.SMART_DIGEST,
             NotificationCategory.CONTEXTUAL_SUMMARY,
             NotificationCategory.HELPFUL_TIP -> "inbox"
@@ -476,6 +477,7 @@ class NotificationTelemetryClient(
             NotificationCategory.MOVIES_CONTINUE_WATCHING -> "movies_resume"
             NotificationCategory.MOVIES_NEW_SEASON -> "movies_new_season"
             NotificationCategory.MOVIES_WATCHLIST -> "movies_watchlist_nudge"
+            NotificationCategory.MOVIES_DISCOVERY -> "movies_discovery"
         }
 
         fun tierNumber(tier: NotificationTier): Int = when (tier) {

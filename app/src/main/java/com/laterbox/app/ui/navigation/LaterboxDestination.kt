@@ -20,6 +20,7 @@ sealed class LaterboxDestination(val route: String) {
     object MoviesViewingHistory : LaterboxDestination("movies/viewing_history")
     object SettingsDataStorage : LaterboxDestination("settings/data_storage")
     object NotificationHistory : LaterboxDestination("notification_history")
+    object WeeklyRecap : LaterboxDestination("weekly_recap")
 
     object CollectionDetail : LaterboxDestination("collection/{collectionId}/{collectionName}") {
         fun createRoute(collectionId: Long, collectionName: String): String {

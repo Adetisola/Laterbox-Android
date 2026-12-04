@@ -160,12 +160,21 @@ data class UserPreferences(
     val assistantEnabled: Boolean = true,
     val assistantAiDisclosureAccepted: Boolean = false,
     val audioTranscriptionConsentAccepted: Boolean = false,
+    val defaultNotificationsEnabled: Boolean = true,
+    val inboxNotificationsEnabled: Boolean = true,
     val smartNotificationsExtractionFailure: Boolean = true,
     val smartNotificationsDownloadFailure: Boolean = true,
     val smartNotificationsAppHealth: Boolean = true,
     val smartNotificationsSummaries: Boolean = true,
     val smartNotificationsTips: Boolean = false,
     val smartNotificationsMoviesTv: Boolean = true,
+    val moviesNotificationsNewEpisodes: Boolean = true,
+    val moviesNotificationsContinueWatching: Boolean = true,
+    val moviesNotificationsWatchlist: Boolean = true,
+    val moviesNotificationsDiscoveries: Boolean = true,
+    val customSmartReminderEnabled: Boolean = false,
+    val customSmartReminderMigratedV1: Boolean = false,
+    val lastAutomaticNotificationDomain: String = "",
     val quietHoursEnabled: Boolean = true,
     val quietHoursStartHour: Int = 22,
     val quietHoursEndHour: Int = 8,
@@ -282,28 +291,28 @@ data class UserPreferences(
     )
 
     fun toSmartReminderSettings(): SmartReminderSettings = SmartReminderSettings(
-        enabled = smartRemindersEnabled,
+        enabled = customSmartReminderEnabled,
         morningEvening = MorningEveningConfig(
-            enabled = morningEveningEnabled,
+            enabled = false,
             morningHour = morningHour,
             morningMinute = morningMinute,
             eveningHour = eveningHour,
             eveningMinute = eveningMinute
         ),
         weekendRoundup = WeekendConfig(
-            enabled = weekendRoundupEnabled,
+            enabled = false,
             hour = weekendRoundupHour,
             minute = weekendRoundupMinute
         ),
         dailyDigest = DailyDigestConfig(
-            enabled = dailyDigestEnabled,
+            enabled = false,
             hour = dailyDigestHour,
             minute = dailyDigestMinute,
             weekdaysOnly = dailyDigestWeekdaysOnly
         ),
         custom = CustomScheduleConfig(
-            enabled = customScheduleEnabled,
-            daysOfWeek = customScheduleDays,
+            enabled = customSmartReminderEnabled,
+            daysOfWeek = customScheduleDays.ifEmpty { setOf(1, 2, 3, 4, 5, 6, 7) },
             hour = customScheduleHour,
             minute = customScheduleMinute
         ),
@@ -382,12 +391,21 @@ class UserPreferencesRepository(
         val ASSISTANT_ENABLED = booleanPreferencesKey("assistant_enabled")
         val ASSISTANT_AI_DISCLOSURE_ACCEPTED = booleanPreferencesKey("assistant_ai_disclosure_accepted")
         val AUDIO_TRANSCRIPTION_CONSENT_ACCEPTED = booleanPreferencesKey("audio_transcription_consent_accepted")
+        val DEFAULT_NOTIFICATIONS_ENABLED = booleanPreferencesKey("default_notifications_enabled")
+        val INBOX_NOTIFICATIONS_ENABLED = booleanPreferencesKey("inbox_notifications_enabled")
         val SMART_NOTIF_EXTRACTION_FAILURE = booleanPreferencesKey("smart_notif_extraction_failure")
         val SMART_NOTIF_DOWNLOAD_FAILURE = booleanPreferencesKey("smart_notif_download_failure")
         val SMART_NOTIF_APP_HEALTH = booleanPreferencesKey("smart_notif_app_health")
         val SMART_NOTIF_SUMMARIES = booleanPreferencesKey("smart_notif_summaries")
         val SMART_NOTIF_TIPS = booleanPreferencesKey("smart_notif_tips")
         val SMART_NOTIF_MOVIES_TV = booleanPreferencesKey("smart_notif_movies_tv")
+        val MOVIES_NOTIF_NEW_EPISODES = booleanPreferencesKey("movies_notif_new_episodes")
+        val MOVIES_NOTIF_CONTINUE_WATCHING = booleanPreferencesKey("movies_notif_continue_watching")
+        val MOVIES_NOTIF_WATCHLIST = booleanPreferencesKey("movies_notif_watchlist")
+        val MOVIES_NOTIF_DISCOVERIES = booleanPreferencesKey("movies_notif_discoveries")
+        val CUSTOM_SMART_REMINDER_ENABLED = booleanPreferencesKey("custom_smart_reminder_enabled")
+        val CUSTOM_SMART_REMINDER_MIGRATED_V1 = booleanPreferencesKey("custom_smart_reminder_migrated_v1")
+        val LAST_AUTOMATIC_NOTIFICATION_DOMAIN = stringPreferencesKey("last_automatic_notification_domain")
         val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
         val QUIET_HOURS_START_HOUR = intPreferencesKey("quiet_hours_start_hour")
         val QUIET_HOURS_END_HOUR = intPreferencesKey("quiet_hours_end_hour")
@@ -585,6 +603,44 @@ class UserPreferencesRepository(
             preferences[PreferencesKeys.MOVIEBOX_API_BASE_URL] ?: ""
         )
 
+        val customSmartReminderMigratedV1 = preferences[PreferencesKeys.CUSTOM_SMART_REMINDER_MIGRATED_V1] ?: false
+        val derivedCustomReminderEnabled = if (customSmartReminderMigratedV1) {
+            preferences[PreferencesKeys.CUSTOM_SMART_REMINDER_ENABLED] ?: false
+        } else {
+            val hasExplicitCustomKey = preferences.contains(PreferencesKeys.CUSTOM_SMART_REMINDER_ENABLED)
+            if (hasExplicitCustomKey) {
+                preferences[PreferencesKeys.CUSTOM_SMART_REMINDER_ENABLED] ?: false
+            } else {
+                smartRemindersEnabled && (customScheduleEnabled || dailyDigestEnabled || morningEveningEnabled || weekendRoundupEnabled)
+            }
+        }
+        val derivedCustomDays = if (customSmartReminderMigratedV1 || preferences.contains(PreferencesKeys.CUSTOM_SCHEDULE_DAYS)) {
+            customScheduleDays.ifEmpty { setOf(1, 2, 3, 4, 5, 6, 7) }
+        } else when {
+            customScheduleEnabled -> customScheduleDays.ifEmpty { setOf(1, 2, 3, 4, 5, 6, 7) }
+            dailyDigestEnabled && dailyDigestWeekdaysOnly -> setOf(1, 2, 3, 4, 5)
+            weekendRoundupEnabled && !dailyDigestEnabled && !morningEveningEnabled -> setOf(6, 7)
+            else -> setOf(1, 2, 3, 4, 5, 6, 7)
+        }
+        val derivedCustomHour = if (customSmartReminderMigratedV1 || preferences.contains(PreferencesKeys.CUSTOM_SCHEDULE_HOUR)) {
+            customScheduleHour
+        } else when {
+            customScheduleEnabled -> customScheduleHour
+            dailyDigestEnabled -> dailyDigestHour
+            morningEveningEnabled -> morningHour
+            weekendRoundupEnabled -> weekendRoundupHour
+            else -> 20
+        }
+        val derivedCustomMinute = if (customSmartReminderMigratedV1 || preferences.contains(PreferencesKeys.CUSTOM_SCHEDULE_MINUTE)) {
+            customScheduleMinute
+        } else when {
+            customScheduleEnabled -> customScheduleMinute
+            dailyDigestEnabled -> dailyDigestMinute
+            morningEveningEnabled -> morningMinute
+            weekendRoundupEnabled -> weekendRoundupMinute
+            else -> 0
+        }
+
         UserPreferences(
             themeMode = themeMode,
             autoMarkAsRead = autoMarkAsRead,
@@ -609,9 +665,9 @@ class UserPreferencesRepository(
             dailyDigestMinute = dailyDigestMinute,
             dailyDigestWeekdaysOnly = dailyDigestWeekdaysOnly,
             customScheduleEnabled = customScheduleEnabled,
-            customScheduleDays = customScheduleDays,
-            customScheduleHour = customScheduleHour,
-            customScheduleMinute = customScheduleMinute,
+            customScheduleDays = derivedCustomDays,
+            customScheduleHour = derivedCustomHour,
+            customScheduleMinute = derivedCustomMinute,
             smartReminderPersistence = smartReminderPersistence,
             deliveredSlotKeys = deliveredSlotKeys,
             accessibilityCaptureEnabled = accessibilityCaptureEnabled,
@@ -633,12 +689,21 @@ class UserPreferencesRepository(
             assistantEnabled = preferences[PreferencesKeys.ASSISTANT_ENABLED] ?: true,
             assistantAiDisclosureAccepted = preferences[PreferencesKeys.ASSISTANT_AI_DISCLOSURE_ACCEPTED] ?: false,
             audioTranscriptionConsentAccepted = preferences[PreferencesKeys.AUDIO_TRANSCRIPTION_CONSENT_ACCEPTED] ?: false,
+            defaultNotificationsEnabled = preferences[PreferencesKeys.DEFAULT_NOTIFICATIONS_ENABLED] ?: true,
+            inboxNotificationsEnabled = preferences[PreferencesKeys.INBOX_NOTIFICATIONS_ENABLED] ?: true,
             smartNotificationsExtractionFailure = preferences[PreferencesKeys.SMART_NOTIF_EXTRACTION_FAILURE] ?: true,
             smartNotificationsDownloadFailure = preferences[PreferencesKeys.SMART_NOTIF_DOWNLOAD_FAILURE] ?: true,
             smartNotificationsAppHealth = preferences[PreferencesKeys.SMART_NOTIF_APP_HEALTH] ?: true,
             smartNotificationsSummaries = preferences[PreferencesKeys.SMART_NOTIF_SUMMARIES] ?: true,
             smartNotificationsTips = preferences[PreferencesKeys.SMART_NOTIF_TIPS] ?: false,
             smartNotificationsMoviesTv = preferences[PreferencesKeys.SMART_NOTIF_MOVIES_TV] ?: true,
+            moviesNotificationsNewEpisodes = preferences[PreferencesKeys.MOVIES_NOTIF_NEW_EPISODES] ?: true,
+            moviesNotificationsContinueWatching = preferences[PreferencesKeys.MOVIES_NOTIF_CONTINUE_WATCHING] ?: true,
+            moviesNotificationsWatchlist = preferences[PreferencesKeys.MOVIES_NOTIF_WATCHLIST] ?: true,
+            moviesNotificationsDiscoveries = preferences[PreferencesKeys.MOVIES_NOTIF_DISCOVERIES] ?: true,
+            customSmartReminderEnabled = derivedCustomReminderEnabled,
+            customSmartReminderMigratedV1 = customSmartReminderMigratedV1,
+            lastAutomaticNotificationDomain = preferences[PreferencesKeys.LAST_AUTOMATIC_NOTIFICATION_DOMAIN] ?: "",
             quietHoursEnabled = preferences[PreferencesKeys.QUIET_HOURS_ENABLED] ?: true,
             quietHoursStartHour = (preferences[PreferencesKeys.QUIET_HOURS_START_HOUR] ?: 22).coerceIn(0, 23),
             quietHoursEndHour = (preferences[PreferencesKeys.QUIET_HOURS_END_HOUR] ?: 8).coerceIn(0, 23),
@@ -1028,6 +1093,74 @@ class UserPreferencesRepository(
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.SMART_NOTIF_MOVIES_TV] = enabled
         }
+    }
+
+    suspend fun setDefaultNotificationsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.DEFAULT_NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setInboxNotificationsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.INBOX_NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setMoviesNotificationsNewEpisodes(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MOVIES_NOTIF_NEW_EPISODES] = enabled
+        }
+    }
+
+    suspend fun setMoviesNotificationsContinueWatching(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MOVIES_NOTIF_CONTINUE_WATCHING] = enabled
+        }
+    }
+
+    suspend fun setMoviesNotificationsWatchlist(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MOVIES_NOTIF_WATCHLIST] = enabled
+        }
+    }
+
+    suspend fun setMoviesNotificationsDiscoveries(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.MOVIES_NOTIF_DISCOVERIES] = enabled
+        }
+    }
+
+    suspend fun setCustomSmartReminderEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.CUSTOM_SMART_REMINDER_ENABLED] = enabled
+            preferences[PreferencesKeys.CUSTOM_SMART_REMINDER_MIGRATED_V1] = true
+        }
+    }
+
+    suspend fun setLastAutomaticNotificationDomain(domain: String) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.LAST_AUTOMATIC_NOTIFICATION_DOMAIN] = domain
+        }
+    }
+
+    suspend fun migrateCustomSmartReminderIfNeeded(): Boolean {
+        val current = userPreferencesFlow.first()
+        if (current.customSmartReminderMigratedV1) return false
+        dataStore.edit { preferences ->
+            if (preferences[PreferencesKeys.CUSTOM_SMART_REMINDER_MIGRATED_V1] == true) return@edit
+            preferences[PreferencesKeys.CUSTOM_SMART_REMINDER_ENABLED] = current.customSmartReminderEnabled
+            preferences[PreferencesKeys.CUSTOM_SCHEDULE_DAYS] =
+                current.customScheduleDays.ifEmpty { setOf(1, 2, 3, 4, 5, 6, 7) }.map { it.toString() }.toSet()
+            preferences[PreferencesKeys.CUSTOM_SCHEDULE_HOUR] = current.customScheduleHour
+            preferences[PreferencesKeys.CUSTOM_SCHEDULE_MINUTE] = current.customScheduleMinute
+            preferences[PreferencesKeys.MORNING_EVENING_ENABLED] = false
+            preferences[PreferencesKeys.WEEKEND_ROUNDUP_ENABLED] = false
+            preferences[PreferencesKeys.DAILY_DIGEST_ENABLED] = false
+            preferences[PreferencesKeys.CUSTOM_SCHEDULE_ENABLED] = current.customSmartReminderEnabled
+            preferences[PreferencesKeys.CUSTOM_SMART_REMINDER_MIGRATED_V1] = true
+        }
+        return true
     }
 
     suspend fun setQuietHoursEnabled(enabled: Boolean) {

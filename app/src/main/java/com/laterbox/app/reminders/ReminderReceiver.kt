@@ -103,11 +103,15 @@ class ReminderReceiver : BroadcastReceiver() {
                             }
 
                             val scheduler = SmartReminderScheduler(context)
+                            if (type != SmartScheduleType.CUSTOM) {
+                                scheduler.cancelSchedule(type)
+                                return@withTimeoutOrNull
+                            }
                             val prefs = userPreferencesRepository.userPreferencesFlow.first()
                             val settings = prefs.toSmartReminderSettings()
 
-                            if (!settings.enabled) {
-                                Log.d(TAG, "Smart reminders master switch disabled; skipping $slotKey")
+                            if (!prefs.customSmartReminderEnabled || !settings.enabled) {
+                                Log.d(TAG, "Custom Smart Reminder disabled; skipping $slotKey")
                                 return@withTimeoutOrNull
                             }
 
@@ -128,14 +132,11 @@ class ReminderReceiver : BroadcastReceiver() {
                                     return@withTimeoutOrNull
                                 }
 
-                                // Enforce at most 1 Tier-3 notification per smart-schedule wakeup
-                                var tier3PostedThisWakeup = false
-
                                 val digestDecision = governor.evaluate(
                                     category = NotificationCategory.SMART_DIGEST,
                                     prefs = prefs,
                                     nowMs = nowMillis,
-                                    postedTier3InCurrentWakeup = tier3PostedThisWakeup
+                                    postedTier3InCurrentWakeup = false
                                 )
                                 if (digestDecision is GovernorDecision.Suppress) {
                                     appContainer.notificationTelemetryClient.recordAsync(
@@ -197,42 +198,9 @@ class ReminderReceiver : BroadcastReceiver() {
                                                 explanation = if (copy.isAiGenerated) "ai_digest" else "plain_digest",
                                                 timestampMs = nowMillis
                                             )
-                                            tier3PostedThisWakeup = true
-                                            Log.d(TAG, "Delivered smart reminder for slot $slotKey (isAi=${copy.isAiGenerated})")
+                                            Log.d(TAG, "Delivered custom smart reminder for slot $slotKey (isAi=${copy.isAiGenerated})")
                                         }
                                     }
-                                }
-
-                                // Tier-2 operational health alert uses independent cooldown & does not count toward Tier-3 cap
-                                try {
-                                    appContainer.contextualNotificationEngine.evaluateAndNotifyAppHealthIfNeeded(
-                                        nowMs = nowMillis
-                                    )
-                                } catch (_: Throwable) {}
-
-                                if (!tier3PostedThisWakeup) {
-                                    try {
-                                        val postedSummaryOrTip = appContainer.contextualNotificationEngine
-                                            .maybeSendContextualSummaryOrTip(
-                                                nowMs = nowMillis,
-                                                postedTier3InCurrentWakeup = tier3PostedThisWakeup
-                                            )
-                                        if (postedSummaryOrTip) {
-                                            tier3PostedThisWakeup = true
-                                        }
-                                    } catch (_: Throwable) {}
-                                }
-
-                                if (!tier3PostedThisWakeup) {
-                                    try {
-                                        withTimeoutOrNull(MOVIES_CONTEXTUAL_TIMEOUT_MS) {
-                                            appContainer.contextualNotificationEngine.maybeNotifyMoviesAndTv(
-                                                moviesRepository = appContainer.moviesRepository,
-                                                nowMs = nowMillis,
-                                                postedTier3InCurrentWakeup = tier3PostedThisWakeup
-                                            )
-                                        }
-                                    } catch (_: Throwable) {}
                                 }
                             } finally {
                                 withContext(NonCancellable) {

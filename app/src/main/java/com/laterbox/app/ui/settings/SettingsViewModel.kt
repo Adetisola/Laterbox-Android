@@ -365,6 +365,58 @@ class SettingsViewModel(
         }
     }
 
+    fun setDefaultNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setDefaultNotificationsEnabled(enabled)
+            appContext?.let { ctx ->
+                com.laterbox.app.reminders.AutomaticNotificationWorker.sync(ctx, enabled)
+            }
+        }
+    }
+
+    fun setInboxNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setInboxNotificationsEnabled(enabled)
+        }
+    }
+
+    fun setMoviesNotificationsNewEpisodes(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setMoviesNotificationsNewEpisodes(enabled)
+        }
+    }
+
+    fun setMoviesNotificationsContinueWatching(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setMoviesNotificationsContinueWatching(enabled)
+        }
+    }
+
+    fun setMoviesNotificationsWatchlist(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setMoviesNotificationsWatchlist(enabled)
+        }
+    }
+
+    fun setMoviesNotificationsDiscoveries(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setMoviesNotificationsDiscoveries(enabled)
+        }
+    }
+
+    fun setCustomSmartReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setCustomSmartReminderEnabled(enabled)
+            syncReminders()
+            if (enabled) {
+                (appContext?.applicationContext as? com.laterbox.app.LaterboxApplication)
+                    ?.container
+                    ?.analyticsTracker
+                    ?.trackFeatureUsed("custom_smart_reminder")
+            }
+        }
+    }
+
     fun setSmartReminderPersistence(persistence: SmartReminderPersistence) {
         viewModelScope.launch {
             userPreferencesRepository.setSmartReminderPersistence(persistence)

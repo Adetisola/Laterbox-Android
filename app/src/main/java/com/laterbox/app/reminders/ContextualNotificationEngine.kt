@@ -2,6 +2,8 @@ package com.laterbox.app.reminders
 
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
+import com.laterbox.app.ai.AiCopyResult
+import com.laterbox.app.ai.LaterboxBackendAiClient
 import com.laterbox.app.ai.RemoteCapabilities
 import com.laterbox.app.data.local.LaterboxDatabase
 import com.laterbox.app.data.local.entity.TitleReaction
@@ -21,6 +23,7 @@ import com.laterbox.app.reminders.intelligence.NotificationTelemetryClient
 import com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome
 import com.laterbox.app.remoteconfig.RemoteConfigManager
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 
 data class ContextualTip(
@@ -44,8 +47,40 @@ class ContextualNotificationEngine(
                 ?: NotificationIntelligencePolicy.DEFAULT
         }
     ),
-    private val telemetryClient: NotificationTelemetryClient? = null
+    private val telemetryClient: NotificationTelemetryClient? = null,
+    private val backendAiClient: LaterboxBackendAiClient? = null
 ) {
+
+    private suspend fun generateContextualCopy(
+        itemsSummary: String,
+        digestType: String,
+        pendingCount: Int,
+        topTopics: List<String>,
+        userName: String?,
+        fallbackTitle: String,
+        fallbackBody: String
+    ): Triple<String, String, Boolean> {
+        val client = backendAiClient ?: return Triple(fallbackTitle, fallbackBody, false)
+        val result = runCatching {
+            withTimeoutOrNull(AI_COPY_TIMEOUT_MS) {
+                client.generateDigest(
+                    itemsSummary = itemsSummary,
+                    digestType = digestType,
+                    pendingCount = pendingCount,
+                    topTopics = topTopics,
+                    userName = userName?.takeIf { it.isNotBlank() }
+                )
+            }
+        }.getOrNull()
+        return if (result is AiCopyResult.Success &&
+            result.copy.title.isNotBlank() &&
+            result.copy.body.isNotBlank()
+        ) {
+            Triple(result.copy.title, result.copy.body, true)
+        } else {
+            Triple(fallbackTitle, fallbackBody, false)
+        }
+    }
 
     private fun currentPolicy(): NotificationIntelligencePolicy =
         remoteConfigManager?.currentConfig?.notificationPolicy ?: NotificationIntelligencePolicy.DEFAULT
@@ -281,18 +316,37 @@ class ContextualNotificationEngine(
 
             if (unread.size >= 3 || failedDownloads > 0 || failedInspections >= 2) {
                 val videoCount = unread.count { it.link.contentType == ContentType.VIDEO }
-                val title = when {
+                val fallbackTitle = when {
                     failedDownloads > 0 -> "Downloads & Inbox check-in"
                     unread.size >= 5 -> "${unread.size} saved links waiting in your Inbox"
                     else -> "Your Laterbox catch-up summary"
                 }
-                val body = buildString {
+                val fallbackBody = buildString {
                     append("${unread.size} unread ${if (unread.size == 1) "link" else "links"}")
                     if (videoCount > 0) append(" ($videoCount ${if (videoCount == 1) "video" else "videos"})")
                     if (failedDownloads > 0) append(" • $failedDownloads failed ${if (failedDownloads == 1) "download" else "downloads"}")
                     if (failedInspections >= 2) append(" • $failedInspections media inspections need attention")
                     append(". Tap to open your assistant.")
                 }
+                val itemsSummary = buildString {
+                    append("Unread links (${unread.size}): ")
+                    append(unread.take(4).joinToString("; ") { item ->
+                        val t = item.link.title.ifBlank { item.link.domain }
+                        val note = item.link.personalNote?.takeIf { it.isNotBlank() }?.let { " (note: ${it.take(60)})" } ?: ""
+                        "$t$note"
+                    })
+                    if (failedDownloads > 0) append("\nFailed downloads: $failedDownloads")
+                    if (failedInspections >= 2) append("\nMedia inspections needing attention: $failedInspections")
+                }
+                val (title, body, isAi) = generateContextualCopy(
+                    itemsSummary = itemsSummary,
+                    digestType = "INBOX_CATCHUP_SUMMARY",
+                    pendingCount = unread.size,
+                    topTopics = unread.take(4).mapNotNull { it.link.siteName?.takeIf { s -> s.isNotBlank() } ?: it.link.domain.takeIf { d -> d.isNotBlank() } }.distinct(),
+                    userName = prefs.userName,
+                    fallbackTitle = fallbackTitle,
+                    fallbackBody = fallbackBody
+                )
                 val posted = NotificationHelper.showContextualSummaryOrTipNotification(
                     context = appContext,
                     notificationId = NotificationIds.CONTEXTUAL_SUMMARY_NOTIFICATION_ID,
@@ -304,6 +358,7 @@ class ContextualNotificationEngine(
                 )
                 if (posted) {
                     userPreferencesRepository.recordSummaryNotificationPosted(nowMs)
+                    userPreferencesRepository.setLastAutomaticNotificationDomain("INBOX")
                     notificationGovernor.recordTier3Posted(
                         category = NotificationCategory.CONTEXTUAL_SUMMARY,
                         nowMs = nowMs,
@@ -320,7 +375,7 @@ class ContextualNotificationEngine(
                         relevanceScore = summaryScore,
                         fatigueScore = fatigue,
                         localHour = currentHour,
-                        explanation = "inbox_summary",
+                        explanation = if (isAi) "ai_inbox_summary" else "inbox_summary",
                         timestampMs = nowMs
                     )
                     return true
@@ -521,15 +576,35 @@ class ContextualNotificationEngine(
                     timestampMs = nowMs
                 )
             } else if (cwDecision is GovernorDecision.Allow) {
-                val title = "Continue \"${cwCandidate.title}\""
-                val body = if (cwCandidate.kind == "tv_series" &&
+                val fallbackTitle = "Continue \"${cwCandidate.title}\""
+                val episodeTag = if (cwCandidate.kind == "tv_series" &&
                     cwCandidate.seasonNumber != null &&
                     cwCandidate.episodeNumber != null
                 ) {
-                    "Pick up S${cwCandidate.seasonNumber}E${cwCandidate.episodeNumber} where you left off in Movies & TV."
+                    "S${cwCandidate.seasonNumber}E${cwCandidate.episodeNumber}"
+                } else null
+                val fallbackBody = if (episodeTag != null) {
+                    "Pick up $episodeTag where you left off in Movies & TV."
                 } else {
                     "Pick up where you left off in Movies & TV."
                 }
+                val progressPct = if (cwCandidate.durationMs > 0L) {
+                    ((cwCandidate.positionMs * 100L) / cwCandidate.durationMs).coerceIn(0L, 100L)
+                } else null
+                val itemsSummary = buildString {
+                    append("Title: ${cwCandidate.title} (${if (cwCandidate.kind == "tv_series") "TV Series" else "Movie"})")
+                    if (episodeTag != null) append(", Episode: $episodeTag")
+                    if (progressPct != null) append(", Progress: ${progressPct}%")
+                }
+                val (title, body, _) = generateContextualCopy(
+                    itemsSummary = itemsSummary,
+                    digestType = "MOVIES_CONTINUE_WATCHING",
+                    pendingCount = 1,
+                    topTopics = listOf("Movies & TV", cwCandidate.title),
+                    userName = prefs.userName,
+                    fallbackTitle = fallbackTitle,
+                    fallbackBody = fallbackBody
+                )
                 val dedupKey = "movies_cw:${cwCandidate.historyKey}:${cwCandidate.lastWatchedAt}"
                 val posted = NotificationHelper.showMoviesSmartNudgeNotification(
                     context = appContext,
@@ -545,6 +620,7 @@ class ContextualNotificationEngine(
                 )
                 if (posted) {
                     userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
+                    userPreferencesRepository.setLastAutomaticNotificationDomain("MOVIES_TV")
                     notificationGovernor.recordTier3Posted(
                         category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
                         nowMs = nowMs,
@@ -686,8 +762,17 @@ class ContextualNotificationEngine(
                         continue
                     }
 
-                    val title = "New season of ${candidate.title}"
-                    val body = "Season $verifiedMaxSeason is now listed for ${candidate.title}."
+                    val fallbackTitle = "New season of ${candidate.title}"
+                    val fallbackBody = "Season $verifiedMaxSeason is now listed for ${candidate.title}."
+                    val (title, body, _) = generateContextualCopy(
+                        itemsSummary = "Series: ${candidate.title}, Verified new season: Season $verifiedMaxSeason (previously watched up to Season $knownMaxSeason)",
+                        digestType = "MOVIES_NEW_SEASON",
+                        pendingCount = 1,
+                        topTopics = listOf("Movies & TV", candidate.title),
+                        userName = prefs.userName,
+                        fallbackTitle = fallbackTitle,
+                        fallbackBody = fallbackBody
+                    )
                     val dedupKey = "tvmaze_new_season:${candidate.titleId}:s${verifiedMaxSeason}"
                     val posted = NotificationHelper.showMoviesSmartNudgeNotification(
                         context = appContext,
@@ -703,6 +788,7 @@ class ContextualNotificationEngine(
                     )
                     if (posted) {
                         userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
+                        userPreferencesRepository.setLastAutomaticNotificationDomain("MOVIES_TV")
                         notificationGovernor.recordTier3Posted(
                             category = NotificationCategory.MOVIES_NEW_SEASON,
                             nowMs = nowMs,
@@ -785,8 +871,18 @@ class ContextualNotificationEngine(
                     timestampMs = nowMs
                 )
             } else if (watchlistDecision is GovernorDecision.Allow) {
-                val title = "From your watchlist: ${wlCandidate.title}"
-                val body = "You saved \"${wlCandidate.title}\" to watch later in Movies & TV."
+                val fallbackTitle = "From your watchlist: ${wlCandidate.title}"
+                val fallbackBody = "You saved \"${wlCandidate.title}\" to watch later in Movies & TV."
+                val ageDays = ((nowMs - wlCandidate.addedAt).coerceAtLeast(0L) / 86_400_000L).toInt()
+                val (title, body, _) = generateContextualCopy(
+                    itemsSummary = "Watchlist title: ${wlCandidate.title}, saved $ageDays days ago",
+                    digestType = "MOVIES_WATCHLIST",
+                    pendingCount = watchlistSnapshot.size,
+                    topTopics = listOf("Watchlist", wlCandidate.title),
+                    userName = prefs.userName,
+                    fallbackTitle = fallbackTitle,
+                    fallbackBody = fallbackBody
+                )
                 val dedupKey = "movies_wl:${wlCandidate.compositeId}"
                 val posted = NotificationHelper.showMoviesSmartNudgeNotification(
                     context = appContext,
@@ -802,6 +898,7 @@ class ContextualNotificationEngine(
                 )
                 if (posted) {
                     userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
+                    userPreferencesRepository.setLastAutomaticNotificationDomain("MOVIES_TV")
                     notificationGovernor.recordTier3Posted(
                         category = NotificationCategory.MOVIES_WATCHLIST,
                         nowMs = nowMs,
@@ -826,12 +923,143 @@ class ContextualNotificationEngine(
             }
         }
 
+        // 4. Relevant personalized discoveries & popular-title suggestions (from verified cached feed)
+        if (moviesRepository != null) {
+            val cachedFeed = runCatching { moviesRepository.getCachedHomeFeedWithinStaleCeiling() }.getOrNull()?.feed
+            val discoveryPool = buildList {
+                if (cachedFeed != null) {
+                    addAll(cachedFeed.featuredBanners)
+                    addAll(cachedFeed.sections.flatMap { it.items })
+                }
+            }.filter { item ->
+                val cid = item.canonicalId ?: "${item.providerId}:${item.id}"
+                !isMuted(item.canonicalId, cid) &&
+                    !isDisliked(item.canonicalId, cid) &&
+                    cid !in touchedCompositeIds &&
+                    (item.canonicalId == null || item.canonicalId !in touchedCanonicalIds)
+            }
+            val discoveryCandidate = discoveryPool.firstOrNull()
+            if (discoveryCandidate != null) {
+                val discoveryDecision = notificationGovernor.evaluate(
+                    category = NotificationCategory.MOVIES_DISCOVERY,
+                    prefs = prefs,
+                    nowMs = nowMs,
+                    currentHour = currentHour,
+                    postedTier3InCurrentWakeup = postedTier3InCurrentWakeup,
+                    relevanceScore = (0.72 * moviesWeight).coerceIn(0.0, 1.0),
+                    engagementProfile = engagementProfile
+                )
+                if (discoveryDecision is GovernorDecision.Allow) {
+                    val fallbackTitle = "Popular in Movies & TV: ${discoveryCandidate.title}"
+                    val fallbackBody = buildString {
+                        append("\"${discoveryCandidate.title}\"")
+                        discoveryCandidate.releaseYear?.let { append(" ($it)") }
+                        append(" is trending in Laterbox Movies & TV.")
+                    }
+                    val (title, body, _) = generateContextualCopy(
+                        itemsSummary = "Popular discovery: ${discoveryCandidate.title}" +
+                            (discoveryCandidate.releaseYear?.let { " ($it)" } ?: ""),
+                        digestType = "MOVIES_DISCOVERY",
+                        pendingCount = discoveryPool.size,
+                        topTopics = listOf("Movies & TV", discoveryCandidate.title),
+                        userName = prefs.userName,
+                        fallbackTitle = fallbackTitle,
+                        fallbackBody = fallbackBody
+                    )
+                    val compositeId = "${discoveryCandidate.providerId}:${discoveryCandidate.id}"
+                    val dedupKey = "movies_discovery:$compositeId:${nowMs / (7L * 86_400_000L)}"
+                    val posted = NotificationHelper.showMoviesSmartNudgeNotification(
+                        context = appContext,
+                        dedupKey = dedupKey,
+                        notificationId = NotificationIds.moviesDiscoveryNotificationId(compositeId),
+                        providerId = discoveryCandidate.providerId,
+                        titleId = discoveryCandidate.id,
+                        title = title,
+                        body = body,
+                        originTag = "MOVIES_DISCOVERY",
+                        posterUrl = discoveryCandidate.posterUrl,
+                        category = NotificationCategory.MOVIES_DISCOVERY
+                    )
+                    if (posted) {
+                        userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
+                        userPreferencesRepository.setLastAutomaticNotificationDomain("MOVIES_TV")
+                        notificationGovernor.recordTier3Posted(
+                            category = NotificationCategory.MOVIES_DISCOVERY,
+                            nowMs = nowMs,
+                            dedupToken = dedupKey
+                        )
+                        activityEventRepository.recordEvent(
+                            type = ActivityEventType.NOTIFICATION_POSTED,
+                            title = title,
+                            detail = body
+                        )
+                        telemetryClient?.recordAsync(
+                            category = NotificationCategory.MOVIES_DISCOVERY,
+                            outcome = NotificationTelemetryOutcome.POSTED,
+                            relevanceScore = 0.72,
+                            fatigueScore = fatigue,
+                            localHour = currentHour,
+                            explanation = "popular_discovery",
+                            timestampMs = nowMs
+                        )
+                        return true
+                    }
+                }
+            }
+        }
+
         return false
+    }
+
+    /**
+     * Runs one automatic notification cycle independently of Custom Smart Reminder alarms,
+     * alternating domain priority between Inbox and Movies & TV to prevent starvation.
+     */
+    suspend fun runAutomaticNotificationsCycle(
+        moviesRepository: MoviesRepository? = null,
+        nowMs: Long = System.currentTimeMillis(),
+        currentHour: Int = currentHourOfDay()
+    ): Boolean {
+        val prefs = userPreferencesRepository.userPreferencesFlow.first()
+        if (!prefs.defaultNotificationsEnabled) return false
+        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
+
+        runCatching { evaluateAndNotifyAppHealthIfNeeded(nowMs = nowMs, currentHour = currentHour) }
+
+        val preferInboxFirst = prefs.lastAutomaticNotificationDomain == "MOVIES_TV"
+        return if (preferInboxFirst) {
+            val postedInbox = runCatching {
+                maybeSendContextualSummaryOrTip(nowMs = nowMs, currentHour = currentHour, postedTier3InCurrentWakeup = false)
+            }.getOrDefault(false)
+            if (postedInbox) return true
+            runCatching {
+                maybeNotifyMoviesAndTv(
+                    moviesRepository = moviesRepository,
+                    nowMs = nowMs,
+                    currentHour = currentHour,
+                    postedTier3InCurrentWakeup = false
+                )
+            }.getOrDefault(false)
+        } else {
+            val postedMovies = runCatching {
+                maybeNotifyMoviesAndTv(
+                    moviesRepository = moviesRepository,
+                    nowMs = nowMs,
+                    currentHour = currentHour,
+                    postedTier3InCurrentWakeup = false
+                )
+            }.getOrDefault(false)
+            if (postedMovies) return true
+            runCatching {
+                maybeSendContextualSummaryOrTip(nowMs = nowMs, currentHour = currentHour, postedTier3InCurrentWakeup = false)
+            }.getOrDefault(false)
+        }
     }
 
     private fun currentHourOfDay(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
 
     companion object {
+        private const val AI_COPY_TIMEOUT_MS = 3_500L
         const val HEALTH_ALERT_COOLDOWN_MS = NotificationGovernor.HEALTH_ALERT_COOLDOWN_MS
         const val SUMMARY_COOLDOWN_MS = NotificationGovernor.SUMMARY_COOLDOWN_MS
         const val TIP_COOLDOWN_MS = NotificationGovernor.TIP_COOLDOWN_MS

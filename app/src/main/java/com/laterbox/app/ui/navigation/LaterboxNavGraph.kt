@@ -1922,6 +1922,7 @@ fun LaterboxApp(
                                 onNavigateToMediaDownloads = { navController.navigate(LaterboxDestination.SettingsMediaDownloads.route) },
                                 onNavigateToMoviesTv = { navController.navigate(LaterboxDestination.SettingsMoviesTv.route) },
                                 onNavigateToDataStorage = { navController.navigate(LaterboxDestination.SettingsDataStorage.route) },
+                                onNavigateToWeeklyRecap = { navController.navigate(LaterboxDestination.WeeklyRecap.route) },
                                 onBackClick = { navController.popBackStack() },
                                 isCheckingUpdate = isCheckingUpdate,
                                 availableUpdateInfo = availableUpdateInfo,
@@ -2000,7 +2001,21 @@ fun LaterboxApp(
                                 onSmartNotificationsTipsChange = settingsViewModel::setSmartNotificationsTips,
                                 onSmartNotificationsMoviesTvChange = settingsViewModel::setSmartNotificationsMoviesTv,
                                 onQuietHoursEnabledChange = settingsViewModel::setQuietHoursEnabled,
-                                onQuietHoursWindowChange = settingsViewModel::setQuietHoursWindow
+                                onQuietHoursWindowChange = settingsViewModel::setQuietHoursWindow,
+                                onDefaultNotificationsEnabledChange = settingsViewModel::setDefaultNotificationsEnabled,
+                                onInboxNotificationsEnabledChange = settingsViewModel::setInboxNotificationsEnabled,
+                                onMoviesNotificationsNewEpisodesChange = settingsViewModel::setMoviesNotificationsNewEpisodes,
+                                onMoviesNotificationsContinueWatchingChange = settingsViewModel::setMoviesNotificationsContinueWatching,
+                                onMoviesNotificationsWatchlistChange = settingsViewModel::setMoviesNotificationsWatchlist,
+                                onMoviesNotificationsDiscoveriesChange = settingsViewModel::setMoviesNotificationsDiscoveries,
+                                onCustomSmartReminderEnabledChange = settingsViewModel::setCustomSmartReminderEnabled
+                            )
+                        }
+
+                        // Your Week in Laterbox (Weekly Recap Bento)
+                        composable(LaterboxDestination.WeeklyRecap.route) {
+                            com.laterbox.app.recap.WeeklyRecapScreen(
+                                onBackClick = { navController.popBackStack() }
                             )
                         }
 

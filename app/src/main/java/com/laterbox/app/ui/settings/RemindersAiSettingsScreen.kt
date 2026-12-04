@@ -90,7 +90,14 @@ fun RemindersAiSettingsScreen(
     onSmartNotificationsTipsChange: (Boolean) -> Unit = {},
     onSmartNotificationsMoviesTvChange: (Boolean) -> Unit = {},
     onQuietHoursEnabledChange: (Boolean) -> Unit = {},
-    onQuietHoursWindowChange: (Int, Int) -> Unit = { _, _ -> }
+    onQuietHoursWindowChange: (Int, Int) -> Unit = { _, _ -> },
+    onDefaultNotificationsEnabledChange: (Boolean) -> Unit = {},
+    onInboxNotificationsEnabledChange: (Boolean) -> Unit = {},
+    onMoviesNotificationsNewEpisodesChange: (Boolean) -> Unit = {},
+    onMoviesNotificationsContinueWatchingChange: (Boolean) -> Unit = {},
+    onMoviesNotificationsWatchlistChange: (Boolean) -> Unit = {},
+    onMoviesNotificationsDiscoveriesChange: (Boolean) -> Unit = {},
+    onCustomSmartReminderEnabledChange: (Boolean) -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -146,10 +153,175 @@ fun RemindersAiSettingsScreen(
         ) {
             Spacer(modifier = Modifier.height(spacing.xs))
 
-            SettingsSectionHeader(title = "Smart Reminders")
+            SettingsSectionHeader(title = "Notifications")
             SettingsCard {
                 Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
-                    // Master Toggle
+                    // Overarching Notifications Master Toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = LaterboxIcons.Bell),
+                                    contentDescription = null,
+                                    tint = colors.accentPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Notifications",
+                                    style = typography.uiMedium,
+                                    color = colors.textPrimary
+                                )
+                            }
+                            Text(
+                                text = "Default automatic Laterbox alerts and suggestions for Inbox and Movies & TV",
+                                style = typography.bodySecondary.copy(fontSize = 12.sp),
+                                color = colors.textSecondary
+                            )
+                        }
+
+                        Switch(
+                            checked = preferences.defaultNotificationsEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) {
+                                    ensureNotificationPermission {
+                                        notificationsEnabledState.value =
+                                            NotificationManagerCompat.from(context).areNotificationsEnabled()
+                                        onDefaultNotificationsEnabledChange(true)
+                                    }
+                                } else {
+                                    onDefaultNotificationsEnabledChange(false)
+                                }
+                            },
+                            modifier = Modifier.testTag("notifications_master_switch"),
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colors.surfaceElevated,
+                                checkedTrackColor = colors.accentPrimary
+                            )
+                        )
+                    }
+
+                    if (!notificationsEnabled && (preferences.defaultNotificationsEnabled || preferences.customSmartReminderEnabled)) {
+                        LaterboxBanner(
+                            text = "System notifications are disabled. Laterbox cannot deliver alerts until allowed in Android Settings.",
+                            isWarning = true,
+                            actionText = "Settings",
+                            onActionClick = {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                                context.startActivity(intent)
+                            }
+                        )
+                    }
+
+                    SettingsDivider()
+
+                    // Inbox Parent Toggle + 4 Child Switches
+                    val inboxChildrenInteractive = preferences.defaultNotificationsEnabled && preferences.inboxNotificationsEnabled
+                    ScheduleRow(
+                        title = "Inbox",
+                        description = "Catch-up summaries, media inspection, download, and app recovery alerts",
+                        enabled = preferences.inboxNotificationsEnabled,
+                        onEnabledChange = onInboxNotificationsEnabledChange,
+                        content = {}
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = spacing.md),
+                        verticalArrangement = Arrangement.spacedBy(spacing.sm)
+                    ) {
+                        NotificationChildSwitchRow(
+                            title = "Smart Inbox catch-up summaries",
+                            description = "Periodic summaries of unread links and items needing attention",
+                            checked = preferences.smartNotificationsSummaries,
+                            interactive = inboxChildrenInteractive,
+                            onCheckedChange = onSmartNotificationsSummariesChange
+                        )
+                        NotificationChildSwitchRow(
+                            title = "Extraction failure alerts",
+                            description = "Notify when background media inspection exhausts retries",
+                            checked = preferences.smartNotificationsExtractionFailure,
+                            interactive = inboxChildrenInteractive,
+                            onCheckedChange = onSmartNotificationsExtractionFailureChange
+                        )
+                        NotificationChildSwitchRow(
+                            title = "Download failure alerts",
+                            description = "Notify when a queued media download fails permanently",
+                            checked = preferences.smartNotificationsDownloadFailure,
+                            interactive = inboxChildrenInteractive,
+                            onCheckedChange = onSmartNotificationsDownloadFailureChange
+                        )
+                        NotificationChildSwitchRow(
+                            title = "Relevant app & recovery alerts",
+                            description = "Actionable alerts for media engine, storage, or permission issues",
+                            checked = preferences.smartNotificationsAppHealth,
+                            interactive = inboxChildrenInteractive,
+                            onCheckedChange = onSmartNotificationsAppHealthChange
+                        )
+                    }
+
+                    SettingsDivider()
+
+                    // Movies & TV Parent Toggle + 4 Child Switches
+                    val moviesChildrenInteractive = preferences.defaultNotificationsEnabled && preferences.smartNotificationsMoviesTv
+                    ScheduleRow(
+                        title = "Movies & TV",
+                        description = "New episodes, Continue Watching, watchlist, and personalized discoveries",
+                        enabled = preferences.smartNotificationsMoviesTv,
+                        onEnabledChange = onSmartNotificationsMoviesTvChange,
+                        content = {}
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = spacing.md),
+                        verticalArrangement = Arrangement.spacedBy(spacing.sm)
+                    ) {
+                        NotificationChildSwitchRow(
+                            title = "Verified new episodes & new seasons",
+                            description = "Alerts when a tracked series adds a verified new season or episode",
+                            checked = preferences.moviesNotificationsNewEpisodes,
+                            interactive = moviesChildrenInteractive,
+                            onCheckedChange = onMoviesNotificationsNewEpisodesChange
+                        )
+                        NotificationChildSwitchRow(
+                            title = "Continue Watching & next-episode reminders",
+                            description = "Gentle nudges to resume partially watched movies and series",
+                            checked = preferences.moviesNotificationsContinueWatching,
+                            interactive = moviesChildrenInteractive,
+                            onCheckedChange = onMoviesNotificationsContinueWatchingChange
+                        )
+                        NotificationChildSwitchRow(
+                            title = "Watchlist reminders",
+                            description = "Reminders for titles saved to your Movies & TV watchlist",
+                            checked = preferences.moviesNotificationsWatchlist,
+                            interactive = moviesChildrenInteractive,
+                            onCheckedChange = onMoviesNotificationsWatchlistChange
+                        )
+                        NotificationChildSwitchRow(
+                            title = "Personalized discoveries & popular suggestions",
+                            description = "Relevant trending or recommended titles from Movies & TV",
+                            checked = preferences.moviesNotificationsDiscoveries,
+                            interactive = moviesChildrenInteractive,
+                            onCheckedChange = onMoviesNotificationsDiscoveriesChange
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(spacing.md))
+
+            SettingsSectionHeader(title = "Custom Smart Reminder")
+            SettingsCard {
+                Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -167,31 +339,32 @@ fun RemindersAiSettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Smart Reminders",
+                                    text = "Custom Smart Reminder",
                                     style = typography.uiMedium,
                                     color = colors.textPrimary
                                 )
                             }
                             Text(
-                                text = "Quiet, context-aware nudges powered by Google AI Studio",
+                                text = "Optional scheduled digest on your own days & time. Works independently of automatic notifications.",
                                 style = typography.bodySecondary.copy(fontSize = 12.sp),
                                 color = colors.textSecondary
                             )
                         }
 
                         Switch(
-                            checked = preferences.smartRemindersEnabled,
+                            checked = preferences.customSmartReminderEnabled,
                             onCheckedChange = { enabled ->
                                 if (enabled) {
                                     ensureNotificationPermission {
                                         notificationsEnabledState.value =
                                             NotificationManagerCompat.from(context).areNotificationsEnabled()
-                                        onSmartRemindersEnabledChange(true)
+                                        onCustomSmartReminderEnabledChange(true)
                                     }
                                 } else {
-                                    onSmartRemindersEnabledChange(false)
+                                    onCustomSmartReminderEnabledChange(false)
                                 }
                             },
+                            modifier = Modifier.testTag("custom_smart_reminder_switch"),
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = colors.surfaceElevated,
                                 checkedTrackColor = colors.accentPrimary
@@ -199,26 +372,10 @@ fun RemindersAiSettingsScreen(
                         )
                     }
 
-                    if (preferences.smartRemindersEnabled) {
-                        // Notification Permission Check Banner
-                        if (!notificationsEnabled) {
-                            LaterboxBanner(
-                                text = "Notifications are disabled. Laterbox cannot deliver your scheduled reminders.",
-                                isWarning = true,
-                                actionText = "Settings",
-                                onActionClick = {
-                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    }
-                                    context.startActivity(intent)
-                                }
-                            )
-                        }
-
-                        // Exact Alarm Permission Check Banner (Android 12+)
+                    if (preferences.customSmartReminderEnabled) {
                         if (!canScheduleExact) {
                             LaterboxBanner(
-                                text = "Exact alarm permission is disabled. Reminders will use approximate delivery windows unless exact alarms are allowed.",
+                                text = "Exact alarm permission is disabled. Your custom reminder will use an approximate window unless exact alarms are allowed.",
                                 isWarning = true,
                                 actionText = "Allow",
                                 onActionClick = {
@@ -239,193 +396,58 @@ fun RemindersAiSettingsScreen(
                             )
                         }
 
-                        SettingsDivider()
-
                         Text(
-                            text = "Reminder Schedules",
+                            text = "Schedule (${formatTime(preferences.customScheduleHour, preferences.customScheduleMinute)})",
                             style = typography.uiMedium,
                             color = colors.textPrimary
                         )
-                        Text(
-                            text = "Enable the calendar schedules you prefer. AlarmManager coordinates each time slot with exact timing.",
-                            style = typography.metaText,
-                            color = colors.textSecondary
+
+                        val daysLabels = listOf(
+                            1 to "Mon", 2 to "Tue", 3 to "Wed",
+                            4 to "Thu", 5 to "Fri", 6 to "Sat", 7 to "Sun"
                         )
-
-                        // 1. Daily Digest Schedule
-                        ScheduleRow(
-                            title = "Daily Digest",
-                            description = "Daily reading digest around ${formatTime(preferences.dailyDigestHour, preferences.dailyDigestMinute)}" +
-                                if (preferences.dailyDigestWeekdaysOnly) " (Weekdays only)" else "",
-                            enabled = preferences.dailyDigestEnabled,
-                            onEnabledChange = onDailyDigestEnabledChange
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.xxs)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                            ) {
-                                val isMorning = preferences.dailyDigestHour == 9 && preferences.dailyDigestMinute == 0
-                                val isAfternoon = preferences.dailyDigestHour == 13 && preferences.dailyDigestMinute == 0
-                                val isEvening = preferences.dailyDigestHour == 20 && preferences.dailyDigestMinute == 0
-                                val isCustom = !isMorning && !isAfternoon && !isEvening
-
+                            daysLabels.forEach { (dayVal, dayLabel) ->
+                                val isSelected = preferences.customScheduleDays.contains(dayVal)
                                 ThemeOptionChip(
-                                    label = "Morning (9:00 AM)",
-                                    isSelected = isMorning,
-                                    onClick = { onDailyDigestTimeChange(9, 0) }
-                                )
-                                ThemeOptionChip(
-                                    label = "Afternoon (1:00 PM)",
-                                    isSelected = isAfternoon,
-                                    onClick = { onDailyDigestTimeChange(13, 0) }
-                                )
-                                ThemeOptionChip(
-                                    label = "Evening (8:00 PM)",
-                                    isSelected = isEvening,
-                                    onClick = { onDailyDigestTimeChange(20, 0) }
-                                )
-                                ThemeOptionChip(
-                                    label = if (isCustom) formatTime(preferences.dailyDigestHour, preferences.dailyDigestMinute) else "Custom…",
-                                    isSelected = isCustom,
+                                    label = dayLabel,
+                                    isSelected = isSelected,
                                     onClick = {
-                                        timePickerTarget = TimePickerTarget.DailyDigest(
-                                            preferences.dailyDigestHour,
-                                            preferences.dailyDigestMinute
-                                        )
-                                    }
-                                )
-                                ThemeOptionChip(
-                                    label = if (preferences.dailyDigestWeekdaysOnly) "Weekdays (Mon–Fri)" else "Every Day",
-                                    isSelected = preferences.dailyDigestWeekdaysOnly,
-                                    onClick = { onDailyDigestWeekdaysOnlyChange(!preferences.dailyDigestWeekdaysOnly) }
-                                )
-                            }
-                        }
-
-                        SettingsDivider()
-
-                        // 2. Morning & Evening Schedule
-                        ScheduleRow(
-                            title = "Morning & Evening",
-                            description = "Two distinct daily times: ${formatTime(preferences.morningHour, preferences.morningMinute)} and ${formatTime(preferences.eveningHour, preferences.eveningMinute)}",
-                            enabled = preferences.morningEveningEnabled,
-                            onEnabledChange = onMorningEveningEnabledChange
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                            ) {
-                                ThemeOptionChip(
-                                    label = "Morning: " + formatTime(preferences.morningHour, preferences.morningMinute),
-                                    isSelected = true,
-                                    onClick = {
-                                        timePickerTarget = TimePickerTarget.Morning(
-                                            preferences.morningHour,
-                                            preferences.morningMinute
-                                        )
-                                    }
-                                )
-                                ThemeOptionChip(
-                                    label = "Evening: " + formatTime(preferences.eveningHour, preferences.eveningMinute),
-                                    isSelected = true,
-                                    onClick = {
-                                        timePickerTarget = TimePickerTarget.Evening(
-                                            preferences.eveningHour,
-                                            preferences.eveningMinute
-                                        )
-                                    }
-                                )
-                            }
-                        }
-
-                        SettingsDivider()
-
-                        // 3. Weekend Roundup Schedule
-                        ScheduleRow(
-                            title = "Weekend Roundup",
-                            description = "Saturday and Sunday morning around ${formatTime(preferences.weekendRoundupHour, preferences.weekendRoundupMinute)}",
-                            enabled = preferences.weekendRoundupEnabled,
-                            onEnabledChange = onWeekendRoundupEnabledChange
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                            ) {
-                                ThemeOptionChip(
-                                    label = "Delivery: " + formatTime(preferences.weekendRoundupHour, preferences.weekendRoundupMinute),
-                                    isSelected = true,
-                                    onClick = {
-                                        timePickerTarget = TimePickerTarget.Weekend(
-                                            preferences.weekendRoundupHour,
-                                            preferences.weekendRoundupMinute
-                                        )
-                                    }
-                                )
-                            }
-                        }
-
-                        SettingsDivider()
-
-                        // 4. Custom Schedule
-                        ScheduleRow(
-                            title = "Custom Schedule",
-                            description = "Nudges only on specific days at ${formatTime(preferences.customScheduleHour, preferences.customScheduleMinute)}",
-                            enabled = preferences.customScheduleEnabled,
-                            onEnabledChange = onCustomScheduleEnabledChange
-                        ) {
-                            val daysLabels = listOf(
-                                1 to "Mon", 2 to "Tue", 3 to "Wed",
-                                4 to "Thu", 5 to "Fri", 6 to "Sat", 7 to "Sun"
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(spacing.xxs)
-                            ) {
-                                daysLabels.forEach { (dayVal, dayLabel) ->
-                                    val isSelected = preferences.customScheduleDays.contains(dayVal)
-                                    ThemeOptionChip(
-                                        label = dayLabel,
-                                        isSelected = isSelected,
-                                        onClick = {
-                                            val updated = if (isSelected) {
-                                                preferences.customScheduleDays - dayVal
-                                            } else {
-                                                preferences.customScheduleDays + dayVal
-                                            }
+                                        val updated = if (isSelected) {
+                                            preferences.customScheduleDays - dayVal
+                                        } else {
+                                            preferences.customScheduleDays + dayVal
+                                        }
+                                        if (updated.isNotEmpty()) {
                                             onCustomScheduleDaysChange(updated)
                                         }
-                                    )
-                                }
-                                ThemeOptionChip(
-                                    label = formatTime(preferences.customScheduleHour, preferences.customScheduleMinute),
-                                    isSelected = true,
-                                    onClick = {
-                                        timePickerTarget = TimePickerTarget.Custom(
-                                            preferences.customScheduleHour,
-                                            preferences.customScheduleMinute
-                                        )
                                     }
                                 )
                             }
+                            ThemeOptionChip(
+                                label = formatTime(preferences.customScheduleHour, preferences.customScheduleMinute),
+                                isSelected = true,
+                                onClick = {
+                                    timePickerTarget = TimePickerTarget.Custom(
+                                        preferences.customScheduleHour,
+                                        preferences.customScheduleMinute
+                                    )
+                                }
+                            )
                         }
 
                         SettingsDivider()
 
-                        // Persistence
                         Text(
                             text = "Max Nudges per Link",
                             style = typography.uiMedium,
                             color = colors.textPrimary
                         )
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -440,58 +462,49 @@ fun RemindersAiSettingsScreen(
                                 )
                             }
                         }
+                    }
 
-                        Text(
-                            text = "Maximum reminders sent per saved link.",
-                            style = typography.metaText,
-                            color = colors.textSecondary
-                        )
+                    SettingsDivider()
 
-                        SettingsDivider()
+                    LaterboxSecondaryButton(
+                        text = "Test AI Connection",
+                        leadingIcon = LaterboxIcons.Sparkles,
+                        onClick = onTestAiConnection,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                        // Test AI Connection Button
-                        LaterboxSecondaryButton(
-                            text = "Test AI Connection",
-                            leadingIcon = LaterboxIcons.Sparkles,
-                            onClick = onTestAiConnection,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        // Status banner if tested
-                        aiConnectionStatus?.let { (isSuccess, message) ->
-                            val isTesting = message == "Testing connection..."
-                            LaterboxBanner(
-                                text = if (isSuccess) "✓ $message" else if (isTesting) "⏳ $message" else "⚠ $message",
-                                isSuccess = isSuccess,
-                                isWarning = !isSuccess && !isTesting
-                            )
-                        }
-
-                        // Send Test Smart Reminder
-                        LaterboxSecondaryButton(
-                            text = "Send Test Smart Reminder",
-                            leadingIcon = LaterboxIcons.Sparkles,
-                            onClick = {
-                                coroutineScope.launch {
-                                    val sent = onSendTestSmartDigest()
-                                    if (sent) {
-                                        com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
-                                            context = context,
-                                            message = "Test reminder sent! Check notification shade.",
-                                            variant = com.laterbox.app.ui.components.LaterboxToastVariant.SUCCESS
-                                        )
-                                    } else {
-                                        com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
-                                            context = context,
-                                            message = "Could not send test reminder. Check notification permission and AI connection.",
-                                            variant = com.laterbox.app.ui.components.LaterboxToastVariant.WARNING
-                                        )
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                    aiConnectionStatus?.let { (isSuccess, message) ->
+                        val isTesting = message == "Testing connection..."
+                        LaterboxBanner(
+                            text = if (isSuccess) "✓ $message" else if (isTesting) "⏳ $message" else "⚠ $message",
+                            isSuccess = isSuccess,
+                            isWarning = !isSuccess && !isTesting
                         )
                     }
+
+                    LaterboxSecondaryButton(
+                        text = "Send Test Smart Reminder",
+                        leadingIcon = LaterboxIcons.Sparkles,
+                        onClick = {
+                            coroutineScope.launch {
+                                val sent = onSendTestSmartDigest()
+                                if (sent) {
+                                    com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
+                                        context = context,
+                                        message = "Test reminder sent! Check notification shade.",
+                                        variant = com.laterbox.app.ui.components.LaterboxToastVariant.SUCCESS
+                                    )
+                                } else {
+                                    com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
+                                        context = context,
+                                        message = "Could not send test reminder. Check notification permission and AI connection.",
+                                        variant = com.laterbox.app.ui.components.LaterboxToastVariant.WARNING
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -636,39 +649,25 @@ fun RemindersAiSettingsScreen(
 
             Spacer(modifier = Modifier.height(spacing.md))
 
-            SettingsSectionHeader(title = "Contextual Alerts & Quiet Hours")
+            SettingsSectionHeader(title = "Quiet Hours & Adaptive Timing")
             SettingsCard {
                 Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
-                    ScheduleRow(
-                        title = "Extraction Failure Alerts",
-                        description = "Notify when background media inspection exhausts retries",
-                        enabled = preferences.smartNotificationsExtractionFailure,
-                        onEnabledChange = onSmartNotificationsExtractionFailureChange,
-                        content = {}
+                    val profile = preferences.toHourlyEngagementProfile()
+                    val learnedHour = com.laterbox.app.reminders.intelligence.NotificationTimingEngine.bestDeliveryHour(
+                        profile = profile,
+                        quietEnabled = preferences.quietHoursEnabled,
+                        quietStart = preferences.quietHoursStartHour,
+                        quietEnd = preferences.quietHoursEndHour
                     )
-                    SettingsDivider()
-                    ScheduleRow(
-                        title = "Download Failure Alerts",
-                        description = "Notify when a queued media download fails permanently",
-                        enabled = preferences.smartNotificationsDownloadFailure,
-                        onEnabledChange = onSmartNotificationsDownloadFailureChange,
-                        content = {}
-                    )
-                    SettingsDivider()
-                    ScheduleRow(
-                        title = "App Health Warnings",
-                        description = "Alert on permission or low-storage issues.",
-                        enabled = preferences.smartNotificationsAppHealth,
-                        onEnabledChange = onSmartNotificationsAppHealthChange,
-                        content = {}
-                    )
-                    SettingsDivider()
-                    ScheduleRow(
-                        title = "Contextual Reading Summaries",
-                        description = "Summary alerts for unread saved items.",
-                        enabled = preferences.smartNotificationsSummaries,
-                        onEnabledChange = onSmartNotificationsSummariesChange,
-                        content = {}
+                    val timingSummary = if (profile.totalPosted >= com.laterbox.app.reminders.intelligence.NotificationTimingEngine.MIN_SAMPLES && learnedHour != null) {
+                        "Adapting to your activity — preferred delivery window around ${formatTime(learnedHour, 0)}."
+                    } else {
+                        "Learning your activity pattern (${profile.totalPosted}/${com.laterbox.app.reminders.intelligence.NotificationTimingEngine.MIN_SAMPLES} samples). Default window around ${formatTime(com.laterbox.app.reminders.intelligence.NotificationTimingEngine.DEFAULT_HOUR, 0)}."
+                    }
+                    Text(
+                        text = timingSummary,
+                        style = typography.metaText,
+                        color = colors.textSecondary
                     )
                     SettingsDivider()
                     ScheduleRow(
@@ -680,16 +679,8 @@ fun RemindersAiSettingsScreen(
                     )
                     SettingsDivider()
                     ScheduleRow(
-                        title = "Movies & TV Reminders",
-                        description = "Continue watching, watchlist, and new seasons.",
-                        enabled = preferences.smartNotificationsMoviesTv,
-                        onEnabledChange = onSmartNotificationsMoviesTvChange,
-                        content = {}
-                    )
-                    SettingsDivider()
-                    ScheduleRow(
                         title = "Quiet Hours",
-                        description = "Silence contextual summaries, tips, and health alerts between ${formatTime(preferences.quietHoursStartHour, 0)} and ${formatTime(preferences.quietHoursEndHour, 0)}",
+                        description = "Silence automatic alerts and summaries between ${formatTime(preferences.quietHoursStartHour, 0)} and ${formatTime(preferences.quietHoursEndHour, 0)}",
                         enabled = preferences.quietHoursEnabled,
                         onEnabledChange = onQuietHoursEnabledChange
                     ) {
@@ -819,5 +810,44 @@ fun RemindersAiSettingsScreen(
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun NotificationChildSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    interactive: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = typography.uiMedium.copy(fontSize = 14.sp),
+                color = if (interactive) colors.textPrimary else colors.textTertiary
+            )
+            Text(
+                text = description,
+                style = typography.bodySecondary.copy(fontSize = 12.sp),
+                color = if (interactive) colors.textSecondary else colors.textTertiary
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = interactive,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = colors.surfaceElevated,
+                checkedTrackColor = colors.accentPrimary
+            )
+        )
     }
 }

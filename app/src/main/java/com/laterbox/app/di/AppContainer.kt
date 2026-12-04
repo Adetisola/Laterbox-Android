@@ -327,7 +327,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             appHealthChecker = appHealthChecker,
             remoteConfigManager = remoteConfigManager,
             notificationGovernor = notificationGovernor,
-            telemetryClient = notificationTelemetryClient
+            telemetryClient = notificationTelemetryClient,
+            backendAiClient = backendAiClient
         )
     }
 

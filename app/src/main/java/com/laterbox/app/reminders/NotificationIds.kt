@@ -95,6 +95,9 @@ object NotificationIds {
     fun moviesWatchlistNotificationId(compositeId: String): Int =
         970_000 + (compositeId.hashCode() and 0x0FFF)
 
+    fun moviesDiscoveryNotificationId(compositeId: String): Int =
+        971_000 + (compositeId.hashCode() and 0x0FFF)
+
     fun tier3DeleteIntentRequestCode(notificationId: Int): Int = when (notificationId) {
         in 931_000..935_999 -> 975_000 + (notificationId - 931_000) // 975_000 .. 979_999
         in 951_000..956_095 -> 980_000 + (notificationId - 951_000) // 980_000 .. 985_095

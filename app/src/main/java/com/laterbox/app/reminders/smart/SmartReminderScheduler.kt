@@ -53,29 +53,44 @@ class SmartReminderScheduler(private val context: Context) {
     ) {
         if (!skipMigration) {
             com.laterbox.app.reminders.AlarmMigrationManager.migrateIfNeeded(context)
+            val app = context.applicationContext as? LaterboxApplication
+            app?.container?.userPreferencesRepository?.migrateCustomSmartReminderIfNeeded()
         }
         cancelLegacyWorkManagerJobs()
 
+        // Always cancel obsolete multi-schedule alarms so only one Custom Smart Reminder can exist.
+        for (obsolete in listOf(
+            SmartScheduleType.MORNING,
+            SmartScheduleType.EVENING,
+            SmartScheduleType.WEEKEND_SAT,
+            SmartScheduleType.WEEKEND_SUN,
+            SmartScheduleType.DAILY
+        )) {
+            cancelSchedule(obsolete)
+        }
+
         if (!settings.enabled) {
-            cancelAll()
-            Log.d(TAG, "Smart reminders disabled: all alarms cancelled")
+            cancelSchedule(SmartScheduleType.CUSTOM)
+            Log.d(TAG, "Custom Smart Reminder disabled: all alarms cancelled")
             return
         }
 
-        for (type in SmartScheduleType.values()) {
-            val nextTime = ScheduleCalculator.nextTrigger(type, settings, now)
-            if (nextTime == null) {
-                cancelSchedule(type)
-            } else {
-                scheduleExact(type, nextTime)
-            }
+        val nextTime = ScheduleCalculator.nextTrigger(SmartScheduleType.CUSTOM, settings, now)
+        if (nextTime == null) {
+            cancelSchedule(SmartScheduleType.CUSTOM)
+        } else {
+            scheduleExact(SmartScheduleType.CUSTOM, nextTime)
         }
     }
 
     /**
-     * Schedules the next occurrence of a specific schedule type.
+     * Schedules the next occurrence of the Custom Smart Reminder schedule.
      */
     suspend fun scheduleNext(type: SmartScheduleType) {
+        if (type != SmartScheduleType.CUSTOM) {
+            cancelSchedule(type)
+            return
+        }
         val app = context.applicationContext as? LaterboxApplication ?: return
         val prefs = app.container.userPreferencesRepository.userPreferencesFlow.first()
         val settings = prefs.toSmartReminderSettings()

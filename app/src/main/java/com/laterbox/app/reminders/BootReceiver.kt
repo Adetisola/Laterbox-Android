@@ -63,7 +63,8 @@ class BootReceiver : BroadcastReceiver() {
                 }
                 val prefs = appContainer.userPreferencesRepository.userPreferencesFlow.first()
                 SmartReminderCoordinator.sync(context, prefs.toSmartReminderSettings())
-                Log.d(TAG, "Rescheduled reminders and synced smart reminders on $action")
+                AutomaticNotificationWorker.sync(context, prefs.defaultNotificationsEnabled)
+                Log.d(TAG, "Rescheduled reminders and synced smart & automatic notifications on $action")
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {

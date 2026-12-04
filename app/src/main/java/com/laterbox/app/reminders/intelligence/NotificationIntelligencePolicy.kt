@@ -14,7 +14,8 @@ data class NotificationCategoryWeights(
     fun weightFor(category: NotificationCategory): Double = when (category) {
         NotificationCategory.MOVIES_CONTINUE_WATCHING,
         NotificationCategory.MOVIES_NEW_SEASON,
-        NotificationCategory.MOVIES_WATCHLIST -> moviesTv
+        NotificationCategory.MOVIES_WATCHLIST,
+        NotificationCategory.MOVIES_DISCOVERY -> moviesTv
         NotificationCategory.SMART_DIGEST,
         NotificationCategory.CONTEXTUAL_SUMMARY,
         NotificationCategory.HELPFUL_TIP -> inboxDigest

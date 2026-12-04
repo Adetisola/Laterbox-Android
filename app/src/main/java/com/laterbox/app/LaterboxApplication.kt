@@ -111,6 +111,7 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                 MetadataSyncWorker.enqueue(this@LaterboxApplication)
 
                 com.laterbox.app.reminders.AlarmMigrationManager.migrateIfNeeded(this@LaterboxApplication, container)
+                container.userPreferencesRepository.migrateCustomSmartReminderIfNeeded()
 
                 val prefs = container.userPreferencesRepository.userPreferencesFlow.first()
                 val smartSettings = prefs.toSmartReminderSettings()
@@ -122,6 +123,10 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                                 com.laterbox.app.ai.RemoteCapabilities.KEY_SMART_REMINDERS
                             )
                     )
+                )
+                com.laterbox.app.reminders.AutomaticNotificationWorker.sync(
+                    context = this@LaterboxApplication,
+                    defaultNotificationsEnabled = prefs.defaultNotificationsEnabled
                 )
 
                 // Recover any interrupted media downloads after first frame

@@ -58,6 +58,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onNavigateToMoviesTv: () -> Unit = {},
     onNavigateToAppStorage: () -> Unit = {},
+    onNavigateToWeeklyRecap: () -> Unit = {},
     isCheckingUpdate: Boolean = false,
     availableUpdateInfo: AppUpdateInfo? = null,
     onCheckForUpdates: () -> Unit = {},
@@ -190,6 +191,13 @@ fun SettingsScreen(
                     .padding(horizontal = spacing.base),
                 verticalArrangement = Arrangement.spacedBy(spacing.xs)
             ) {
+                SettingsCategoryRow(
+                    iconRes = LaterboxIcons.Sparkles,
+                    title = "Your Week in Laterbox",
+                    onClick = onNavigateToWeeklyRecap,
+                    modifier = Modifier.testTag("settings_category_weekly_recap")
+                )
+
                 SettingsCategoryRow(
                     iconRes = LaterboxIcons.User,
                     title = "Appearance & Profile",
