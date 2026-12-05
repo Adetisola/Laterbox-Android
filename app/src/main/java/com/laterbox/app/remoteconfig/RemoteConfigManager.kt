@@ -39,7 +39,7 @@ class RemoteConfigManager(
             if (startupNetworkDelayMs > 0L) {
                 delay(startupNetworkDelayMs)
             }
-            runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = true) }
+            runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = false) }
         }
     }
 
@@ -47,7 +47,7 @@ class RemoteConfigManager(
         isForegrounded = true
         ensureForegroundPollingLoop()
         applicationScope.launch(Dispatchers.IO) {
-            runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = true) }
+            runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = false) }
         }
     }
 
@@ -69,7 +69,7 @@ class RemoteConfigManager(
                 while (isActive && isForegrounded) {
                     delay(pollIntervalMs)
                     if (!isActive || !isForegrounded) break
-                    runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = true) }
+                    runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = false) }
                 }
             }
         }
@@ -95,6 +95,6 @@ class RemoteConfigManager(
 
     companion object {
         const val DEFAULT_STARTUP_NETWORK_DELAY_MS = 150L
-        const val DEFAULT_FOREGROUND_POLL_INTERVAL_MS = 60_000L
+        const val DEFAULT_FOREGROUND_POLL_INTERVAL_MS = 15 * 60_000L
     }
 }

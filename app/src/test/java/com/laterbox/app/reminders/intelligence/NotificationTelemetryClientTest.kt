@@ -185,4 +185,80 @@ class NotificationTelemetryClientTest {
             assertTrue("Unmapped reason $raw -> $mapped", mapped in NotificationTelemetryClient.ALLOWED_SUPPRESSION_REASONS)
         }
     }
+
+    @Test
+    fun debouncedBatchingCoalescesEventsIntoSinglePost_and429EnforcesBackoff() = runBlocking {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"acceptedCount":3,"paused":false}"""))
+
+        val batchedClient = NotificationTelemetryClient(
+            appContext = context,
+            okHttpClient = OkHttpClient(),
+            baseUrlProvider = { baseUrl },
+            authHeaderProvider = { "X-Firebase-AppCheck" to "tok" },
+            installIdProvider = { "inst_batch_123" },
+            autoDispatchOnRecord = true,
+            batchFlushDelayMs = 80L,
+            batchFlushThreshold = 10,
+        )
+
+        repeat(3) { idx ->
+            batchedClient.recordNow(
+                category = NotificationCategory.MOVIES_WATCHLIST,
+                outcome = NotificationTelemetryOutcome.POSTED,
+                timestampMs = 1_750_000_000_000L + idx,
+                eventId = "ev_debounced_$idx",
+            )
+        }
+        val req = server.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)
+        assertTrue(req != null)
+        kotlinx.coroutines.delay(120L)
+        assertEquals(1, server.requestCount)
+        assertEquals(3, JSONObject(req!!.body.readUtf8()).getJSONArray("events").length())
+        assertEquals(0, batchedClient.queuedCountForTest())
+
+        // 429 triggers 5-minute backoff
+        context.getSharedPreferences("laterbox_notif_telemetry_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        var nowMs = 1_750_000_100_000L
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"detail":"quota exceeded"}"""))
+        val backoffClient = NotificationTelemetryClient(
+            appContext = context,
+            okHttpClient = OkHttpClient(),
+            baseUrlProvider = { baseUrl },
+            authHeaderProvider = { "X-Firebase-AppCheck" to "tok" },
+            installIdProvider = { "inst_429_123" },
+            autoDispatchOnRecord = true,
+            batchFlushDelayMs = 0L,
+            clockMs = { nowMs },
+        )
+        backoffClient.recordNow(
+            category = NotificationCategory.SMART_DIGEST,
+            outcome = NotificationTelemetryOutcome.EVALUATED,
+            timestampMs = nowMs,
+            eventId = "ev_429_1",
+        )
+        assertEquals(2, server.requestCount)
+        server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals(1, backoffClient.queuedCountForTest())
+
+        // Second event inside 5-minute backoff must buffer locally without hitting server
+        backoffClient.recordNow(
+            category = NotificationCategory.SMART_DIGEST,
+            outcome = NotificationTelemetryOutcome.POSTED,
+            timestampMs = nowMs + 10_000L,
+            eventId = "ev_429_2",
+        )
+        assertEquals(2, server.requestCount)
+        assertEquals(2, backoffClient.queuedCountForTest())
+
+        // Advance past 5-minute backoff -> flush drains both events
+        nowMs += 300_001L
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"acceptedCount":2,"paused":false}"""))
+        backoffClient.flushOfflineQueue()
+        assertEquals(3, server.requestCount)
+        val retryReq = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS)!!
+        assertEquals(2, JSONObject(retryReq.body.readUtf8()).getJSONArray("events").length())
+        assertEquals(0, backoffClient.queuedCountForTest())
+    }
 }

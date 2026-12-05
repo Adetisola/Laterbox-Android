@@ -75,6 +75,7 @@ class RemoteConfigClient(
                 url = url,
                 authHeader = authHeader,
                 cachedEtag = if (forceRefresh) null else cachedEtag,
+                forceRefresh = forceRefresh,
             )
 
             // Retry once with force-refreshed credential on 401 (or 403 when not guest-restricted)
@@ -90,6 +91,7 @@ class RemoteConfigClient(
                         url = url,
                         authHeader = refreshedHeader,
                         cachedEtag = if (forceRefresh) null else cachedEtag,
+                        forceRefresh = forceRefresh,
                     )
                 }
             }
@@ -106,12 +108,15 @@ class RemoteConfigClient(
         url: okhttp3.HttpUrl,
         authHeader: Pair<String, String>?,
         cachedEtag: String?,
+        forceRefresh: Boolean,
     ): RemoteConfigFetchOutcome = withContext(ioDispatcher) {
         val requestBuilder = Request.Builder()
             .url(url)
             .get()
             .header("Accept", "application/json")
-            .header("Cache-Control", "no-cache")
+        if (forceRefresh) {
+            requestBuilder.header("Cache-Control", "no-cache")
+        }
         if (authHeader != null && authHeader.second.isNotBlank()) {
             requestBuilder.header(authHeader.first, authHeader.second)
         }

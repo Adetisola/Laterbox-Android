@@ -96,6 +96,7 @@ class LaterboxAnalyticsOptOutTest {
             baseUrlProvider = { base },
             appCheckTokenProvider = { null },
             remoteCollectionFlow = remoteEnabled,
+            batchFlushIntervalMs = 50L,
         )
 
         // Legacy flag retired immediately without wiping install ID, and analytics collects by default
@@ -123,6 +124,7 @@ class LaterboxAnalyticsOptOutTest {
             baseUrlProvider = { base },
             appCheckTokenProvider = { "token-1" },
             remoteCollectionFlow = remoteEnabled,
+            batchFlushIntervalMs = 50L,
         )
 
         // Active by default -> emits
@@ -169,6 +171,7 @@ class LaterboxAnalyticsOptOutTest {
             appCheckTokenProvider = { "token-1" },
             remoteCollectionFlow = remoteEnabled,
             heartbeatIntervalMs = 60_000L,
+            batchFlushIntervalMs = 50L,
         )
 
         // Cold foreground -> screen navigation -> background stop -> warm foreground reopen

@@ -757,6 +757,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             installIdProvider = { userPreferencesRepository.getOrCreateInstallId() },
             remoteCollectionEnabledProvider = { remoteConfigManager.currentConfig.analyticsCollectionEnabled },
             remoteCollectionFlow = remoteAnalyticsEnabledFlow,
+            batchFlushDelayMs = 45_000L,
+            batchFlushThreshold = 15,
         )
     }
 

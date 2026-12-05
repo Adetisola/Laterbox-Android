@@ -137,10 +137,6 @@ class RemoteConfigRepository(
                     }
                     runCatching { cache.updateFetchTimestamp(now, outcome.etag) }
                     versionGate?.syncWithPublishedConfig(refreshedSnapshot)
-                    analyticsTracker?.trackPerformanceMetric(
-                        "config_refresh_ms",
-                        fetchDurationMs.coerceIn(0L, 600_000L).toInt(),
-                    )
                     _state.value.copy(
                         activeConfig = refreshedSnapshot,
                         isRefreshing = false,
@@ -162,24 +158,31 @@ class RemoteConfigRepository(
                         effectiveConfig
                     }
                     val statusCode = outcome.statusCode
-                    val errorCategory = if (statusCode != null && statusCode in 400..599) {
-                        "api_http_error"
-                    } else {
-                        "network_timeout"
+                    if (statusCode != 429) {
+                        val errorCategory = if (statusCode != null && statusCode in 400..599) {
+                            "api_http_error"
+                        } else {
+                            "network_timeout"
+                        }
+                        analyticsTracker?.trackErrorObserved(
+                            errorCategory = errorCategory,
+                            httpStatus = statusCode,
+                        )
                     }
-                    analyticsTracker?.trackErrorObserved(
-                        errorCategory = errorCategory,
-                        httpStatus = statusCode,
-                    )
                     val failures = latestState.consecutiveFailures + 1
                     val backoffMs = FAILURE_BACKOFF_MS.getOrElse(failures - 1) { FAILURE_BACKOFF_MS.last() }
+                    val effectiveBackoffMs = if (statusCode == 429) {
+                        maxOf(backoffMs, QUOTA_BACKOFF_MS)
+                    } else {
+                        backoffMs
+                    }
                     _state.value.copy(
                         activeConfig = retained,
                         isRefreshing = false,
                         lastFetchAttemptEpochMs = now,
                         lastError = outcome.message,
                         consecutiveFailures = failures,
-                        nextRetryAtEpochMs = now + backoffMs,
+                        nextRetryAtEpochMs = now + effectiveBackoffMs,
                     )
                 }
             }
@@ -199,6 +202,7 @@ class RemoteConfigRepository(
 
     companion object {
         private const val MIN_BYPASS_DEDUP_MS = 5_000L
-        private val FAILURE_BACKOFF_MS = longArrayOf(10_000L, 30_000L, 60_000L)
+        private const val QUOTA_BACKOFF_MS = 300_000L
+        private val FAILURE_BACKOFF_MS = longArrayOf(10_000L, 30_000L, 60_000L, 300_000L, 900_000L)
     }
 }

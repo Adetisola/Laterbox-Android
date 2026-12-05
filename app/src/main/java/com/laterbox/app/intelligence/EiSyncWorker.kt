@@ -77,7 +77,7 @@ class EiSyncWorker(
             }
         }
 
-        fun enqueueSoon(context: Context, delaySeconds: Long = 12L) {
+        fun enqueueSoon(context: Context, delaySeconds: Long = 90L) {
             runCatching {
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -85,7 +85,7 @@ class EiSyncWorker(
                 val jitter = (System.currentTimeMillis() % 5L).coerceAtLeast(0L)
                 val req = OneTimeWorkRequestBuilder<EiSyncWorker>()
                     .setConstraints(constraints)
-                    .setInitialDelay((delaySeconds + jitter).coerceIn(0L, 120L), TimeUnit.SECONDS)
+                    .setInitialDelay((delaySeconds + jitter).coerceIn(0L, 300L), TimeUnit.SECONDS)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 2, TimeUnit.MINUTES)
                     .build()
                 WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
@@ -96,7 +96,7 @@ class EiSyncWorker(
             }
         }
 
-        fun enqueueCompositionRefresh(context: Context, delaySeconds: Long = 6L) {
+        fun enqueueCompositionRefresh(context: Context, delaySeconds: Long = 45L) {
             runCatching {
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -104,7 +104,7 @@ class EiSyncWorker(
                 val jitter = (System.currentTimeMillis() % 7L).coerceAtLeast(0L)
                 val req = OneTimeWorkRequestBuilder<EiSyncWorker>()
                     .setConstraints(constraints)
-                    .setInitialDelay((delaySeconds + jitter).coerceIn(0L, 120L), TimeUnit.SECONDS)
+                    .setInitialDelay((delaySeconds + jitter).coerceIn(0L, 300L), TimeUnit.SECONDS)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 3, TimeUnit.MINUTES)
                     .setInputData(androidx.work.workDataOf(KEY_REFRESH_COMPOSITION to true))
                     .build()

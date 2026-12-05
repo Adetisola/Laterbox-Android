@@ -90,7 +90,9 @@ object LaterboxAnalyticsSchema {
     )
 
     const val MAX_QUEUE_SIZE = 200
-    const val HEARTBEAT_INTERVAL_MS = 120_000L
+    const val HEARTBEAT_INTERVAL_MS = 240_000L
+    const val DEFAULT_BATCH_FLUSH_INTERVAL_MS = 60_000L
+    const val DEFAULT_BATCH_FLUSH_THRESHOLD = 20
 
     fun normalizeErrorCategory(raw: String?): String? {
         val clean = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
@@ -259,6 +261,9 @@ class LaterboxAnalyticsTracker(
     private val remoteCollectionFlow: StateFlow<Boolean>? = null,
     private val heartbeatIntervalMs: Long = LaterboxAnalyticsSchema.HEARTBEAT_INTERVAL_MS,
     private val authHeaderProvider: (suspend (forceRefresh: Boolean) -> Pair<String, String>?)? = null,
+    private val batchFlushIntervalMs: Long = LaterboxAnalyticsSchema.DEFAULT_BATCH_FLUSH_INTERVAL_MS,
+    private val batchFlushThreshold: Int = LaterboxAnalyticsSchema.DEFAULT_BATCH_FLUSH_THRESHOLD,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private suspend fun resolveAuthHeader(forceRefresh: Boolean): Pair<String, String>? {
         if (authHeaderProvider != null) {
@@ -273,6 +278,7 @@ class LaterboxAnalyticsTracker(
     private val queueMutex = Mutex()
     private val flushMutex = Mutex()
     private val heartbeatLock = Any()
+    private val flushScheduleLock = Any()
 
     @Volatile
     private var remoteCollectionEnabled: Boolean =
@@ -280,6 +286,15 @@ class LaterboxAnalyticsTracker(
 
     @Volatile
     private var serverPausedUntilMs: Long = 0L
+
+    @Volatile
+    private var transientBackoffUntilMs: Long = 0L
+
+    @Volatile
+    private var transientBackoffIsRateLimit: Boolean = false
+
+    @Volatile
+    private var consecutiveTransientFailures: Int = 0
 
     @Volatile
     private var isForegrounded: Boolean = false
@@ -305,16 +320,18 @@ class LaterboxAnalyticsTracker(
     val foregroundEpoch: StateFlow<Int> = _foregroundEpoch
 
     private var heartbeatJob: Job? = null
+    private var scheduledFlushJob: Job? = null
+    private var scheduledFlushDueAtMs: Long = Long.MAX_VALUE
 
     private val enabled: Boolean
         get() = remoteCollectionEnabled &&
             (remoteCollectionEnabledProvider?.invoke() ?: true) &&
-            System.currentTimeMillis() >= serverPausedUntilMs
+            clockMs() >= serverPausedUntilMs
 
     private sealed interface DispatchResult {
         data class Accepted(val pausedByServer: Boolean = false) : DispatchResult
         data class DropPermanent(val statusCode: Int, val reason: String) : DispatchResult
-        data object RetryLater : DispatchResult
+        data class RetryLater(val isRateLimited: Boolean = false) : DispatchResult
     }
 
     init {
@@ -329,8 +346,12 @@ class LaterboxAnalyticsTracker(
                     remoteCollectionEnabled = allowed
                     if (!allowed) {
                         cancelHeartbeatLoop()
+                        cancelScheduledFlush()
                     } else if (!wasAllowed) {
                         serverPausedUntilMs = 0L
+                        transientBackoffUntilMs = 0L
+                        transientBackoffIsRateLimit = false
+                        consecutiveTransientFailures = 0
                         if (enabled) {
                             if (isForegrounded) {
                                 startHeartbeatLoop()
@@ -360,6 +381,10 @@ class LaterboxAnalyticsTracker(
     fun resetInstallId(): String {
         val fresh = UUID.randomUUID().toString()
         prefs.edit().putString(KEY_INSTALL_ID, fresh).apply()
+        transientBackoffUntilMs = 0L
+        transientBackoffIsRateLimit = false
+        consecutiveTransientFailures = 0
+        cancelScheduledFlush()
         scope.launch { clearQueuedEvents() }
         return fresh
     }
@@ -378,8 +403,16 @@ class LaterboxAnalyticsTracker(
                 eventType = "app_session_started",
                 sessionId = sessionIdSnapshot,
                 coldStart = coldStart,
+                flushImmediately = false,
             )
-            recordAndDispatchUnlocked("application_version_seen", sessionId = sessionIdSnapshot)
+            recordAndDispatchUnlocked(
+                eventType = "application_version_seen",
+                sessionId = sessionIdSnapshot,
+                flushImmediately = false,
+            )
+            if (batchFlushIntervalMs > 0L) {
+                scheduleDebouncedFlush(minOf(batchFlushIntervalMs, STARTUP_COALESCE_FLUSH_MS))
+            }
             if (isForegrounded && enabled) {
                 startHeartbeatLoop()
             }
@@ -389,16 +422,22 @@ class LaterboxAnalyticsTracker(
     fun onAppBackgrounded() {
         isForegrounded = false
         cancelHeartbeatLoop()
+        cancelScheduledFlush()
         val sessionIdSnapshot = currentSessionId
         scope.launch {
             if (!enabled) return@launch
             withContext(NonCancellable) {
                 val record = createRecord("app_session_ended", sessionId = sessionIdSnapshot)
-                // Enqueue first so abrupt process freeze never loses session-ended signal; immediate dispatch drains it cleanly
-                enqueueOffline(record)
-                flushOfflineQueue()
+                // Enqueue first so abrupt process freeze never loses session-ended signal; drain buffered batch cleanly
+                enqueueEvent(record)
+                flushOfflineQueue(bypassNonRateLimitBackoff = true)
             }
         }
+    }
+
+    suspend fun flushNow() {
+        cancelScheduledFlush()
+        flushOfflineQueue()
     }
 
     fun trackScreenView(screenId: String) {
@@ -501,6 +540,40 @@ class LaterboxAnalyticsTracker(
         }
     }
 
+    private fun scheduleDebouncedFlush(delayMs: Long) {
+        if (!enabled) return
+        val safeDelayMs = delayMs.coerceAtLeast(1L)
+        val targetDueAtMs = clockMs() + safeDelayMs
+        synchronized(flushScheduleLock) {
+            if (scheduledFlushJob?.isActive == true && scheduledFlushDueAtMs <= targetDueAtMs) {
+                return
+            }
+            scheduledFlushJob?.cancel()
+            scheduledFlushDueAtMs = targetDueAtMs
+            scheduledFlushJob = scope.launch {
+                val selfJob = coroutineContext[Job]
+                delay(safeDelayMs)
+                synchronized(flushScheduleLock) {
+                    if (scheduledFlushJob === selfJob) {
+                        scheduledFlushJob = null
+                        scheduledFlushDueAtMs = Long.MAX_VALUE
+                    }
+                }
+                if (enabled) {
+                    flushOfflineQueue()
+                }
+            }
+        }
+    }
+
+    private fun cancelScheduledFlush() {
+        synchronized(flushScheduleLock) {
+            scheduledFlushJob?.cancel()
+            scheduledFlushJob = null
+            scheduledFlushDueAtMs = Long.MAX_VALUE
+        }
+    }
+
     private fun createRecord(
         eventType: String,
         sessionId: String = currentSessionId,
@@ -525,7 +598,7 @@ class LaterboxAnalyticsTracker(
         httpStatus = httpStatus,
         metricName = metricName,
         metricValueMs = metricValueMs,
-        timestampMs = System.currentTimeMillis(),
+        timestampMs = clockMs(),
         isOfflineReplay = false,
         coldStart = if (eventType == "app_session_started") coldStart else null,
     )
@@ -540,7 +613,7 @@ class LaterboxAnalyticsTracker(
         metricName: String? = null,
         metricValueMs: Int? = null,
         coldStart: Boolean? = null,
-        flushImmediately: Boolean = true,
+        flushImmediately: Boolean = false,
     ) {
         if (!enabled) return
         if (eventType !in LaterboxAnalyticsSchema.ALLOWED_EVENT_TYPES) return
@@ -555,14 +628,13 @@ class LaterboxAnalyticsTracker(
             metricValueMs = metricValueMs,
             coldStart = coldStart,
         )
-        if (!flushImmediately) {
-            enqueueOffline(record)
-            return
-        }
-        when (val result = sendBatch(listOf(record), markQueuedAsReplay = false)) {
-            is DispatchResult.Accepted -> flushOfflineQueue()
-            is DispatchResult.DropPermanent -> recordPermanentDrop(listOf(record), result)
-            DispatchResult.RetryLater -> enqueueOffline(record)
+        val queueSize = enqueueEvent(record)
+        if (queueSize <= 0) return
+        if (flushImmediately || queueSize >= batchFlushThreshold.coerceAtLeast(1) || batchFlushIntervalMs <= 0L) {
+            cancelScheduledFlush()
+            flushOfflineQueue()
+        } else {
+            scheduleDebouncedFlush(batchFlushIntervalMs)
         }
     }
 
@@ -575,36 +647,71 @@ class LaterboxAnalyticsTracker(
         runCatching { android.util.Log.w(TAG, "Dropped invalid analytics payload permanently: $diagnostic") }
     }
 
-    private suspend fun enqueueOffline(record: AnalyticsEventRecord) = queueMutex.withLock {
-        if (!remoteCollectionEnabled || !(remoteCollectionEnabledProvider?.invoke() ?: true)) return@withLock
+    private suspend fun enqueueEvent(record: AnalyticsEventRecord): Int = queueMutex.withLock {
+        if (!remoteCollectionEnabled || !(remoteCollectionEnabledProvider?.invoke() ?: true)) return@withLock 0
         val list = loadQueueUnlocked().toMutableList()
-        list.add(record.copy(isOfflineReplay = true))
+        if (list.any { it.eventId == record.eventId }) return@withLock list.size
+        list.add(record)
         while (list.size > LaterboxAnalyticsSchema.MAX_QUEUE_SIZE) {
             list.removeAt(0)
         }
         saveQueueUnlocked(list)
+        list.size
+    }
+
+    private suspend fun markBatchAsOfflineReplay(eventIds: Set<String>) {
+        if (eventIds.isEmpty()) return
+        queueMutex.withLock {
+            val updated = loadQueueUnlocked().map { item ->
+                if (item.eventId in eventIds && !item.isOfflineReplay) {
+                    item.copy(isOfflineReplay = true)
+                } else {
+                    item
+                }
+            }
+            saveQueueUnlocked(updated)
+        }
+    }
+
+    private fun recordTransientBackoff(isRateLimited: Boolean) {
+        consecutiveTransientFailures += 1
+        val idx = (consecutiveTransientFailures - 1).coerceIn(0, TRANSIENT_BACKOFF_MS.lastIndex)
+        var backoffMs = TRANSIENT_BACKOFF_MS[idx]
+        if (isRateLimited) {
+            backoffMs = maxOf(backoffMs, RATE_LIMIT_BACKOFF_MS)
+        }
+        transientBackoffIsRateLimit = isRateLimited
+        transientBackoffUntilMs = clockMs() + backoffMs
     }
 
     private suspend fun clearQueuedEvents() = queueMutex.withLock {
+        cancelScheduledFlush()
         prefs.edit().remove(KEY_OFFLINE_QUEUE).apply()
     }
 
-    private suspend fun flushOfflineQueue() = flushMutex.withLock {
+    private suspend fun flushOfflineQueue(bypassNonRateLimitBackoff: Boolean = false) = flushMutex.withLock {
         if (!enabled) return@withLock
         while (enabled) {
+            val now = clockMs()
+            if (now < transientBackoffUntilMs && (transientBackoffIsRateLimit || !bypassNonRateLimitBackoff)) {
+                break
+            }
             val batch = queueMutex.withLock {
-                loadQueueUnlocked().take(25)
+                loadQueueUnlocked().take(MAX_BATCH_SIZE)
             }
             if (batch.isEmpty()) break
-            when (val result = sendBatch(batch, markQueuedAsReplay = true)) {
+            when (val result = sendBatch(batch, markQueuedAsReplay = false)) {
                 is DispatchResult.Accepted -> {
+                    consecutiveTransientFailures = 0
+                    transientBackoffUntilMs = 0L
+                    transientBackoffIsRateLimit = false
                     val sentIds = batch.map { it.eventId }.toSet()
                     queueMutex.withLock {
                         val remaining = loadQueueUnlocked().filterNot { it.eventId in sentIds }
                         saveQueueUnlocked(remaining)
                     }
                     if (result.pausedByServer) {
-                        serverPausedUntilMs = System.currentTimeMillis() + SERVER_PAUSE_BACKOFF_MS
+                        serverPausedUntilMs = clockMs() + SERVER_PAUSE_BACKOFF_MS
                         break
                     }
                 }
@@ -620,11 +727,14 @@ class LaterboxAnalyticsTracker(
                         // Isolate individual malformed event(s) so valid sibling events are still delivered
                         val settledIds = mutableSetOf<String>()
                         val permanentDrops = mutableListOf<Pair<AnalyticsEventRecord, DispatchResult.DropPermanent>>()
-                        var hitTransientFailure = false
+                        var transientFailure: DispatchResult.RetryLater? = null
                         var paused = false
                         for (item in batch) {
-                            when (val singleResult = sendBatch(listOf(item), markQueuedAsReplay = true)) {
+                            when (val singleResult = sendBatch(listOf(item), markQueuedAsReplay = false)) {
                                 is DispatchResult.Accepted -> {
+                                    consecutiveTransientFailures = 0
+                                    transientBackoffUntilMs = 0L
+                                    transientBackoffIsRateLimit = false
                                     settledIds += item.eventId
                                     if (singleResult.pausedByServer) {
                                         paused = true
@@ -635,8 +745,8 @@ class LaterboxAnalyticsTracker(
                                     permanentDrops += item to singleResult
                                     settledIds += item.eventId
                                 }
-                                DispatchResult.RetryLater -> {
-                                    hitTransientFailure = true
+                                is DispatchResult.RetryLater -> {
+                                    transientFailure = singleResult
                                     break
                                 }
                             }
@@ -651,13 +761,23 @@ class LaterboxAnalyticsTracker(
                             recordPermanentDrop(listOf(item), dropResult)
                         }
                         if (paused) {
-                            serverPausedUntilMs = System.currentTimeMillis() + SERVER_PAUSE_BACKOFF_MS
+                            serverPausedUntilMs = clockMs() + SERVER_PAUSE_BACKOFF_MS
                             break
                         }
-                        if (hitTransientFailure) break
+                        if (transientFailure != null) {
+                            val unsettledIds = batch.map { it.eventId }.filterNot { it in settledIds }.toSet()
+                            markBatchAsOfflineReplay(unsettledIds)
+                            recordTransientBackoff(isRateLimited = transientFailure.isRateLimited)
+                            break
+                        }
                     }
                 }
-                DispatchResult.RetryLater -> break
+                is DispatchResult.RetryLater -> {
+                    val failedIds = batch.map { it.eventId }.toSet()
+                    markBatchAsOfflineReplay(failedIds)
+                    recordTransientBackoff(isRateLimited = result.isRateLimited)
+                    break
+                }
             }
         }
     }
@@ -702,7 +822,7 @@ class LaterboxAnalyticsTracker(
             return
         }
         val arr = JSONArray()
-        items.forEach { arr.put(it.toJson(overrideOfflineReplay = true)) }
+        items.forEach { arr.put(it.toJson()) }
         prefs.edit().putString(KEY_OFFLINE_QUEUE, arr.toString()).apply()
     }
 
@@ -710,9 +830,9 @@ class LaterboxAnalyticsTracker(
         events: List<AnalyticsEventRecord>,
         markQueuedAsReplay: Boolean,
     ): DispatchResult {
-        if (events.isEmpty() || !enabled) return DispatchResult.RetryLater
-        val baseUrl = runCatching { baseUrlProvider() }.getOrNull()?.trim()?.trimEnd('/') ?: return DispatchResult.RetryLater
-        val parsedBase = baseUrl.toHttpUrlOrNull() ?: return DispatchResult.RetryLater
+        if (events.isEmpty() || !enabled) return DispatchResult.RetryLater()
+        val baseUrl = runCatching { baseUrlProvider() }.getOrNull()?.trim()?.trimEnd('/') ?: return DispatchResult.RetryLater()
+        val parsedBase = baseUrl.toHttpUrlOrNull() ?: return DispatchResult.RetryLater()
         val url = parsedBase.newBuilder()
             .addPathSegments("analytics/v1/ingest")
             .build()
@@ -739,7 +859,7 @@ class LaterboxAnalyticsTracker(
                         val paused = raw.isNotBlank() &&
                             runCatching { JSONObject(raw).optBoolean("paused", false) }.getOrDefault(false)
                         if (paused) {
-                            serverPausedUntilMs = System.currentTimeMillis() + SERVER_PAUSE_BACKOFF_MS
+                            serverPausedUntilMs = clockMs() + SERVER_PAUSE_BACKOFF_MS
                         }
                         return DispatchResult.Accepted(pausedByServer = paused)
                     }
@@ -757,16 +877,16 @@ class LaterboxAnalyticsTracker(
                             val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
                             DispatchResult.DropPermanent(resp.code, extractSafeRejectionReason(errBody))
                         }
-                        else -> DispatchResult.RetryLater
+                        else -> DispatchResult.RetryLater(isRateLimited = resp.code == 429)
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                return DispatchResult.RetryLater
+                return DispatchResult.RetryLater()
             }
         }
-        return DispatchResult.RetryLater
+        return DispatchResult.RetryLater()
     }
 
     companion object {
@@ -776,6 +896,10 @@ class LaterboxAnalyticsTracker(
         private const val KEY_OFFLINE_QUEUE = "offline_event_queue_v1"
         private const val LEGACY_KEY_USER_OPTED_OUT = "analytics_user_opted_out"
         private const val SERVER_PAUSE_BACKOFF_MS = 5 * 60_000L
+        private const val RATE_LIMIT_BACKOFF_MS = 5 * 60_000L
+        private const val STARTUP_COALESCE_FLUSH_MS = 5_000L
+        private const val MAX_BATCH_SIZE = 25
+        private val TRANSIENT_BACKOFF_MS = longArrayOf(30_000L, 120_000L, 300_000L, 900_000L)
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

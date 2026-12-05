@@ -55,6 +55,7 @@ class LaterboxAnalyticsReliabilityAndVersionGateTest {
                 if (force) "fresh-appcheck" else "stale-appcheck"
             },
             remoteCollectionFlow = remoteEnabled,
+            batchFlushIntervalMs = 50L,
         )
 
         // 1. First event hits 401 -> retries once with forceRefresh token and succeeds
@@ -111,6 +112,7 @@ class LaterboxAnalyticsReliabilityAndVersionGateTest {
             appCheckTokenProvider = { "token-1" },
             remoteCollectionFlow = remoteEnabled,
             heartbeatIntervalMs = 60_000L,
+            batchFlushIntervalMs = 50L,
         )
 
         val acceptedEvents = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
@@ -194,6 +196,7 @@ class LaterboxAnalyticsReliabilityAndVersionGateTest {
             appCheckTokenProvider = { "token-1" },
             remoteCollectionFlow = remoteEnabled,
             heartbeatIntervalMs = 60L,
+            batchFlushIntervalMs = 50L,
         )
 
         val recordedEventTypes = java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -285,5 +288,113 @@ class LaterboxAnalyticsReliabilityAndVersionGateTest {
             kotlinx.coroutines.delay(20L)
         }
         assertTrue(receivedLatch.get() > beforeResumedEvent)
+    }
+
+    @Test
+    fun tracker_coalescesSessionEventsIntoSingleBatch_andFlushesAtThreshold() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("laterbox_analytics_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+
+        val base = server.url("/").toString().trimEnd('/')
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"acceptedCount":6,"paused":false}"""))
+
+        val tracker = LaterboxAnalyticsTracker(
+            appContext = ctx,
+            okHttpClient = OkHttpClient(),
+            baseUrlProvider = { base },
+            appCheckTokenProvider = { "token-1" },
+            heartbeatIntervalMs = 240_000L,
+            batchFlushIntervalMs = 60_000L,
+            batchFlushThreshold = 20,
+        )
+
+        tracker.onAppForegrounded()
+        tracker.trackScreenView("movies")
+        tracker.trackFeatureUsed("assistant_chat")
+        tracker.trackPerformanceMetric("app_startup_ms", 420)
+        kotlinx.coroutines.delay(200L)
+        assertEquals(0, server.requestCount)
+
+        tracker.onAppBackgrounded()
+        val req1 = server.takeRequest(2, TimeUnit.SECONDS)
+        assertNotNull(req1)
+        assertEquals(1, server.requestCount)
+        val events1 = JSONObject(req1!!.body.readUtf8()).getJSONArray("events")
+        assertEquals(6, events1.length())
+        for (i in 0 until events1.length()) {
+            assertFalse(events1.getJSONObject(i).getBoolean("isOfflineReplay"))
+        }
+
+        // Threshold flush triggers immediately on reaching batchFlushThreshold
+        ctx.getSharedPreferences("laterbox_analytics_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"acceptedCount":3,"paused":false}"""))
+        val thresholdTracker = LaterboxAnalyticsTracker(
+            appContext = ctx,
+            okHttpClient = OkHttpClient(),
+            baseUrlProvider = { base },
+            appCheckTokenProvider = { "token-1" },
+            heartbeatIntervalMs = 240_000L,
+            batchFlushIntervalMs = 60_000L,
+            batchFlushThreshold = 3,
+        )
+        thresholdTracker.trackFeatureUsed("media_share")
+        thresholdTracker.trackFeatureUsed("deep_link_open")
+        kotlinx.coroutines.delay(150L)
+        assertEquals(1, server.requestCount)
+
+        thresholdTracker.trackFeatureUsed("mini_player")
+        val req2 = server.takeRequest(2, TimeUnit.SECONDS)
+        assertNotNull(req2)
+        assertEquals(2, server.requestCount)
+        val events2 = JSONObject(req2!!.body.readUtf8()).getJSONArray("events")
+        assertEquals(3, events2.length())
+        assertEquals(240_000L, LaterboxAnalyticsSchema.HEARTBEAT_INTERVAL_MS)
+    }
+
+    @Test
+    fun tracker_enforces429RateLimitBackoff_andMarksRetriedBatchAsOfflineReplay() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = ctx.getSharedPreferences("laterbox_analytics_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        var nowMs = 1_760_000_000_000L
+        val base = server.url("/").toString().trimEnd('/')
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"detail":"quota exceeded"}"""))
+
+        val tracker = LaterboxAnalyticsTracker(
+            appContext = ctx,
+            okHttpClient = OkHttpClient(),
+            baseUrlProvider = { base },
+            appCheckTokenProvider = { "token-1" },
+            batchFlushIntervalMs = 60_000L,
+            batchFlushThreshold = 10,
+            clockMs = { nowMs },
+        )
+
+        tracker.trackFeatureUsed("assistant_chat")
+        kotlinx.coroutines.delay(100L)
+        tracker.flushNow()
+        assertEquals(1, server.requestCount)
+        server.takeRequest(1, TimeUnit.SECONDS)
+
+        // Subsequent track + flushNow + onAppBackgrounded within 5-minute 429 backoff must NOT hit network
+        tracker.trackFeatureUsed("media_share")
+        kotlinx.coroutines.delay(100L)
+        tracker.flushNow()
+        tracker.onAppBackgrounded()
+        kotlinx.coroutines.delay(150L)
+        assertEquals(1, server.requestCount)
+
+        // Advance past 5-minute backoff -> retry drains buffered batch cleanly with accurate isOfflineReplay
+        nowMs += 300_001L
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"acceptedCount":3,"paused":false}"""))
+        tracker.flushNow()
+        val retryReq = server.takeRequest(2, TimeUnit.SECONDS)
+        assertNotNull(retryReq)
+        val events = JSONObject(retryReq!!.body.readUtf8()).getJSONArray("events")
+        assertEquals(3, events.length())
+        assertTrue(events.getJSONObject(0).getBoolean("isOfflineReplay"))
+        assertFalse(events.getJSONObject(1).getBoolean("isOfflineReplay"))
+        assertTrue(prefs.getString("offline_event_queue_v1", null).isNullOrBlank())
     }
 }
