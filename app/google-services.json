@@ -12,7 +12,12 @@
           "package_name": "com.laterbox.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "936855916350-jf9ul0ono6vhka061dv8crj407jtru0r.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyAvTyz_cg8kXje6U3AHN618-7WAtqEdprw"
@@ -20,18 +25,28 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "936855916350-jf9ul0ono6vhka061dv8crj407jtru0r.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     },
     {
       "client_info": {
-        "mobilesdk_app_id": "1:936855916350:android:faef1568ffc100c3a4a66f",
+        "mobilesdk_app_id": "1:936855916350:android:4a740e8683438ddda4a66f",
         "android_client_info": {
           "package_name": "com.laterbox.app.debug"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "936855916350-jf9ul0ono6vhka061dv8crj407jtru0r.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyAvTyz_cg8kXje6U3AHN618-7WAtqEdprw"
@@ -39,7 +54,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "936855916350-jf9ul0ono6vhka061dv8crj407jtru0r.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
