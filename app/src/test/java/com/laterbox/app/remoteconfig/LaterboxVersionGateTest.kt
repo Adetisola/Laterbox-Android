@@ -115,7 +115,12 @@ class LaterboxVersionGateTest {
             forceRefresh = true,
             targetTag = "v1.0.65",
         )
-        assertEquals("https://api.laterbox.example.com/updates/laterbox/latest?refresh=1&tag=v1.0.65", taggedBackendUrl)
+        val expectedUrl = if (com.laterbox.app.BuildConfig.IS_INTERNAL_DEBUG_APP) {
+            "https://api.laterbox.example.com/updates/laterbox/latest?channel=internal&refresh=1&tag=v1.0.65"
+        } else {
+            "https://api.laterbox.example.com/updates/laterbox/latest?refresh=1&tag=v1.0.65"
+        }
+        assertEquals(expectedUrl, taggedBackendUrl)
         assertEquals(
             "https://api.github.com/repos/Adetisola/Laterbox/releases/tags/v1.0.65",
             com.laterbox.app.update.GitHubUpdateChecker.buildPublicFallbackUrl("v1.0.65"),

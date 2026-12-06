@@ -347,8 +347,7 @@ object GitHubUpdateChecker {
             isBackendLatestUrl(releasesUrl) &&
             publicFallbackUrl == UpdateNetworkSupport.PUBLIC_RELEASES_LATEST_URL
         if (isInternalBackendCheck) {
-            val shouldFallback = (primary is UpdateCheckResult.NetworkError && isNetworkLevelFailure(primary.cause)) ||
-                (primary is UpdateCheckResult.ApiError && primary.statusCode in listOf(404, 502))
+            val shouldFallback = primary is UpdateCheckResult.NetworkError && isNetworkLevelFailure(primary.cause)
             if (!shouldFallback) {
                 return primary
             }
