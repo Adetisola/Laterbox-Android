@@ -45,7 +45,6 @@ private data class InboxIntelligenceInputs(
     val dismissedResurfacedIds: Set<Long> = emptySet(),
     val dismissedCollectionLinkIds: Set<Long> = emptySet(),
     val persistedDismissals: List<com.laterbox.app.data.local.entity.SuggestionDismissalEntity> = emptyList(),
-    val tabScope: InboxTabScope = InboxTabScope.ALL,
     val archivedCount: Int = 0,
     val inboxUnreadCount: Int = 0,
     val inboxReadCount: Int = 0
@@ -84,19 +83,16 @@ class InboxViewModel(
     private val _clipboardSuggestion = MutableStateFlow<ClipboardSuggestion?>(null)
     val clipboardSuggestion: StateFlow<ClipboardSuggestion?> = _clipboardSuggestion
 
-    private val baseLinksFlow = combine(_searchQuery, _activeTabScope) { query, tabScope ->
-        query to tabScope
-    }.flatMapLatest { (query, tabScope) ->
-        if (query.isBlank()) {
-            if (tabScope == InboxTabScope.ARCHIVE) {
-                linkRepository.archivedLinks
-            } else {
-                linkRepository.inboxLinks
+    private val baseLinksFlow: kotlinx.coroutines.flow.Flow<Pair<InboxTabScope, List<SavedLink>>> =
+        combine(_searchQuery, _activeTabScope) { query, tabScope ->
+            query to tabScope
+        }.flatMapLatest { (query, tabScope) ->
+            when {
+                query.isNotBlank() -> linkRepository.searchLinks(query).map { tabScope to it }
+                tabScope == InboxTabScope.ARCHIVE -> linkRepository.archivedLinks.map { tabScope to it }
+                else -> linkRepository.inboxLinks.map { tabScope to it }
             }
-        } else {
-            linkRepository.searchLinks(query)
         }
-    }
 
     private val unreadNotificationsFlow = notificationHistoryRepository?.unreadCount ?: flowOf(0)
     private val mediaReadyFlow = inspectionDao?.getCompletedInspectionLinkIds() ?: flowOf<List<Long>>(emptyList())
@@ -116,15 +112,14 @@ class InboxViewModel(
         ?: flowOf(true)
 
     private val scopeCountsFlow = combine(
-        _activeTabScope,
         linkRepository.archivedLinks.map { it.size }.distinctUntilChanged(),
         linkRepository.inboxLinks.map { list ->
             val unread = list.count { !it.isRead }
             val read = list.size - unread
             unread to read
         }.distinctUntilChanged()
-    ) { tabScope, archivedCount, (inboxUnread, inboxRead) ->
-        listOf(tabScope, archivedCount, inboxUnread, inboxRead)
+    ) { archivedCount, (inboxUnread, inboxRead) ->
+        Triple(archivedCount, inboxUnread, inboxRead)
     }
 
     private val intelligenceInputsFlow = combine(
@@ -143,10 +138,9 @@ class InboxViewModel(
             dismissedResurfacedIds = dismissedResurfaced,
             dismissedCollectionLinkIds = dismissedColLinks,
             persistedDismissals = persisted,
-            tabScope = scopeCounts[0] as InboxTabScope,
-            archivedCount = scopeCounts[1] as Int,
-            inboxUnreadCount = scopeCounts[2] as Int,
-            inboxReadCount = scopeCounts[3] as Int
+            archivedCount = scopeCounts.first,
+            inboxUnreadCount = scopeCounts.second,
+            inboxReadCount = scopeCounts.third
         )
     }
 
@@ -165,7 +159,7 @@ class InboxViewModel(
         _selectedLinkIds,
         intelligenceInputsFlow
     ) { args: Array<Any?> ->
-        val rawLinks = args[0] as List<SavedLink>
+        val (activeScope, rawLinks) = args[0] as Pair<InboxTabScope, List<SavedLink>>
         val query = args[1] as String
         val filterType = args[2] as ContentType?
         val dateFilter = args[3] as DateRangeFilter
@@ -178,7 +172,7 @@ class InboxViewModel(
         val selectedIds = args[10] as Set<Long>
         val intel = args[11] as InboxIntelligenceInputs
 
-        val unarchived = when (intel.tabScope) {
+        val unarchived = when (activeScope) {
             InboxTabScope.ARCHIVE -> rawLinks.filter { it.isArchived }
             InboxTabScope.UNREAD -> rawLinks.filter { !it.isArchived && !it.isRead }
             InboxTabScope.ALL -> rawLinks.filter { !it.isArchived }
@@ -238,7 +232,7 @@ class InboxViewModel(
             activePersistedCollection.mapNotNull { it.linkId.takeIf { id -> id > 0L } }
         val colDismissedHashes = activePersistedCollection.map { it.linkIdentityHash }.toSet()
 
-        val showAiSuggestions = intelligenceActive && isIdle && intel.tabScope != InboxTabScope.ARCHIVE
+        val showAiSuggestions = intelligenceActive && isIdle && activeScope != InboxTabScope.ARCHIVE
         val resurfaced = if (showAiSuggestions) {
             InboxResurfacer.selectSuggestions(
                 inboxLinks = unarchived,
@@ -263,14 +257,14 @@ class InboxViewModel(
             emptyList()
         }
 
-        val pendingCount = if (intel.tabScope == InboxTabScope.ARCHIVE) {
+        val pendingCount = if (activeScope == InboxTabScope.ARCHIVE) {
             0
         } else {
             unarchived.count {
                 it.metadataStatus == MetadataStatus.PENDING || it.metadataStatus == MetadataStatus.FETCHING
             }
         }
-        val readCount = if (intel.tabScope == InboxTabScope.ARCHIVE) 0 else intel.inboxReadCount
+        val readCount = if (activeScope == InboxTabScope.ARCHIVE) 0 else intel.inboxReadCount
 
         InboxUiState(
             links = orderedLinks,
@@ -280,14 +274,14 @@ class InboxViewModel(
             activeFilterType = filterType,
             activeDateRangeFilter = dateFilter,
             activeQuickFilter = quickFilter,
-            activeTabScope = intel.tabScope,
+            activeTabScope = activeScope,
             unreadInboxCount = intel.inboxUnreadCount,
             archivedLinksCount = intel.archivedCount,
             readInboxCount = readCount,
             pendingMetadataCount = pendingCount,
             viewMode = prefs.inboxViewMode,
             hasCompletedOnboarding = prefs.hasCompletedOnboarding,
-            clipboardSuggestion = if (intel.tabScope == InboxTabScope.ARCHIVE) null else suggestion,
+            clipboardSuggestion = if (activeScope == InboxTabScope.ARCHIVE) null else suggestion,
             unreadNotificationCount = unreadNotifs,
             mediaReadyLinkIds = mediaReadyIds,
             selectedLinkIds = selectedIds,

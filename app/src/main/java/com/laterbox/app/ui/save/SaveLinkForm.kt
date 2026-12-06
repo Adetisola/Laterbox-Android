@@ -476,67 +476,13 @@ fun SaveLinkForm(
                     color = colors.textSecondary
                 )
                 Spacer(modifier = Modifier.height(spacing.xs))
-                androidx.compose.foundation.lazy.LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("inbox_save_collection_chips_row"),
-                    horizontalArrangement = Arrangement.spacedBy(spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(
-                        count = uiState.collections.size,
-                        key = { idx -> uiState.collections[idx].id }
-                    ) { idx ->
-                        val collection = uiState.collections[idx]
-                        val isSelected = uiState.selectedCollectionIds.contains(collection.id)
-                        CollectionChip(
-                            name = collection.name,
-                            isSelected = isSelected,
-                            onClick = { onToggleCollection(collection.id) }
-                        )
-                    }
-
-                    item(key = "create_new_collection_chip") {
-                        // Trailing "+" chip to create new collection inline
-                        Box(
-                            modifier = Modifier
-                                .sizeIn(minWidth = spacing.minTouchTarget, minHeight = spacing.minTouchTarget)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = "Create new collection",
-                                    onClick = { showCreateCollectionDialog = true }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .height(spacing.chipHeight)
-                                    .clip(LaterboxShapeTokens.Chip)
-                                    .background(colors.surfaceSecondary)
-                                    .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.Chip)
-                                    .padding(horizontal = spacing.md),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = LaterboxIcons.Plus),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = colors.accentPrimary
-                                    )
-                                    Text(
-                                        text = "New",
-                                        style = typography.metaText,
-                                        color = colors.accentPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                com.laterbox.app.ui.components.LaterboxCollectionSelectorRow(
+                    collections = uiState.collections,
+                    selectedCollectionIds = uiState.selectedCollectionIds,
+                    onToggleCollection = onToggleCollection,
+                    onCreateCollectionClick = { showCreateCollectionDialog = true },
+                    rowTestTag = "inbox_save_collection_chips_row"
+                )
 
                 Spacer(modifier = Modifier.height(spacing.sm))
 

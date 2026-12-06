@@ -29,17 +29,21 @@ class CollectionsViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
 
+    private val _viewMode = MutableStateFlow(CollectionsViewMode.GRID)
     private val _showCreateDialog = MutableStateFlow(false)
     private val _collectionToRename = MutableStateFlow<Collection?>(null)
     private val _collectionToDelete = MutableStateFlow<Collection?>(null)
 
     val uiState: StateFlow<CollectionsUiState> = combine(
-        collectionRepository.collectionsWithCounts,
-        _searchQuery,
+        combine(
+            collectionRepository.collectionsWithCounts,
+            _searchQuery,
+            _viewMode
+        ) { collections, query, mode -> Triple(collections, query, mode) },
         _showCreateDialog,
         _collectionToRename,
         _collectionToDelete
-    ) { collections, query, showCreate, toRename, toDelete ->
+    ) { (collections, query, mode), showCreate, toRename, toDelete ->
         val cleanQuery = query.trim()
         val filteredCollections = if (cleanQuery.isBlank()) {
             collections
@@ -52,6 +56,7 @@ class CollectionsViewModel(
             collections = filteredCollections,
             isLoading = false,
             searchQuery = query,
+            viewMode = mode,
             showCreateDialog = showCreate,
             collectionToRename = toRename,
             collectionToDelete = toDelete
@@ -61,6 +66,14 @@ class CollectionsViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = CollectionsUiState(isLoading = true)
     )
+
+    fun onToggleViewMode() {
+        _viewMode.value = if (_viewMode.value == CollectionsViewMode.GRID) {
+            CollectionsViewMode.LIST
+        } else {
+            CollectionsViewMode.GRID
+        }
+    }
 
     fun onSearchQueryChange(query: String) {
         _searchQuery.value = query

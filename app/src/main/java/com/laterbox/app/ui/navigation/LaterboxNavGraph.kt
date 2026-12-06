@@ -1316,6 +1316,14 @@ fun LaterboxApp(
                                     navController.navigate(LaterboxDestination.Settings.route)
                                 },
                                 onMenuClick = openMenuHandler,
+                                onAddLinkClick = { showSaveSheet = true },
+                                onAssistantClick = { openAssistantWithContext(null) },
+                                assistantEnabled = effectiveAssistantEnabled,
+                                onNotificationsClick = {
+                                    navController.navigate(LaterboxDestination.NotificationHistory.route)
+                                },
+                                unreadNotificationsCount = homeUiState.unreadNotificationCount,
+                                onToggleViewMode = collectionsViewModel::onToggleViewMode,
                                 onSearchQueryChange = collectionsViewModel::onSearchQueryChange,
                                 onClearSearch = collectionsViewModel::onClearSearch,
                                 gridState = collectionsGridState,
@@ -1369,6 +1377,7 @@ fun LaterboxApp(
                                     )
                                 },
                                 onRemoveMediaItem = collectionDetailViewModel::onRemoveMediaItem,
+                                onAskAssistant = if (effectiveAssistantEnabled) openAssistantWithContext else null,
                                 listState = detailListState
                             )
                         }

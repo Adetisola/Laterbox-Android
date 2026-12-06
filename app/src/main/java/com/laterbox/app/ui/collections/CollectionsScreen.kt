@@ -2,7 +2,6 @@ package com.laterbox.app.ui.collections
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,18 +11,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -36,26 +40,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
 import com.laterbox.app.domain.model.Collection
 import com.laterbox.app.domain.model.CollectionWithCount
 import com.laterbox.app.ui.components.CollectionsSkeletonGrid
 import com.laterbox.app.ui.components.EmptyStateView
+import com.laterbox.app.ui.components.LaterboxBadge
+import com.laterbox.app.ui.components.LaterboxBadgeVariant
 import com.laterbox.app.ui.components.LaterboxCard
 import com.laterbox.app.ui.components.LaterboxConfirmDialog
 import com.laterbox.app.ui.components.LaterboxIconButton
 import com.laterbox.app.ui.components.LaterboxIcons
+import com.laterbox.app.ui.components.LaterboxNewCollectionButton
+import com.laterbox.app.ui.components.LaterboxPrimaryTopBar
 import com.laterbox.app.ui.components.LaterboxSearchField
-import com.laterbox.app.ui.components.LaterboxShapeTokens
-import com.laterbox.app.ui.components.LaterboxTabHeader
 import com.laterbox.app.ui.theme.LaterboxTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -75,49 +78,115 @@ fun CollectionsScreen(
     onDeleteCollection: (Long) -> Unit,
     onSettingsClick: () -> Unit = {},
     onMenuClick: (() -> Unit)? = null,
+    onAddLinkClick: (() -> Unit)? = null,
+    onAssistantClick: (() -> Unit)? = null,
+    assistantEnabled: Boolean = true,
+    onNotificationsClick: (() -> Unit)? = null,
+    unreadNotificationsCount: Int = 0,
+    onToggleViewMode: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
     onClearSearch: () -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
+    listState: LazyListState = rememberLazyListState(),
     scrollToTopSignal: Flow<Unit> = emptyFlow(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+    val bottomChromePadding = maxOf(24.dp, LaterboxTheme.bottomChromePadding + 16.dp)
 
-    LaunchedEffect(scrollToTopSignal, gridState) {
+    LaunchedEffect(scrollToTopSignal, gridState, listState, uiState.viewMode) {
         scrollToTopSignal.collect {
-            gridState.animateScrollToItem(0)
+            if (uiState.viewMode == CollectionsViewMode.LIST) {
+                listState.animateScrollToItem(0)
+            } else {
+                gridState.animateScrollToItem(0)
+            }
         }
+    }
+
+    val subtitleText = if (uiState.collections.isNotEmpty()) {
+        val count = uiState.collections.size
+        "$count ${if (count == 1) "shelf" else "shelves"}"
+    } else {
+        "Shelves for your library"
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
+            .testTag("collections_screen")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            LaterboxTabHeader(
+            LaterboxPrimaryTopBar(
                 title = "Collections",
-                subtitle = "Themed shelves for your library",
-                onMenuClick = onMenuClick
+                subtitle = subtitleText,
+                onQuickSaveClick = onAddLinkClick,
+                showAssistant = assistantEnabled && onAssistantClick != null,
+                onAssistantClick = onAssistantClick,
+                onNotificationsClick = onNotificationsClick,
+                unreadNotificationsCount = unreadNotificationsCount,
+                onSettingsClick = onSettingsClick
+            )
+
+            // Search + View Mode Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.base, vertical = spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
             ) {
+                LaterboxSearchField(
+                    query = uiState.searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    placeholder = "Search collections...",
+                    onClear = onClearSearch,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("collections_search_field")
+                )
+
                 LaterboxIconButton(
-                    iconRes = LaterboxIcons.Settings,
-                    contentDescription = "Settings",
-                    onClick = onSettingsClick
+                    iconRes = if (uiState.viewMode == CollectionsViewMode.GRID) {
+                        LaterboxIcons.ViewList
+                    } else {
+                        LaterboxIcons.ViewCard
+                    },
+                    contentDescription = if (uiState.viewMode == CollectionsViewMode.GRID) {
+                        "Switch to list view"
+                    } else {
+                        "Switch to grid view"
+                    },
+                    onClick = onToggleViewMode,
+                    modifier = Modifier
+                        .sizeIn(minWidth = spacing.minTouchTarget, minHeight = spacing.minTouchTarget)
+                        .testTag("collections_view_mode_toggle")
                 )
             }
 
-            LaterboxSearchField(
-                query = uiState.searchQuery,
-                onQueryChange = onSearchQueryChange,
-                placeholder = "Search collections...",
-                onClear = onClearSearch,
-                modifier = Modifier
-                    .padding(horizontal = spacing.base, vertical = spacing.xs)
-                    .testTag("collections_search_field")
-            )
+            // Explicit New Collection Bar (clearly distinct from Top Bar Quick Save '+')
+            if (!uiState.isLoading) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.base, vertical = spacing.xxs),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (uiState.collections.isEmpty()) "Get started" else "${uiState.collections.size} shelves",
+                        style = typography.metaText,
+                        color = colors.textSecondary
+                    )
+                    LaterboxNewCollectionButton(
+                        onClick = onOpenCreateDialog,
+                        modifier = Modifier.testTag("collections_new_collection_button")
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(spacing.xs))
 
@@ -133,8 +202,8 @@ fun CollectionsScreen(
                 uiState.isEmpty -> {
                     EmptyStateView(
                         title = "No collections yet.",
-                        subtitle = "Create shelves like \"Design Inspiration\", \"Weekend Reading\", or \"Tech Articles\" to organise your links.",
-                        actionText = "+ Create a collection",
+                        subtitle = "Create shelves like \"Design Inspiration\", \"Weekend Reading\", or \"Weekend Watch\" to organize links and titles.",
+                        actionText = "Create first collection",
                         onActionClick = onOpenCreateDialog,
                         modifier = Modifier.weight(1f)
                     )
@@ -150,6 +219,36 @@ fun CollectionsScreen(
                     )
                 }
 
+                uiState.viewMode == CollectionsViewMode.LIST -> {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(
+                            start = spacing.base,
+                            end = spacing.base,
+                            top = spacing.xs,
+                            bottom = bottomChromePadding
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(spacing.sm),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("collections_list")
+                    ) {
+                        items(
+                            items = uiState.collections,
+                            key = { "list_${it.collection.id}" },
+                            contentType = { "collection_list_row" }
+                        ) { item ->
+                            CollectionListRow(
+                                item = item,
+                                onClick = { onCollectionClick(item.collection) },
+                                onRename = { onOpenRenameDialog(item.collection) },
+                                onDelete = { onOpenDeleteDialog(item.collection) }
+                            )
+                        }
+                    }
+                }
+
                 else -> {
                     LazyVerticalGrid(
                         state = gridState,
@@ -157,8 +256,8 @@ fun CollectionsScreen(
                         contentPadding = PaddingValues(
                             start = spacing.base,
                             end = spacing.base,
-                            top = spacing.sm,
-                            bottom = 156.dp
+                            top = spacing.xs,
+                            bottom = bottomChromePadding
                         ),
                         horizontalArrangement = Arrangement.spacedBy(spacing.sm),
                         verticalArrangement = Arrangement.spacedBy(spacing.sm),
@@ -169,7 +268,7 @@ fun CollectionsScreen(
                     ) {
                         items(
                             items = uiState.collections,
-                            key = { it.collection.id },
+                            key = { "grid_${it.collection.id}" },
                             contentType = { "collection_card" }
                         ) { item ->
                             CollectionCard(
@@ -236,73 +335,42 @@ private fun CollectionCard(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .height(130.dp)
+            .heightIn(min = 132.dp)
             .padding(0.dp)
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(spacing.md),
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(spacing.sm)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Icon(
-                    painter = painterResource(id = LaterboxIcons.Folder),
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = colors.accentPrimary
-                )
-
-                Box {
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.MoreVertical,
-                        contentDescription = "Options for ${item.collection.name}",
-                        onClick = { showMenu = true },
-                        containerColor = colors.surfaceSecondary.copy(alpha = 0.5f),
-                        modifier = Modifier.size(36.dp)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(LaterboxTheme.shapes.Badge)
+                        .background(colors.accentContainer.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = LaterboxIcons.Folder),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = colors.accentPrimary
                     )
-
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
-                        containerColor = colors.surfaceElevated
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Rename", style = typography.uiMedium, color = colors.textPrimary) },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(LaterboxIcons.Folder),
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onRename()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete", style = typography.uiMedium, color = colors.statusDanger) },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(LaterboxIcons.Delete),
-                                    contentDescription = null,
-                                    tint = colors.statusDanger,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onDelete()
-                            }
-                        )
-                    }
                 }
+
+                CollectionOverflowMenu(
+                    collectionName = item.collection.name,
+                    expanded = showMenu,
+                    onExpandedChange = { showMenu = it },
+                    onRename = onRename,
+                    onDelete = onDelete
+                )
             }
 
             Column {
@@ -310,7 +378,8 @@ private fun CollectionCard(
                     text = item.collection.name,
                     style = typography.titleSmall.copy(fontSize = 15.sp),
                     color = colors.textPrimary,
-                    maxLines = 2
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(spacing.xxs))
                 val countText = "${item.itemCount} ${if (item.itemCount == 1) "item" else "items"}"
@@ -325,6 +394,137 @@ private fun CollectionCard(
 }
 
 @Composable
+private fun CollectionListRow(
+    item: CollectionWithCount,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    var showMenu by remember { mutableStateOf(false) }
+
+    LaterboxCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.md, vertical = spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(LaterboxTheme.shapes.Badge)
+                    .background(colors.accentContainer.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = LaterboxIcons.Folder),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.accentPrimary
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.collection.name,
+                    style = typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${item.itemCount} saved ${if (item.itemCount == 1) "item" else "items"}",
+                    style = typography.metaText,
+                    color = colors.textSecondary
+                )
+            }
+
+            LaterboxBadge(
+                text = item.itemCount.toString(),
+                variant = if (item.itemCount > 0) LaterboxBadgeVariant.ACCENT else LaterboxBadgeVariant.NEUTRAL,
+                isMonospace = true
+            )
+
+            CollectionOverflowMenu(
+                collectionName = item.collection.name,
+                expanded = showMenu,
+                onExpandedChange = { showMenu = it },
+                onRename = onRename,
+                onDelete = onDelete
+            )
+        }
+    }
+}
+
+@Composable
+private fun CollectionOverflowMenu(
+    collectionName: String,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    Box {
+        LaterboxIconButton(
+            iconRes = LaterboxIcons.MoreVertical,
+            contentDescription = "Options for $collectionName",
+            onClick = { onExpandedChange(true) },
+            containerColor = colors.surfaceSecondary.copy(alpha = 0.5f),
+            modifier = Modifier.sizeIn(minWidth = spacing.minTouchTarget, minHeight = spacing.minTouchTarget)
+        )
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) },
+            containerColor = colors.surfaceElevated
+        ) {
+            DropdownMenuItem(
+                text = { Text("Rename", style = typography.uiMedium, color = colors.textPrimary) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(LaterboxIcons.Folder),
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = {
+                    onExpandedChange(false)
+                    onRename()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Delete", style = typography.uiMedium, color = colors.statusDanger) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(LaterboxIcons.Delete),
+                        contentDescription = null,
+                        tint = colors.statusDanger,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = {
+                    onExpandedChange(false)
+                    onDelete()
+                }
+            )
+        }
+    }
+}
+
+@Composable
 private fun CollectionInputDialog(
     title: String,
     confirmText: String,
@@ -333,7 +533,6 @@ private fun CollectionInputDialog(
     onConfirm: (String) -> Unit
 ) {
     val colors = LaterboxTheme.colors
-    val typography = LaterboxTheme.typography
     var name by remember { mutableStateOf(initialValue) }
 
     LaterboxConfirmDialog(

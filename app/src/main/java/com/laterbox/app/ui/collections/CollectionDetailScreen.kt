@@ -61,12 +61,14 @@ fun CollectionDetailScreen(
     onArchive: ((SavedLink) -> Unit)? = null,
     onOpenMovieDetail: (providerId: String, titleId: String) -> Unit = { _, _ -> },
     onRemoveMediaItem: (CollectionMediaItem) -> Unit = {},
+    onAskAssistant: ((com.laterbox.app.ai.AssistantContextPayload) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+    val bottomChromePadding = maxOf(24.dp, LaterboxTheme.bottomChromePadding + 16.dp)
     val offlineLookup = remember(uiState.offlineMatches) {
         OfflineAvailabilityIndex.from(uiState.offlineMatches)
     }
@@ -93,11 +95,13 @@ fun CollectionDetailScreen(
 
                 Spacer(modifier = Modifier.width(spacing.sm))
 
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = uiState.collectionName,
                         style = typography.displayLarge.copy(fontSize = 22.sp),
-                        color = colors.textPrimary
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     val subtitleText = buildList {
                         if (uiState.links.isNotEmpty() || uiState.mediaItems.isEmpty()) {
@@ -111,6 +115,25 @@ fun CollectionDetailScreen(
                         text = subtitleText,
                         style = typography.metaText,
                         color = colors.textSecondary
+                    )
+                }
+
+                if (onAskAssistant != null) {
+                    Spacer(modifier = Modifier.width(spacing.xs))
+                    com.laterbox.app.ui.components.LaterboxIconButton(
+                        iconRes = LaterboxIcons.Sparkles,
+                        contentDescription = "Ask Assistant about ${uiState.collectionName}",
+                        tint = colors.accentPrimary,
+                        onClick = {
+                            onAskAssistant(
+                                com.laterbox.app.ai.AssistantContextPayload.forCollection(
+                                    collectionId = uiState.collectionId,
+                                    collectionName = uiState.collectionName,
+                                    itemCount = uiState.links.size + uiState.mediaItems.size
+                                )
+                            )
+                        },
+                        modifier = Modifier.testTag("collection_detail_ask_assistant_button")
                     )
                 }
             }
@@ -142,7 +165,7 @@ fun CollectionDetailScreen(
                             start = spacing.base,
                             end = spacing.base,
                             top = spacing.sm,
-                            bottom = 112.dp
+                            bottom = bottomChromePadding
                         ),
                         verticalArrangement = Arrangement.spacedBy(spacing.sm),
                         modifier = Modifier

@@ -354,6 +354,7 @@ fun ChatScreen(
                     ChatEmptyStarter(
                         assistantEnabled = uiState.assistantEnabled,
                         aiDisclosureAccepted = uiState.aiDisclosureAccepted,
+                        attachedContext = uiState.attachedContext,
                         onQuickPromptClick = onQuickPromptClick
                     )
                 } else {
@@ -645,20 +646,43 @@ private fun AiDisclosureConsentCard(
 private fun ChatEmptyStarter(
     assistantEnabled: Boolean,
     aiDisclosureAccepted: Boolean,
+    attachedContext: com.laterbox.app.ai.AssistantContextPayload?,
     onQuickPromptClick: (String) -> Unit
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
 
-    val starterPrompts = remember {
-        listOf(
-            "Can you extract YouTube transcripts?",
-            "Summarize what I saved recently",
-            "Why did a download or inspection fail?",
-            "Find my unread videos",
-            "How do I save links faster?"
-        )
+    val starterPrompts = remember(attachedContext) {
+        when (attachedContext?.kind) {
+            com.laterbox.app.ai.AssistantContextKind.ARTICLE -> listOf(
+                "Summarize the key takeaways",
+                "Explain the main argument simply",
+                "What action items are here?"
+            )
+            com.laterbox.app.ai.AssistantContextKind.MEDIA -> listOf(
+                "Give me a spoiler-free overview",
+                "Should I watch this next?",
+                "Recommend similar titles"
+            )
+            com.laterbox.app.ai.AssistantContextKind.COLLECTION -> listOf(
+                "Summarize what's in this shelf",
+                "How should I organize this?",
+                "What should I read first?"
+            )
+            com.laterbox.app.ai.AssistantContextKind.SAVED_ITEM -> listOf(
+                "Summarize this saved link",
+                "Suggest a collection or reminder",
+                "Pull out key insights"
+            )
+            null -> listOf(
+                "Can you extract YouTube transcripts?",
+                "Summarize what I saved recently",
+                "Why did a download or inspection fail?",
+                "Find my unread videos",
+                "How do I save links faster?"
+            )
+        }
     }
 
     Column(
@@ -675,17 +699,43 @@ private fun ChatEmptyStarter(
             modifier = Modifier.size(32.dp)
         )
         Spacer(modifier = Modifier.height(spacing.sm))
-        Text(
-            text = "Ask Laterbox anything",
-            style = typography.titleLarge,
-            color = colors.textPrimary
-        )
-        Spacer(modifier = Modifier.height(spacing.xs))
-        Text(
-            text = "Search your saved library, extract YouTube transcripts, check downloads, or get recommendations.",
-            style = typography.bodySecondary,
-            color = colors.textSecondary
-        )
+        if (attachedContext != null) {
+            Text(
+                text = "ASKING ABOUT ${attachedContext.kind.displayLabel.uppercase()}",
+                style = typography.metadataMono,
+                color = colors.accentPrimary
+            )
+            Spacer(modifier = Modifier.height(spacing.xxs))
+            Text(
+                text = attachedContext.title,
+                style = typography.titleLarge,
+                color = colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            attachedContext.subtitle?.let { sub ->
+                Spacer(modifier = Modifier.height(spacing.xxs))
+                Text(
+                    text = sub,
+                    style = typography.metaText,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Text(
+                text = "Ask Laterbox anything",
+                style = typography.titleLarge,
+                color = colors.textPrimary
+            )
+            Spacer(modifier = Modifier.height(spacing.xs))
+            Text(
+                text = "Search your saved library, extract YouTube transcripts, check downloads, or get recommendations.",
+                style = typography.bodySecondary,
+                color = colors.textSecondary
+            )
+        }
         Spacer(modifier = Modifier.height(spacing.md))
 
         Row(

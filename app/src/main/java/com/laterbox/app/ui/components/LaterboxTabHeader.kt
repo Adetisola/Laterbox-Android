@@ -124,19 +124,30 @@ fun LaterboxPrimaryTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            val titleStyle = if (title.length > 14) {
-                typography.editorialDisplay.copy(
-                    fontSize = 23.sp,
-                    lineHeight = 27.sp
+            val actionCount = listOf(
+                onQuickSaveClick != null,
+                showAssistant && onAssistantClick != null,
+                onNotificationsClick != null,
+                onSettingsClick != null,
+                extraLeadingActions != null
+            ).count { it }
+            val hasSpace = title.contains(' ')
+            val titleStyle = when {
+                !hasSpace && title.length > 8 && actionCount >= 4 -> typography.editorialDisplay.copy(
+                    fontSize = 21.sp,
+                    lineHeight = 25.sp
                 )
-            } else {
-                typography.editorialDisplay
+                title.length > 14 -> typography.editorialDisplay.copy(
+                    fontSize = 22.sp,
+                    lineHeight = 26.sp
+                )
+                else -> typography.editorialDisplay
             }
             Text(
                 text = title,
                 style = titleStyle,
                 color = colors.textPrimary,
-                maxLines = 2,
+                maxLines = if (hasSpace) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
