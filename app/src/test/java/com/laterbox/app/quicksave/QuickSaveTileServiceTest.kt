@@ -38,6 +38,6 @@ class QuickSaveTileServiceTest {
         val activityInfo = packageManager.getActivityInfo(componentName, 0)
         assertNotNull(activityInfo)
         assertFalse(activityInfo.exported)
-        assertEquals("com.laterbox.app.quicksave", activityInfo.taskAffinity)
+        assertEquals("${context.packageName}.quicksave", activityInfo.taskAffinity)
     }
 }
