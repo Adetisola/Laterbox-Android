@@ -136,6 +136,7 @@ fun MoviesScreen(
     onSettingsClick: () -> Unit = {},
     onMenuClick: (() -> Unit)? = null,
     bottomPaddingDp: Int = 96,
+    showHeader: Boolean = true,
     remoteConfig: com.laterbox.app.remoteconfig.RemoteConfigSnapshot = com.laterbox.app.remoteconfig.RemoteConfigSnapshot.default(),
     recommendationsEnabled: Boolean = true,
     dismissedAnnouncementIds: Set<String> = emptySet(),
@@ -158,6 +159,7 @@ fun MoviesScreen(
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
+    val effectiveBottomPadding = maxOf(bottomPaddingDp.dp, LaterboxTheme.bottomChromePadding + 16.dp)
     val focusManager = LocalFocusManager.current
     val moviesContext = androidx.compose.ui.platform.LocalContext.current
 
@@ -278,31 +280,33 @@ fun MoviesScreen(
             .testTag("movies_home_screen")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-        LaterboxTabHeader(
-            title = "Movies & TV",
-            subtitle = if (uiState.useSampleFixturesOnly) {
-                "Offline sample cinema mode"
-            } else {
-                "Discover movies & TV series"
-            },
-            onMenuClick = onMenuClick,
-            menuButtonTestTag = "movies_menu_button"
-        ) {
-            LaterboxIconButton(
-                iconRes = LaterboxIcons.Search,
-                contentDescription = "Search movies and TV",
-                onClick = {
-                    val genreArg = uiState.selectedGenre.takeUnless { it == "All" }
-                    onOpenCatalogue(uiState.selectedKind, genreArg)
+        if (showHeader) {
+            LaterboxTabHeader(
+                title = "Movies & TV",
+                subtitle = if (uiState.useSampleFixturesOnly) {
+                    "Offline sample cinema mode"
+                } else {
+                    "Discover movies & TV series"
                 },
-                modifier = Modifier.testTag("movies_search_button")
-            )
-            LaterboxIconButton(
-                iconRes = LaterboxIcons.Settings,
-                contentDescription = "Settings",
-                onClick = onSettingsClick,
-                modifier = Modifier.testTag("movies_settings_button")
-            )
+                onMenuClick = onMenuClick,
+                menuButtonTestTag = "movies_menu_button"
+            ) {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Search,
+                    contentDescription = "Search movies and TV",
+                    onClick = {
+                        val genreArg = uiState.selectedGenre.takeUnless { it == "All" }
+                        onOpenCatalogue(uiState.selectedKind, genreArg)
+                    },
+                    modifier = Modifier.testTag("movies_search_button")
+                )
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Settings,
+                    contentDescription = "Settings",
+                    onClick = onSettingsClick,
+                    modifier = Modifier.testTag("movies_settings_button")
+                )
+            }
         }
 
         if (uiState.isRefreshing) {
@@ -742,7 +746,7 @@ fun MoviesScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("movies_home_filtered_list"),
-                                contentPadding = PaddingValues(top = 6.dp, bottom = bottomPaddingDp.dp),
+                                contentPadding = PaddingValues(top = 6.dp, bottom = effectiveBottomPadding),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 item(key = "filtered_header") {
@@ -1007,7 +1011,7 @@ fun MoviesScreen(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("movies_home_list"),
-                                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPaddingDp.dp),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = effectiveBottomPadding),
                                 verticalArrangement = Arrangement.spacedBy(20.dp)
                             ) {
                                 // Notice banner for sample fixtures or explicit provider notices

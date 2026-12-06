@@ -95,7 +95,8 @@ fun DownloadsScreen(
     playbackPreferences: com.laterbox.app.movies.ui.PlayerPlaybackPreferences = com.laterbox.app.movies.ui.PlayerPlaybackPreferences(),
     onSubtitleStyleChange: (com.laterbox.app.data.preferences.SubtitleStyleConfig) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
-    scrollToTopSignal: Flow<Unit> = emptyFlow()
+    scrollToTopSignal: Flow<Unit> = emptyFlow(),
+    showHeader: Boolean = true
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -107,6 +108,7 @@ fun DownloadsScreen(
         onSettingsClick = onSettingsClick,
         onOpenLinkDetail = onOpenLinkDetail,
         onMenuClick = onMenuClick,
+        showHeader = showHeader,
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onCategorySelected = viewModel::onCategorySelected,
         onTabSelected = viewModel::onTabSelected,
@@ -267,11 +269,13 @@ internal fun DownloadsScreenContent(
     onToggleSeriesSelection: (DownloadLibraryEntry.SeriesGroup) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     scrollToTopSignal: Flow<Unit> = emptyFlow(),
+    showHeader: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+    val bottomChromePadding = maxOf(24.dp, LaterboxTheme.bottomChromePadding + 16.dp)
     val keyboardController = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(scrollToTopSignal, listState) {
@@ -423,50 +427,106 @@ internal fun DownloadsScreenContent(
                     append(" · ${formatBytes(uiState.totalStorageBytes)}")
                 }
             }
-            LaterboxTabHeader(
-                title = "Downloads",
-                subtitle = summaryLine,
-                onMenuClick = onMenuClick
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = colors.surfacePrimary,
-                    border = BorderStroke(spacing.hairline, colors.borderSubtle),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { showStorageSheet = true }
-                        .testTag("downloads_storage_button")
+            if (showHeader) {
+                LaterboxTabHeader(
+                    title = "Downloads",
+                    subtitle = summaryLine,
+                    onMenuClick = onMenuClick
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surfacePrimary,
+                        border = BorderStroke(spacing.hairline, colors.borderSubtle),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { showStorageSheet = true }
+                            .testTag("downloads_storage_button")
                     ) {
-                        Icon(
-                            painter = painterResource(LaterboxIcons.Folder),
-                            contentDescription = "Open storage usage",
-                            tint = colors.accentPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Storage",
-                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(LaterboxIcons.Folder),
+                                contentDescription = "Open storage usage",
+                                tint = colors.accentPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Storage",
+                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary
+                            )
+                        }
+                    }
+
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Search,
+                        contentDescription = "Search downloads",
+                        selected = isSearchVisible,
+                        onClick = { isSearchVisible = !isSearchVisible }
+                    )
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Settings,
+                        contentDescription = "Settings",
+                        onClick = onSettingsClick
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.base, vertical = spacing.xs),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = summaryLine,
+                        style = typography.metaText,
+                        color = colors.textSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.surfacePrimary,
+                            border = BorderStroke(spacing.hairline, colors.borderSubtle),
+                            modifier = Modifier
+                                .heightIn(min = spacing.minTouchTarget)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { showStorageSheet = true }
+                                .testTag("downloads_storage_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(LaterboxIcons.Folder),
+                                    contentDescription = "Open storage usage",
+                                    tint = colors.accentPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Storage",
+                                    style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textPrimary
+                                )
+                            }
+                        }
+                        LaterboxIconButton(
+                            iconRes = LaterboxIcons.Search,
+                            contentDescription = "Search downloads",
+                            selected = isSearchVisible,
+                            onClick = { isSearchVisible = !isSearchVisible }
                         )
                     }
                 }
-
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.Search,
-                    contentDescription = "Search downloads",
-                    selected = isSearchVisible,
-                    onClick = { isSearchVisible = !isSearchVisible }
-                )
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.Settings,
-                    contentDescription = "Settings",
-                    onClick = onSettingsClick
-                )
             }
 
             // Expandable Search Bar
@@ -665,7 +725,7 @@ internal fun DownloadsScreenContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("downloads_unified_list"),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomChromePadding),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // 1. Active Queue Section on top

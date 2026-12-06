@@ -236,6 +236,7 @@ fun MovieDetailScreen(
     onToggleRelatedCollectionMembership: (MovieTitleSummary, Long) -> Unit = { _, _ -> },
     onCreateAndAddRelatedToCollection: (MovieTitleSummary, String) -> Unit = { _, _ -> },
     onScheduleRelatedViewingReminder: (MovieTitleSummary, Long, String?) -> Unit = { _, _, _ -> },
+    onAskAssistant: ((com.laterbox.app.ai.AssistantContextPayload) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -627,7 +628,9 @@ fun MovieDetailScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("movie_detail_list"),
-                    contentPadding = PaddingValues(bottom = 36.dp),
+                    contentPadding = PaddingValues(
+                        bottom = maxOf(36.dp, LaterboxTheme.bottomChromePadding + 16.dp)
+                    ),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     // Top Hero Backdrop & Poster Header (with inline Trailer Player crossfade)
@@ -707,10 +710,16 @@ fun MovieDetailScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.50f)) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Black.copy(alpha = 0.50f),
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
                                                 IconButton(
                                                     onClick = onBackClick,
-                                                    modifier = Modifier.testTag("detail_back_button")
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .testTag("detail_back_button")
                                                 ) {
                                                     Icon(
                                                         painter = painterResource(LaterboxIcons.ArrowLeft),
@@ -723,10 +732,40 @@ fun MovieDetailScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.50f)) {
+                                                if (onAskAssistant != null) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = Color.Black.copy(alpha = 0.50f),
+                                                        modifier = Modifier.size(48.dp)
+                                                    ) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                onAskAssistant(
+                                                                    com.laterbox.app.ai.AssistantContextPayload.forMovieDetail(details)
+                                                                )
+                                                            },
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .testTag("detail_ask_assistant_button")
+                                                        ) {
+                                                            Icon(
+                                                                painter = painterResource(LaterboxIcons.Sparkles),
+                                                                contentDescription = "Ask Assistant about ${summary.title}",
+                                                                tint = Color.White
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.50f),
+                                                    modifier = Modifier.size(48.dp)
+                                                ) {
                                                     IconButton(
                                                         onClick = onToggleWatchlist,
-                                                        modifier = Modifier.testTag("detail_watchlist_button")
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .testTag("detail_watchlist_button")
                                                     ) {
                                                         Icon(
                                                             painter = painterResource(
@@ -738,10 +777,16 @@ fun MovieDetailScreen(
                                                     }
                                                 }
                                                 Box {
-                                                    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.50f)) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = Color.Black.copy(alpha = 0.50f),
+                                                        modifier = Modifier.size(48.dp)
+                                                    ) {
                                                         IconButton(
                                                             onClick = { showMoreActionsMenu = true },
-                                                            modifier = Modifier.testTag("detail_more_actions_button")
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .testTag("detail_more_actions_button")
                                                         ) {
                                                             Icon(
                                                                 painter = painterResource(LaterboxIcons.MoreVertical),
