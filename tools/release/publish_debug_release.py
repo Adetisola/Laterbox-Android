@@ -176,9 +176,10 @@ def publish_staging_release(
     upload_files = list(ABI_APK_MAP.values()) + ["debug-manifest.json", "checksums.sha256"]
     if (artifacts_dir / "delta-manifest.json").is_file():
         upload_files.append("delta-manifest.json")
-    for bsdiff_file in sorted(artifacts_dir.glob("*.bsdiff")):
-        if bsdiff_file.name not in upload_files:
-            upload_files.append(bsdiff_file.name)
+    for patch_pattern in ("*.patch", "*.bsdiff"):
+        for patch_file in sorted(artifacts_dir.glob(patch_pattern)):
+            if patch_file.name not in upload_files:
+                upload_files.append(patch_file.name)
     for filename in upload_files:
         file_path = artifacts_dir / filename
         content_type = (
