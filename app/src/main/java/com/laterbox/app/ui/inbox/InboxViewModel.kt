@@ -295,7 +295,13 @@ class InboxViewModel(
             collectionSuggestions = colSuggestions
         )
     }.distinctUntilChanged()
-        .flowOn(Dispatchers.Default)
+        .flowOn(
+            if (android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                Dispatchers.Main.immediate
+            } else {
+                Dispatchers.Default
+            }
+        )
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),

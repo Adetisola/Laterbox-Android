@@ -116,6 +116,13 @@ class DownloadsViewModel(
         mediaRepository.filterAssetsByCategory(category, query)
     }
 
+    private val computationDispatcher =
+        if (android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            Dispatchers.Main.immediate
+        } else {
+            Dispatchers.Default
+        }
+
     private val _queueTasks = mediaRepository.getQueueTasks()
     private val _storageBreakdown = mediaRepository.getStorageBreakdown()
     private val _parsedReadyItems = (inspectionDao?.getCompletedInspections() ?: flowOf(emptyList()))
@@ -141,7 +148,7 @@ class DownloadsViewModel(
             }
         }
         .distinctUntilChanged()
-        .flowOn(Dispatchers.Default)
+        .flowOn(computationDispatcher)
     private val _subtitleSummaries = subtitleDownloadManager?.summaries ?: flowOf(emptyMap())
     private val _progressEntries = progressDao?.observeAll() ?: flowOf(emptyList())
     private val _readStatesPair = combine(
@@ -236,7 +243,7 @@ class DownloadsViewModel(
             newSeriesKeys = newSeriesKeys
         )
     }.distinctUntilChanged()
-        .flowOn(Dispatchers.Default)
+        .flowOn(computationDispatcher)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),

@@ -3343,6 +3343,7 @@ private fun PlayerScrubHudSlot(
     )
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun PlayerAmbientBackdrop(
     playerView: androidx.media3.ui.PlayerView?,
