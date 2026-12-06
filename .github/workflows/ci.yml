@@ -45,13 +45,19 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Android Lint
-        run: ./gradlew lintPublicDebug lintInternalDebug
+        run: |
+          ./gradlew lintPublicDebug --no-parallel --max-workers=1
+          ./gradlew lintInternalDebug --no-parallel --max-workers=1
 
       - name: Run Unit Tests
-        run: ./gradlew testPublicDebugUnitTest testInternalDebugUnitTest --info --stacktrace
+        run: |
+          ./gradlew testPublicDebugUnitTest --no-parallel --max-workers=1 --info --stacktrace
+          ./gradlew testInternalDebugUnitTest --no-parallel --max-workers=1 --info --stacktrace
 
       - name: Build Debug APKs
-        run: ./gradlew assemblePublicDebug assembleInternalDebug
+        run: |
+          ./gradlew assemblePublicDebug --no-parallel --max-workers=1
+          ./gradlew assembleInternalDebug --no-parallel --max-workers=1
 
       - name: Upload Test Reports
         if: always()
