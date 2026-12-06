@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -82,11 +83,16 @@ class SubtitleDownloadManager(
     )
 
     private val fileLock = Any()
+    private val initScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
     private val _summaries = MutableStateFlow<Map<String, AssetSubtitleSummary>>(emptyMap())
     val summaries: StateFlow<Map<String, AssetSubtitleSummary>> = _summaries.asStateFlow()
 
     init {
-        refreshSummaries()
+        initScope.launch {
+            runCatching { refreshSummaries() }
+        }
     }
 
     fun refreshSummaries() {

@@ -17,6 +17,7 @@ import com.laterbox.app.reminders.smart.MorningEveningConfig
 import com.laterbox.app.reminders.smart.SmartReminderSettings
 import com.laterbox.app.reminders.smart.WeekendConfig
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -472,7 +473,14 @@ class UserPreferencesRepository(
         val EI_INSTALL_ID = stringPreferencesKey("ei_install_id")
     }
 
+    @Volatile
+    private var cachedParsedPreferences: Pair<Preferences, UserPreferences>? = null
+
     val userPreferencesFlow: Flow<UserPreferences> = dataStore.data.map { preferences ->
+        val cached = cachedParsedPreferences
+        if (cached != null && cached.first == preferences) {
+            return@map cached.second
+        }
         val themeModeStr = preferences[PreferencesKeys.THEME_MODE] ?: ThemeMode.SYSTEM.name
         val themeMode = try {
             ThemeMode.valueOf(themeModeStr)
@@ -761,8 +769,10 @@ class UserPreferencesRepository(
             accountEmail = preferences[PreferencesKeys.ACCOUNT_EMAIL] ?: "",
             lastEiSyncAtMs = preferences[PreferencesKeys.LAST_EI_SYNC_AT_MS] ?: 0L,
             installId = preferences[PreferencesKeys.EI_INSTALL_ID] ?: ""
-        )
-    }
+        ).also { parsed ->
+            cachedParsedPreferences = preferences to parsed
+        }
+    }.distinctUntilChanged()
 
     val userPreferences: Flow<UserPreferences>
         get() = userPreferencesFlow

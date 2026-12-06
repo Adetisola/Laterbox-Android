@@ -324,7 +324,8 @@ class MoviesRepositoryImpl(
         val cacheKey: String,
         val updatedAtMs: Long,
         val isOfflineCached: Boolean,
-        val feed: MoviesHomeFeed
+        val feed: MoviesHomeFeed,
+        val expiresAtMs: Long = 0L
     )
 
     @Volatile
@@ -593,6 +594,16 @@ class MoviesRepositoryImpl(
         }
 
         val mbCacheKey = buildMovieBoxHomeCacheKey(mb.activeBaseUrl())
+        if (!forceRefresh && _movieBoxAvailability.value.status != MovieBoxAvailabilityStatus.UNAVAILABLE) {
+            val fastMemHit = memoryHomeFeedCache?.takeIf {
+                it.cacheKey == mbCacheKey && !it.isOfflineCached && it.expiresAtMs > currentMs
+            }?.feed
+            if (fastMemHit != null) {
+                markMovieBoxAvailable()
+                return@withContext Result.success(fastMemHit)
+            }
+        }
+
         val mbCachedEntry = moviesDao.getCacheEntry(mbCacheKey)
 
         if (!forceRefresh &&
@@ -612,7 +623,8 @@ class MoviesRepositoryImpl(
                     cacheKey = mbCacheKey,
                     updatedAtMs = mbCachedEntry.updatedAt,
                     isOfflineCached = false,
-                    feed = registered
+                    feed = registered,
+                    expiresAtMs = mbCachedEntry.expiresAt
                 )
                 markMovieBoxAvailable()
                 return@withContext Result.success(registered)
@@ -631,20 +643,22 @@ class MoviesRepositoryImpl(
             val encodedJson = withContext(defaultDispatcher) {
                 MoviesCacheJsonCodec.encodeHomeFeed(enrichedFeed)
             }
+            val expiresAt = currentMs + CACHE_TTL_MS
             moviesDao.upsertCacheEntry(
                 MovieCacheEntryEntity(
                     cacheKey = mbCacheKey,
                     providerId = MovieBoxProvider.PROVIDER_ID,
                     payloadJson = encodedJson,
                     updatedAt = currentMs,
-                    expiresAt = currentMs + CACHE_TTL_MS
+                    expiresAt = expiresAt
                 )
             )
             memoryHomeFeedCache = MemoryHomeFeedEntry(
                 cacheKey = mbCacheKey,
                 updatedAtMs = currentMs,
                 isOfflineCached = false,
-                feed = enrichedFeed
+                feed = enrichedFeed,
+                expiresAtMs = expiresAt
             )
             moviesDao.pruneExpiredCache(currentMs - STALE_RETENTION_MS)
             markMovieBoxAvailable()
@@ -4114,6 +4128,24 @@ class MoviesRepositoryImpl(
     }
 
     private suspend fun registerFeedCanonical(feed: MoviesHomeFeed): MoviesHomeFeed {
+        // Batch all uncached summaries across banners + every section into a single Room scan/write transaction
+        // instead of repeating full-table scans once per section.
+        val allItems = buildList(feed.featuredBanners.size + feed.sections.sumOf { it.items.size }) {
+            addAll(feed.featuredBanners)
+            feed.sections.forEach { addAll(it.items) }
+        }
+        if (allItems.isNotEmpty()) {
+            cacheSummaries(allItems)
+            val uncached = allItems.filter { item ->
+                item.id.isNotBlank() &&
+                    item.providerId.isNotBlank() &&
+                    registeredCanonicalCache[item.compositeId] == null
+            }
+            if (uncached.isNotEmpty()) {
+                val resolvedBatch = mediaResolver.resolveOrRegisterBatch(uncached)
+                cacheSummaries(resolvedBatch)
+            }
+        }
         val registeredBanners = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
             registerSummariesCanonical(feed.featuredBanners)
         )

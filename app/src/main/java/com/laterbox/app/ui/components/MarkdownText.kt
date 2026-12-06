@@ -102,11 +102,13 @@ private val COMMONMARK_PARSER: Parser = Parser.builder()
     .extensions(MARKDOWN_EXTENSIONS)
     .build()
 
+private val TRIPLE_BACKTICK_REGEX = Regex("```")
+
 internal fun normalizeStreamingMarkdown(markdown: String, isStreaming: Boolean): String {
     if (!isStreaming || markdown.isEmpty()) return markdown
     var normalized = markdown
     // Close an unclosed triple-backtick code fence while streaming so code blocks don't flicker as raw paragraphs
-    val fenceCount = Regex("```").findAll(normalized).count()
+    val fenceCount = TRIPLE_BACKTICK_REGEX.findAll(normalized).count()
     if (fenceCount % 2 == 1) {
         normalized += "\n```"
     }

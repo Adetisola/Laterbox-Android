@@ -10,10 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.laterbox.app.data.preferences.SubtitleStyleConfig
 import com.laterbox.app.media.domain.model.MediaAsset
 import com.laterbox.app.media.ui.downloads.DownloadLibraryEntry
@@ -31,10 +32,11 @@ import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.LaterboxPrimaryTopBar
 import com.laterbox.app.ui.components.LaterboxSegmentedControl
 import com.laterbox.app.ui.theme.LaterboxTheme
-import com.laterbox.app.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 
 enum class WatchTabSegment(val label: String) {
     DISCOVER("Discover"),
@@ -123,19 +125,24 @@ fun WatchContainerScreen(
 ) {
     val colors = LaterboxTheme.colors
     val spacing = LaterboxTheme.spacing
-    val reducedMotion = rememberReducedMotion()
-    val downloadsUiState by downloadsViewModel.uiState.collectAsState()
+    val savedDownloadsCountFlow = remember(downloadsViewModel) {
+        downloadsViewModel.uiState
+            .map { it.assets.size }
+            .distinctUntilChanged()
+    }
+    val savedDownloadsCount by savedDownloadsCountFlow.collectAsStateWithLifecycle(
+        initialValue = downloadsViewModel.uiState.value.assets.size
+    )
 
     val subtitle = when (selectedSegment) {
         WatchTabSegment.DISCOVER -> {
             if (moviesUiState.useSampleFixturesOnly) "Offline sample cinema" else "Discover & stream"
         }
         WatchTabSegment.DOWNLOADS -> {
-            val savedCount = downloadsUiState.assets.size
             if (activeDownloadsCount > 0) {
-                "$activeDownloadsCount active · $savedCount offline"
+                "$activeDownloadsCount active · $savedDownloadsCount offline"
             } else {
-                "$savedCount downloaded offline"
+                "$savedDownloadsCount downloaded offline"
             }
         }
         WatchTabSegment.WATCHLIST -> {
@@ -149,11 +156,16 @@ fun WatchContainerScreen(
     } else {
         WatchTabSegment.DOWNLOADS.label
     }
-    val segmentOptions = listOf(
-        WatchTabSegment.DISCOVER.label,
-        downloadsLabel,
-        WatchTabSegment.WATCHLIST.label
-    )
+    val segmentOptions = remember(downloadsLabel) {
+        listOf(
+            WatchTabSegment.DISCOVER.label,
+            downloadsLabel,
+            WatchTabSegment.WATCHLIST.label
+        )
+    }
+    val watchlistCollections = remember(moviesUiState.collectionsWithCounts) {
+        moviesUiState.collections
+    }
 
     Column(
         modifier = modifier
@@ -199,120 +211,110 @@ fun WatchContainerScreen(
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val renderSegment: @Composable (WatchTabSegment) -> Unit = { segment ->
-                when (segment) {
-                    WatchTabSegment.DISCOVER -> {
-                        MoviesScreen(
-                            uiState = moviesUiState,
-                            onRefresh = onRefreshMovies,
-                            onOpenCatalogue = onOpenCatalogue,
-                            onOpenCatalogueWithSort = onOpenCatalogueWithSort,
-                            onOpenDetail = onOpenDetail,
-                            onOpenPlayer = onOpenPlayer,
-                            onToggleWatchlist = onToggleWatchlist,
-                            onToggleSampleFixtures = onToggleSampleFixtures,
-                            onSaveMovieBoxBaseUrl = onSaveMovieBoxBaseUrl,
-                            onSearchQueryChange = onSearchQueryChange,
-                            onSearchFocusChange = onSearchFocusChange,
-                            onSubmitSearch = onSubmitSearch,
-                            onClearSearch = onClearSearch,
-                            onClearSearchHistory = onClearSearchHistory,
-                            onSelectKind = onSelectKind,
-                            onSelectGenre = onSelectGenre,
-                            onSelectCountry = onSelectCountry,
-                            onSelectShortcut = onSelectShortcut,
-                            onSelectSort = onSelectSort,
-                            onResetFilters = onResetFilters,
-                            onLoadMoreFiltered = onLoadMoreFiltered,
-                            onSelectLanguage = onSelectLanguage,
-                            onSelectYear = onSelectYear,
-                            onSelectRuntimeBucket = onSelectRuntimeBucket,
-                            onRerollSurprise = onRerollSurprise,
-                            onMarkWatched = onMarkWatched,
-                            onMarkUnwatched = onMarkUnwatched,
-                            onHideTitle = onHideTitle,
-                            onAddToCollection = onAddToCollection,
-                            onCreateAndAddToCollection = onCreateAndAddToCollection,
-                            observeMemberCollectionIds = observeMemberCollectionIds,
-                            onToggleCollectionMembership = onToggleCollectionMembership,
-                            onRestartContinueWatching = onRestartContinueWatching,
-                            onRemoveContinueWatching = onRemoveContinueWatching,
-                            onMarkContinueWatchingWatched = onMarkContinueWatchingWatched,
-                            onRemoveRecentlyViewed = onRemoveRecentlyViewed,
-                            onOpenCollection = onOpenCollection,
-                            onOpenWatchlist = { onSelectSegment(WatchTabSegment.WATCHLIST) },
-                            onClearActionFeedback = onClearActionFeedback,
-                            onSettingsClick = onSettingsClick,
-                            onMenuClick = null,
-                            showHeader = false,
-                            remoteConfig = remoteConfig,
-                            recommendationsEnabled = recommendationsEnabled,
-                            dismissedAnnouncementIds = dismissedAnnouncementIds,
-                            onRemoteAction = onRemoteAction,
-                            onDismissRemoteAnnouncement = onDismissRemoteAnnouncement,
-                            onRecordCardExposure = onRecordCardExposure,
-                            onRecordRecommendationClick = onRecordRecommendationClick,
-                            onSetTitleReaction = onSetTitleReaction,
-                            onSetHistoryTitleReaction = onSetHistoryTitleReaction,
-                            onDismissCloudPersonalizationBanner = onDismissCloudPersonalizationBanner,
-                            onOpenPersonalizationPrivacySettings = onOpenPersonalizationPrivacySettings,
-                            onOptOutCloudPersonalization = onOptOutCloudPersonalization,
-                            continueWatchingStateFlow = continueWatchingStateFlow,
-                            heroCarouselStateFlow = heroCarouselStateFlow,
-                            catalogueRowsStateFlow = catalogueRowsStateFlow,
-                            homeListState = moviesHomeListState,
-                            filteredListState = moviesFilteredListState,
-                            scrollToTopSignal = moviesScrollToTopSignal
-                        )
-                    }
-                    WatchTabSegment.DOWNLOADS -> {
-                        DownloadsScreen(
-                            viewModel = downloadsViewModel,
-                            onSettingsClick = onSettingsClick,
-                            onOpenLinkDetail = onOpenLinkDetail,
-                            onMenuClick = null,
-                            onOpenVideoAsset = onOpenVideoAsset,
-                            onOpenSeries = onOpenSeries,
-                            onOpenTitleDetails = onOpenDetail,
-                            playbackPreferences = playbackPreferences,
-                            onSubtitleStyleChange = onSubtitleStyleChange,
-                            listState = downloadsListState,
-                            scrollToTopSignal = downloadsScrollToTopSignal,
-                            showHeader = false
-                        )
-                    }
-                    WatchTabSegment.WATCHLIST -> {
-                        MoviesWatchlistScreen(
-                            watchlist = moviesUiState.watchlist,
-                            offlineMatches = moviesUiState.offlineMatches,
-                            collections = moviesUiState.collections,
-                            isLoading = moviesUiState.isLoading,
-                            onBackClick = { onSelectSegment(WatchTabSegment.DISCOVER) },
-                            onExploreClick = { onSelectSegment(WatchTabSegment.DISCOVER) },
-                            onOpenDetail = onOpenDetail,
-                            onToggleWatchlist = onToggleWatchlist,
-                            onMarkWatched = onMarkWatched,
-                            onMarkUnwatched = onMarkUnwatched,
-                            completedTitleIds = moviesUiState.completedTitleIds,
-                            onHideTitle = onHideTitle,
-                            onAddToCollection = onAddToCollection,
-                            onCreateAndAddToCollection = onCreateAndAddToCollection,
-                            observeMemberCollectionIds = observeMemberCollectionIds,
-                            onToggleCollectionMembership = onToggleCollectionMembership,
-                            titleReactions = moviesUiState.titleReactions,
-                            onSetTitleReaction = onSetTitleReaction,
-                            showHeader = false,
-                            onOpenViewingHistory = onOpenViewingHistory
-                        )
-                    }
+            when (selectedSegment) {
+                WatchTabSegment.DISCOVER -> {
+                    MoviesScreen(
+                        uiState = moviesUiState,
+                        onRefresh = onRefreshMovies,
+                        onOpenCatalogue = onOpenCatalogue,
+                        onOpenCatalogueWithSort = onOpenCatalogueWithSort,
+                        onOpenDetail = onOpenDetail,
+                        onOpenPlayer = onOpenPlayer,
+                        onToggleWatchlist = onToggleWatchlist,
+                        onToggleSampleFixtures = onToggleSampleFixtures,
+                        onSaveMovieBoxBaseUrl = onSaveMovieBoxBaseUrl,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onSearchFocusChange = onSearchFocusChange,
+                        onSubmitSearch = onSubmitSearch,
+                        onClearSearch = onClearSearch,
+                        onClearSearchHistory = onClearSearchHistory,
+                        onSelectKind = onSelectKind,
+                        onSelectGenre = onSelectGenre,
+                        onSelectCountry = onSelectCountry,
+                        onSelectShortcut = onSelectShortcut,
+                        onSelectSort = onSelectSort,
+                        onResetFilters = onResetFilters,
+                        onLoadMoreFiltered = onLoadMoreFiltered,
+                        onSelectLanguage = onSelectLanguage,
+                        onSelectYear = onSelectYear,
+                        onSelectRuntimeBucket = onSelectRuntimeBucket,
+                        onRerollSurprise = onRerollSurprise,
+                        onMarkWatched = onMarkWatched,
+                        onMarkUnwatched = onMarkUnwatched,
+                        onHideTitle = onHideTitle,
+                        onAddToCollection = onAddToCollection,
+                        onCreateAndAddToCollection = onCreateAndAddToCollection,
+                        observeMemberCollectionIds = observeMemberCollectionIds,
+                        onToggleCollectionMembership = onToggleCollectionMembership,
+                        onRestartContinueWatching = onRestartContinueWatching,
+                        onRemoveContinueWatching = onRemoveContinueWatching,
+                        onMarkContinueWatchingWatched = onMarkContinueWatchingWatched,
+                        onRemoveRecentlyViewed = onRemoveRecentlyViewed,
+                        onOpenCollection = onOpenCollection,
+                        onOpenWatchlist = { onSelectSegment(WatchTabSegment.WATCHLIST) },
+                        onClearActionFeedback = onClearActionFeedback,
+                        onSettingsClick = onSettingsClick,
+                        onMenuClick = null,
+                        showHeader = false,
+                        remoteConfig = remoteConfig,
+                        recommendationsEnabled = recommendationsEnabled,
+                        dismissedAnnouncementIds = dismissedAnnouncementIds,
+                        onRemoteAction = onRemoteAction,
+                        onDismissRemoteAnnouncement = onDismissRemoteAnnouncement,
+                        onRecordCardExposure = onRecordCardExposure,
+                        onRecordRecommendationClick = onRecordRecommendationClick,
+                        onSetTitleReaction = onSetTitleReaction,
+                        onSetHistoryTitleReaction = onSetHistoryTitleReaction,
+                        onDismissCloudPersonalizationBanner = onDismissCloudPersonalizationBanner,
+                        onOpenPersonalizationPrivacySettings = onOpenPersonalizationPrivacySettings,
+                        onOptOutCloudPersonalization = onOptOutCloudPersonalization,
+                        continueWatchingStateFlow = continueWatchingStateFlow,
+                        heroCarouselStateFlow = heroCarouselStateFlow,
+                        catalogueRowsStateFlow = catalogueRowsStateFlow,
+                        homeListState = moviesHomeListState,
+                        filteredListState = moviesFilteredListState,
+                        scrollToTopSignal = moviesScrollToTopSignal
+                    )
                 }
-            }
-
-            if (reducedMotion) {
-                renderSegment(selectedSegment)
-            } else {
-                Crossfade(targetState = selectedSegment, label = "watch_segment_crossfade") { seg ->
-                    renderSegment(seg)
+                WatchTabSegment.DOWNLOADS -> {
+                    DownloadsScreen(
+                        viewModel = downloadsViewModel,
+                        onSettingsClick = onSettingsClick,
+                        onOpenLinkDetail = onOpenLinkDetail,
+                        onMenuClick = null,
+                        onOpenVideoAsset = onOpenVideoAsset,
+                        onOpenSeries = onOpenSeries,
+                        onOpenTitleDetails = onOpenDetail,
+                        playbackPreferences = playbackPreferences,
+                        onSubtitleStyleChange = onSubtitleStyleChange,
+                        listState = downloadsListState,
+                        scrollToTopSignal = downloadsScrollToTopSignal,
+                        showHeader = false
+                    )
+                }
+                WatchTabSegment.WATCHLIST -> {
+                    MoviesWatchlistScreen(
+                        watchlist = moviesUiState.watchlist,
+                        offlineMatches = moviesUiState.offlineMatches,
+                        collections = watchlistCollections,
+                        isLoading = moviesUiState.isLoading,
+                        onBackClick = { onSelectSegment(WatchTabSegment.DISCOVER) },
+                        onExploreClick = { onSelectSegment(WatchTabSegment.DISCOVER) },
+                        onOpenDetail = onOpenDetail,
+                        onToggleWatchlist = onToggleWatchlist,
+                        onMarkWatched = onMarkWatched,
+                        onMarkUnwatched = onMarkUnwatched,
+                        completedTitleIds = moviesUiState.completedTitleIds,
+                        onHideTitle = onHideTitle,
+                        onAddToCollection = onAddToCollection,
+                        onCreateAndAddToCollection = onCreateAndAddToCollection,
+                        observeMemberCollectionIds = observeMemberCollectionIds,
+                        onToggleCollectionMembership = onToggleCollectionMembership,
+                        titleReactions = moviesUiState.titleReactions,
+                        onSetTitleReaction = onSetTitleReaction,
+                        showHeader = false,
+                        onOpenViewingHistory = onOpenViewingHistory
+                    )
                 }
             }
         }

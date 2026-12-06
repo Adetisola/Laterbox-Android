@@ -11,13 +11,17 @@ import com.laterbox.app.media.domain.model.InspectionResult
 import com.laterbox.app.media.domain.model.MediaAsset
 import com.laterbox.app.media.domain.model.MediaType
 import com.laterbox.app.media.domain.repository.MediaRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -114,7 +118,30 @@ class DownloadsViewModel(
 
     private val _queueTasks = mediaRepository.getQueueTasks()
     private val _storageBreakdown = mediaRepository.getStorageBreakdown()
-    private val _completedInspections = inspectionDao?.getCompletedInspections() ?: flowOf(emptyList())
+    private val _parsedReadyItems = (inspectionDao?.getCompletedInspections() ?: flowOf(emptyList()))
+        .map { inspections ->
+            inspections.mapNotNull { entity ->
+                val result = entity.resultJson?.let { json ->
+                    try {
+                        InspectionResultJsonAdapter.fromJson(json)
+                    } catch (_: Exception) { null }
+                }
+                if (result is InspectionResult.Available && result.candidates.isNotEmpty()) {
+                    val nonThumbCandidates = result.candidates.filter { !it.isThumbnail }
+                    val thumb = result.thumbnailUrl ?: result.candidates.firstOrNull { it.isThumbnail }?.source?.let { (it as? AcquisitionSource.DirectHttp)?.url }
+                    ReadyToDownloadItem(
+                        savedLinkId = entity.savedLinkId,
+                        title = result.title ?: entity.url,
+                        url = entity.url,
+                        thumbnailUrl = thumb,
+                        candidateCount = if (nonThumbCandidates.isNotEmpty()) nonThumbCandidates.size else result.candidates.size,
+                        mediaType = nonThumbCandidates.firstOrNull()?.mediaType ?: MediaType.VIDEO
+                    )
+                } else null
+            }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
     private val _subtitleSummaries = subtitleDownloadManager?.summaries ?: flowOf(emptyMap())
     private val _progressEntries = progressDao?.observeAll() ?: flowOf(emptyList())
     private val _readStatesPair = combine(
@@ -127,7 +154,7 @@ class DownloadsViewModel(
         _assets,
         _queueTasks,
         _storageBreakdown,
-        _completedInspections,
+        _parsedReadyItems,
         _subtitleSummaries,
         _retryingSubtitleAssetIds,
         _progressEntries,
@@ -142,7 +169,7 @@ class DownloadsViewModel(
         @Suppress("UNCHECKED_CAST")
         val storage = args[3] as Map<MediaType, Long>
         @Suppress("UNCHECKED_CAST")
-        val inspections = args[4] as List<com.laterbox.app.media.data.db.entity.MediaInspectionEntity>
+        val parsedReadyItems = args[4] as List<ReadyToDownloadItem>
         @Suppress("UNCHECKED_CAST")
         val subtitleSummaries = args[5] as Map<String, com.laterbox.app.movies.data.download.AssetSubtitleSummary>
         @Suppress("UNCHECKED_CAST")
@@ -177,25 +204,7 @@ class DownloadsViewModel(
         }.toMap()
 
         val downloadedLinkIds = assets.mapNotNull { it.savedLinkId }.toSet()
-        val readyItems = inspections.mapNotNull { entity ->
-            val result = entity.resultJson?.let { json ->
-                try {
-                    InspectionResultJsonAdapter.fromJson(json)
-                } catch (_: Exception) { null }
-            }
-            if (result is InspectionResult.Available && result.candidates.isNotEmpty()) {
-                val nonThumbCandidates = result.candidates.filter { !it.isThumbnail }
-                val thumb = result.thumbnailUrl ?: result.candidates.firstOrNull { it.isThumbnail }?.source?.let { (it as? AcquisitionSource.DirectHttp)?.url }
-                ReadyToDownloadItem(
-                    savedLinkId = entity.savedLinkId,
-                    title = result.title ?: entity.url,
-                    url = entity.url,
-                    thumbnailUrl = thumb,
-                    candidateCount = if (nonThumbCandidates.isNotEmpty()) nonThumbCandidates.size else result.candidates.size,
-                    mediaType = nonThumbCandidates.firstOrNull()?.mediaType ?: MediaType.VIDEO
-                )
-            } else null
-        }.filter { !downloadedLinkIds.contains(it.savedLinkId) }
+        val readyItems = parsedReadyItems.filter { !downloadedLinkIds.contains(it.savedLinkId) }
 
         val mappedLegacyType = when (selections.selectedCategory) {
             DownloadsFilterCategory.ALL -> null
@@ -226,11 +235,13 @@ class DownloadsViewModel(
             newEpisodeKeys = newEpisodeKeys,
             newSeriesKeys = newSeriesKeys
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = DownloadsUiState()
-    )
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = DownloadsUiState()
+        )
 
     fun onTabSelected(tab: DownloadsTab) {
         _selectedTab.value = tab

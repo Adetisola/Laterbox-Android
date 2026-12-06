@@ -1523,6 +1523,7 @@ abstract class LaterboxDatabase : RoomDatabase() {
                         MIGRATION_26_27,
                         MIGRATION_27_28
                     )
+                    .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }
             }

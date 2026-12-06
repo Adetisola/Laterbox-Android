@@ -340,7 +340,8 @@ fun HomeScreen(
                                 ) {
                                     items(
                                         items = uiState.continueWatching,
-                                        key = { "continue_${it.stableMediaKey}" }
+                                        key = { "continue_${it.stableMediaKey}" },
+                                        contentType = { "home_continue_card" }
                                     ) { item ->
                                         ContinueWatchingHomeCard(
                                             item = item,
@@ -419,7 +420,8 @@ fun HomeScreen(
                                 ) {
                                     items(
                                         items = uiState.collections,
-                                        key = { "col_pill_${it.id}" }
+                                        key = { "col_pill_${it.id}" },
+                                        contentType = { "home_collection_pill" }
                                     ) { collection ->
                                         Surface(
                                             onClick = { onOpenCollection(collection) },
@@ -456,7 +458,8 @@ fun HomeScreen(
                                 ) {
                                     items(
                                         items = uiState.watchPicks,
-                                        key = { "pick_${it.stableMediaKey}" }
+                                        key = { "pick_${it.stableMediaKey}" },
+                                        contentType = { "home_watch_pick_card" }
                                     ) { title ->
                                         HomeWatchPickCard(
                                             item = title,
@@ -530,8 +533,11 @@ private fun ContinueWatchingHomeCard(
         imageUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(false)
                 .size(480, 270)
+                .precision(coil.size.Precision.INEXACT)
+                .diskCacheKey(it)
+                .memoryCacheKey("${it}_480x270")
                 .build()
         }
     }
@@ -717,8 +723,11 @@ private fun HomeWatchPickCard(
         posterUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(false)
                 .size(240, 360)
+                .precision(coil.size.Precision.INEXACT)
+                .diskCacheKey(it)
+                .memoryCacheKey("${it}_240x360")
                 .build()
         }
     }

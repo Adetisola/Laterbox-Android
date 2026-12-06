@@ -394,10 +394,21 @@ fun LocalVideoPlayerScreen(
             ?: resolvedFile.name.takeIf { it.isNotBlank() }
             ?: "Saved Video"
     }
-    val resolvedSubtitles = remember(asset.id, offlineSubtitles) {
-        offlineSubtitles
-            ?: com.laterbox.app.movies.data.download.SubtitleDownloadManager(context.applicationContext)
-                .getOfflineSubtitleTracks(asset.id)
+    var resolvedSubtitles by remember(asset.id, offlineSubtitles) {
+        mutableStateOf(offlineSubtitles ?: emptyList())
+    }
+    LaunchedEffect(asset.id, offlineSubtitles) {
+        if (offlineSubtitles != null) {
+            resolvedSubtitles = offlineSubtitles
+        } else {
+            val manager = (context.applicationContext as? com.laterbox.app.LaterboxApplication)
+                ?.container
+                ?.subtitleDownloadManager
+            resolvedSubtitles = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                (manager ?: com.laterbox.app.movies.data.download.SubtitleDownloadManager(context.applicationContext))
+                    .getOfflineSubtitleTracks(asset.id)
+            }
+        }
     }
     var selectedSubtitle by remember(asset.id, resolvedSubtitles) {
         mutableStateOf(
@@ -1548,48 +1559,15 @@ private fun ActiveVideoPlayerContent(
                 }
             }
     ) {
-        val isLetterboxedMode = resizeMode != AspectRatioFrameLayout.RESIZE_MODE_ZOOM &&
-            resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FILL
-        val ambientColor = com.laterbox.app.movies.ui.player.PlayerAmbientSampler.rememberAmbientColor(
+        PlayerAmbientBackdrop(
             playerView = attachedPlayerView,
             player = exoPlayer,
-            isEnabled = ambientModeEnabled,
+            ambientModeEnabled = ambientModeEnabled,
             isPlaying = isPlaying,
             isBuffering = isBuffering,
             isInPip = isInPip,
             resizeMode = resizeMode
         )
-        val ambientAlpha by animateFloatAsState(
-            targetValue = if (ambientModeEnabled && !isInPip && isLetterboxedMode && ambientColor != Color.Black) 1f else 0f,
-            animationSpec = tween(durationMillis = 240),
-            label = "player_ambient_alpha"
-        )
-        if (ambientAlpha > 0.01f) {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("player_ambient_backdrop")
-            ) {
-                drawRect(color = Color.Black)
-                val maxDim = size.maxDimension.coerceAtLeast(1f)
-                drawRect(
-                    brush = Brush.radialGradient(
-                        0.0f to ambientColor.copy(
-                            alpha = com.laterbox.app.movies.ui.player.PlayerAmbientSampler.AMBIENT_CENTER_ALPHA * ambientAlpha
-                        ),
-                        0.55f to ambientColor.copy(
-                            alpha = com.laterbox.app.movies.ui.player.PlayerAmbientSampler.AMBIENT_MID_ALPHA * ambientAlpha
-                        ),
-                        0.84f to ambientColor.copy(
-                            alpha = com.laterbox.app.movies.ui.player.PlayerAmbientSampler.AMBIENT_OUTER_ALPHA * ambientAlpha
-                        ),
-                        1.0f to Color.Transparent,
-                        center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.48f),
-                        radius = maxDim * 0.72f
-                    )
-                )
-            }
-        }
         LaterboxVideoSurface(
             player = exoPlayer,
             resizeMode = resizeMode,
@@ -3364,4 +3342,59 @@ private fun PlayerScrubHudSlot(
         modifier = modifier
     )
 }
+
+@Composable
+private fun PlayerAmbientBackdrop(
+    playerView: androidx.media3.ui.PlayerView?,
+    player: ExoPlayer,
+    ambientModeEnabled: Boolean,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    isInPip: Boolean,
+    resizeMode: Int
+) {
+    val isLetterboxedMode = resizeMode != AspectRatioFrameLayout.RESIZE_MODE_ZOOM &&
+        resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FILL
+    val ambientColor = com.laterbox.app.movies.ui.player.PlayerAmbientSampler.rememberAmbientColor(
+        playerView = playerView,
+        player = player,
+        isEnabled = ambientModeEnabled,
+        isPlaying = isPlaying,
+        isBuffering = isBuffering,
+        isInPip = isInPip,
+        resizeMode = resizeMode
+    )
+    val ambientAlpha by animateFloatAsState(
+        targetValue = if (ambientModeEnabled && !isInPip && isLetterboxedMode && ambientColor != Color.Black) 1f else 0f,
+        animationSpec = tween(durationMillis = 240),
+        label = "player_ambient_alpha"
+    )
+    if (ambientAlpha > 0.01f) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("player_ambient_backdrop")
+        ) {
+            drawRect(color = Color.Black)
+            val maxDim = size.maxDimension.coerceAtLeast(1f)
+            drawRect(
+                brush = Brush.radialGradient(
+                    0.0f to ambientColor.copy(
+                        alpha = com.laterbox.app.movies.ui.player.PlayerAmbientSampler.AMBIENT_CENTER_ALPHA * ambientAlpha
+                    ),
+                    0.55f to ambientColor.copy(
+                        alpha = com.laterbox.app.movies.ui.player.PlayerAmbientSampler.AMBIENT_MID_ALPHA * ambientAlpha
+                    ),
+                    0.84f to ambientColor.copy(
+                        alpha = com.laterbox.app.movies.ui.player.PlayerAmbientSampler.AMBIENT_OUTER_ALPHA * ambientAlpha
+                    ),
+                    1.0f to Color.Transparent,
+                    center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.48f),
+                    radius = maxDim * 0.72f
+                )
+            )
+        }
+    }
+}
+
 

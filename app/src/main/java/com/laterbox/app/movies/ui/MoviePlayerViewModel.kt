@@ -7,6 +7,7 @@ import com.laterbox.app.data.preferences.UserPreferencesRepository
 import com.laterbox.app.movies.data.download.MoviesDownloadBridge
 import com.laterbox.app.movies.data.provider.MovieBoxApiException
 import com.laterbox.app.movies.domain.model.AudioDubInfo
+import com.laterbox.app.movies.domain.model.MediaDetails
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.PlaybackMarkerWindow
@@ -18,6 +19,8 @@ import com.laterbox.app.movies.domain.repository.MoviesRepository
 import com.laterbox.app.network.CdnFailureDomainResolver
 import com.laterbox.app.network.RetryAfterParser
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -375,23 +378,57 @@ class MoviePlayerViewModel(
                 }
             }
 
-            val initialDetails = moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
-            val preferredDubRef = seriesPrefs?.preferredAudioLanguage?.takeIf { it.isNotBlank() }?.let { prefLang ->
-                initialDetails?.audioDubs?.firstOrNull { dub ->
-                    !dub.referenceId.isNullOrBlank() &&
-                        dub.referenceId != titleId &&
-                        (dub.language.equals(prefLang, ignoreCase = true) ||
-                            dub.label.equals(prefLang, ignoreCase = true))
-                }?.referenceId
-            }
-            val effectiveTitleId = preferredDubRef ?: titleId
-            val details = if (preferredDubRef != null) {
-                moviesRepository.getDetails(providerId, effectiveTitleId, forceRefresh = false).getOrNull()
-                    ?: initialDetails
+            val hasPreferredDubLang = !seriesPrefs?.preferredAudioLanguage.isNullOrBlank()
+            val effectiveTitleId: String
+            val preferredDubRef: String?
+            val details: MediaDetails?
+            val result: Result<PlaybackResolution>
+
+            if (!hasPreferredDubLang) {
+                // Common fast path: fetch details and resolve stream concurrently so neither blocks the other.
+                val (loadedDetails, loadedResult) = coroutineScope {
+                    val detailsDeferred = async {
+                        moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
+                    }
+                    val playbackDeferred = async {
+                        moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
+                    }
+                    detailsDeferred.await() to playbackDeferred.await()
+                }
+                preferredDubRef = null
+                effectiveTitleId = titleId
+                details = loadedDetails
+                result = loadedResult
             } else {
-                initialDetails
+                val initialDetails = moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
+                preferredDubRef = seriesPrefs?.preferredAudioLanguage?.takeIf { it.isNotBlank() }?.let { prefLang ->
+                    initialDetails?.audioDubs?.firstOrNull { dub ->
+                        !dub.referenceId.isNullOrBlank() &&
+                            dub.referenceId != titleId &&
+                            (dub.language.equals(prefLang, ignoreCase = true) ||
+                                dub.label.equals(prefLang, ignoreCase = true))
+                    }?.referenceId
+                }
+                effectiveTitleId = preferredDubRef ?: titleId
+                if (preferredDubRef != null) {
+                    val (dubDetails, dubResult) = coroutineScope {
+                        val detailsDeferred = async {
+                            moviesRepository.getDetails(providerId, effectiveTitleId, forceRefresh = false).getOrNull()
+                                ?: initialDetails
+                        }
+                        val playbackDeferred = async {
+                            moviesRepository.resolvePlayback(providerId, effectiveTitleId, seasonNumber, episodeNumber)
+                        }
+                        detailsDeferred.await() to playbackDeferred.await()
+                    }
+                    details = dubDetails
+                    result = dubResult
+                } else {
+                    details = initialDetails
+                    result = moviesRepository.resolvePlayback(providerId, effectiveTitleId, seasonNumber, episodeNumber)
+                }
             }
-            val result = moviesRepository.resolvePlayback(providerId, effectiveTitleId, seasonNumber, episodeNumber)
+
             result.fold(
                 onSuccess = { resolution ->
                     when (resolution) {
@@ -429,54 +466,22 @@ class MoviePlayerViewModel(
                                 "S${seasonNumber} · E${episodeNumber}"
                             } else null
 
-                            val currentSeasonEpisodes = if (seasonNumber != null && episodeNumber != null) {
-                                moviesRepository.getEpisodes(
-                                    providerId = summary.providerId,
-                                    seriesId = summary.id,
-                                    seasonNumber = seasonNumber
-                                ).getOrNull().orEmpty()
-                            } else {
-                                emptyList()
-                            }
-                            val currentEpArtworkUrl = if (episodeNumber != null) {
-                                currentSeasonEpisodes
-                                    .firstOrNull { it.episodeNumber == episodeNumber }
-                                    ?.stillUrl
-                                    ?.takeIf { it.isNotBlank() }
-                            } else {
-                                null
-                            }
-
                             val nextTarget = computeNextEpisodeTarget(
                                 seasonNumber = seasonNumber,
                                 episodeNumber = episodeNumber,
                                 seasons = details?.seasons.orEmpty()
                             )
-                            val nextPreview = if (nextTarget != null) {
-                                val nextSeasonEpisodes = if (nextTarget.first == seasonNumber && currentSeasonEpisodes.isNotEmpty()) {
-                                    currentSeasonEpisodes
-                                } else {
-                                    moviesRepository.getEpisodes(
-                                        providerId = summary.providerId,
-                                        seriesId = summary.id,
-                                        seasonNumber = nextTarget.first
-                                    ).getOrNull().orEmpty()
-                                }
-                                val nextEpItem = nextSeasonEpisodes.firstOrNull { it.episodeNumber == nextTarget.second }
+                            val initialNextPreview = nextTarget?.let { (nextS, nextE) ->
                                 NextEpisodePreview(
-                                    seasonNumber = nextTarget.first,
-                                    episodeNumber = nextTarget.second,
-                                    title = nextEpItem?.title?.takeIf { it.isNotBlank() }
-                                        ?: "Episode ${nextTarget.second}",
-                                    episodeLabel = "S${nextTarget.first} · E${nextTarget.second}",
-                                    thumbnailUrl = nextEpItem?.stillUrl
-                                        ?: summary.backdropUrl
-                                        ?: summary.posterUrl
+                                    seasonNumber = nextS,
+                                    episodeNumber = nextE,
+                                    title = "Episode $nextE",
+                                    episodeLabel = "S$nextS · E$nextE",
+                                    thumbnailUrl = summary.backdropUrl ?: summary.posterUrl
                                 )
-                            } else {
-                                null
                             }
 
+                            // Emit playback state immediately so ExoPlayer begins buffering without waiting for episode stills.
                             _uiState.update {
                                 it.copy(
                                     isLoading = false,
@@ -489,8 +494,8 @@ class MoviePlayerViewModel(
                                     availableDubs = details?.audioDubs.orEmpty(),
                                     seasons = details?.seasons.orEmpty(),
                                     episodeLabel = epLabel,
-                                    episodeArtworkUrl = currentEpArtworkUrl,
-                                    nextEpisodePreview = nextPreview,
+                                    episodeArtworkUrl = null,
+                                    nextEpisodePreview = initialNextPreview,
                                     relatedTitles = details?.relatedTitles.orEmpty().take(8),
                                     preferredAudioLanguage = seriesPrefs?.preferredAudioLanguage,
                                     isPlayingOffline = defaultSource?.isOfflineLocal == true,
@@ -500,6 +505,67 @@ class MoviePlayerViewModel(
                                     fallbackDubLabel = fallbackDub,
                                     playbackNoticeMessage = fallbackDub?.let { label -> "Playing $label version" }
                                 )
+                            }
+
+                            // Enrich episode artwork & Up-Next preview in the background without stalling playback start.
+                            if ((seasonNumber != null && episodeNumber != null) || nextTarget != null) {
+                                viewModelScope.launch {
+                                    val currentSeasonEpisodes = if (seasonNumber != null && episodeNumber != null) {
+                                        runCatching {
+                                            moviesRepository.getEpisodes(
+                                                providerId = summary.providerId,
+                                                seriesId = summary.id,
+                                                seasonNumber = seasonNumber
+                                            ).getOrNull().orEmpty()
+                                        }.getOrDefault(emptyList())
+                                    } else {
+                                        emptyList()
+                                    }
+                                    val currentEpArtworkUrl = if (episodeNumber != null) {
+                                        currentSeasonEpisodes
+                                            .firstOrNull { it.episodeNumber == episodeNumber }
+                                            ?.stillUrl
+                                            ?.takeIf { it.isNotBlank() }
+                                    } else {
+                                        null
+                                    }
+                                    val enrichedNextPreview = if (nextTarget != null) {
+                                        val nextSeasonEpisodes = if (nextTarget.first == seasonNumber && currentSeasonEpisodes.isNotEmpty()) {
+                                            currentSeasonEpisodes
+                                        } else {
+                                            runCatching {
+                                                moviesRepository.getEpisodes(
+                                                    providerId = summary.providerId,
+                                                    seriesId = summary.id,
+                                                    seasonNumber = nextTarget.first
+                                                ).getOrNull().orEmpty()
+                                            }.getOrDefault(emptyList())
+                                        }
+                                        val nextEpItem = nextSeasonEpisodes.firstOrNull { it.episodeNumber == nextTarget.second }
+                                        NextEpisodePreview(
+                                            seasonNumber = nextTarget.first,
+                                            episodeNumber = nextTarget.second,
+                                            title = nextEpItem?.title?.takeIf { it.isNotBlank() }
+                                                ?: "Episode ${nextTarget.second}",
+                                            episodeLabel = "S${nextTarget.first} · E${nextTarget.second}",
+                                            thumbnailUrl = nextEpItem?.stillUrl
+                                                ?: summary.backdropUrl
+                                                ?: summary.posterUrl
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                    _uiState.update { state ->
+                                        if (state.activeTitleId == effectiveTitleId && state.episodeLabel == epLabel) {
+                                            state.copy(
+                                                episodeArtworkUrl = currentEpArtworkUrl ?: state.episodeArtworkUrl,
+                                                nextEpisodePreview = enrichedNextPreview ?: state.nextEpisodePreview
+                                            )
+                                        } else {
+                                            state
+                                        }
+                                    }
+                                }
                             }
                             if (summary != null) {
                                 viewModelScope.launch {

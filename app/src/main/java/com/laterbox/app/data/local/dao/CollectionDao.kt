@@ -17,16 +17,21 @@ interface CollectionDao {
 
     @Query("""
         SELECT c.id, c.name, c.created_at, c.updated_at,
-               (COUNT(DISTINCT l.id) + COUNT(DISTINCT m.media_key)) AS item_count
+               (
+                   (SELECT COUNT(DISTINCT l.id)
+                    FROM saved_links l
+                    WHERE l.is_archived = 0
+                      AND (l.collection_id = c.id
+                           OR EXISTS (
+                               SELECT 1 FROM link_collection_cross_ref x
+                               WHERE x.collection_id = c.id AND x.link_id = l.id
+                           )))
+                   +
+                   (SELECT COUNT(DISTINCT m.media_key)
+                    FROM media_collection_cross_ref m
+                    WHERE m.collection_id = c.id)
+               ) AS item_count
         FROM collections c
-        LEFT JOIN (
-            SELECT link_id, collection_id FROM link_collection_cross_ref
-            UNION
-            SELECT id AS link_id, collection_id FROM saved_links WHERE collection_id IS NOT NULL
-        ) xref ON c.id = xref.collection_id
-        LEFT JOIN saved_links l ON xref.link_id = l.id AND l.is_archived = 0
-        LEFT JOIN media_collection_cross_ref m ON c.id = m.collection_id
-        GROUP BY c.id
         ORDER BY c.name ASC
     """)
     fun getCollectionsWithCounts(): Flow<List<CollectionWithCountEntity>>

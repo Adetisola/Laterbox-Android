@@ -104,25 +104,28 @@ fun SavedLinkCard(
     val hasRenderableImage = hasHttpImage && !imageLoadFailed
     val isHeroMode = viewMode == InboxViewMode.HERO && hasHttpImage
 
-    val heroImageRequest = remember(imageUrl, context) {
-        imageUrl?.let {
+    val heroImageRequest = remember(imageUrl, isHeroMode, context) {
+        if (!isHeroMode) null else imageUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(false)
+                .size(720, 405)
+                .precision(coil.size.Precision.INEXACT)
                 .diskCacheKey(it)
-                .memoryCacheKey(it)
+                .memoryCacheKey("${it}_hero")
                 .build()
         }
     }
 
-    val compactImageRequest = remember(imageUrl, context) {
-        imageUrl?.let {
+    val compactImageRequest = remember(imageUrl, isHeroMode, context) {
+        if (isHeroMode) null else imageUrl?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
-                .diskCacheKey(it)
-                .memoryCacheKey(it)
+                .crossfade(false)
                 .size(144, 144)
+                .precision(coil.size.Precision.INEXACT)
+                .diskCacheKey(it)
+                .memoryCacheKey("${it}_thumb")
                 .build()
         }
     }

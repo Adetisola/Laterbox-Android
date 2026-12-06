@@ -32,6 +32,7 @@ class ResilientDns(
     )
 
     private val cache = ConcurrentHashMap<String, CachedEntry>()
+    private val inFlightDoh = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<List<InetAddress>>>()
 
     override fun lookup(hostname: String): List<InetAddress> {
         val cleanHost = hostname.trim()
@@ -47,12 +48,13 @@ class ResilientDns(
             if (isIpLiteral(cleanHost)) {
                 throw systemErr
             }
+            val lowerHost = cleanHost.lowercase()
             val now = nowMs()
-            val cached = cache[cleanHost.lowercase()]
+            val cached = cache[lowerHost]
             if (cached != null && cached.expiresAtMs > now && cached.addresses.isNotEmpty()) {
                 return cached.addresses
             }
-            val resolved = resolveViaDoh(cleanHost)
+            val resolved = resolveViaDohCoalesced(cleanHost, lowerHost)
             if (resolved.isNotEmpty()) {
                 if (cache.size >= MAX_CACHE_ENTRIES) {
                     val expired = cache.entries.filter { it.value.expiresAtMs <= now }.map { it.key }
@@ -61,7 +63,7 @@ class ResilientDns(
                         cache.keys.take(32).forEach { cache.remove(it) }
                     }
                 }
-                cache[cleanHost.lowercase()] = CachedEntry(
+                cache[lowerHost] = CachedEntry(
                     addresses = resolved,
                     expiresAtMs = now + cacheTtlMs,
                 )
@@ -70,6 +72,28 @@ class ResilientDns(
             throw systemErr
         }
         throw UnknownHostException("Unable to resolve host \"$cleanHost\"")
+    }
+
+    private fun resolveViaDohCoalesced(cleanHost: String, lowerHost: String): List<InetAddress> {
+        val existing = inFlightDoh[lowerHost]
+        if (existing != null) {
+            return runCatching { existing.get(6, TimeUnit.SECONDS) }.getOrDefault(emptyList())
+        }
+        val created = java.util.concurrent.CompletableFuture<List<InetAddress>>()
+        val raceWinner = inFlightDoh.putIfAbsent(lowerHost, created)
+        if (raceWinner != null) {
+            return runCatching { raceWinner.get(6, TimeUnit.SECONDS) }.getOrDefault(emptyList())
+        }
+        return try {
+            val result = resolveViaDoh(cleanHost)
+            created.complete(result)
+            result
+        } catch (t: Throwable) {
+            created.complete(emptyList())
+            emptyList()
+        } finally {
+            inFlightDoh.remove(lowerHost, created)
+        }
     }
 
     private fun resolveViaDoh(hostname: String): List<InetAddress> {
@@ -115,9 +139,9 @@ class ResilientDns(
         val INSTANCE: ResilientDns by lazy { ResilientDns() }
 
         fun defaultDohClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(2, TimeUnit.SECONDS)
+            .callTimeout(2500, TimeUnit.MILLISECONDS)
             .followRedirects(false)
             .build()
 

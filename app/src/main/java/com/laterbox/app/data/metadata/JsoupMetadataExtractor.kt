@@ -62,13 +62,22 @@ object JsoupMetadataExtractor {
 
         val initialDomain = UrlNormalizer.extractDomain(validUrl)
 
-        // 1. Optional, non-fatal platform oEmbed enrichment
+        // 1. Fast-path oEmbed + primary HTML extraction.
+        // If oEmbed already returns a complete title + preview image (e.g. YouTube, TikTok, Vimeo),
+        // return immediately instead of downloading 1-3 full HTML pages sequentially.
         val oembedMetadata: ExtractedMetadata? = try {
             fetchPlatformOEmbed(validUrl, initialDomain)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
             null
+        }
+
+        if (oembedMetadata != null &&
+            oembedMetadata.previewImageUrl != null &&
+            isMeaningfulTitle(oembedMetadata.title, initialDomain)
+        ) {
+            return@withContext Result.success(oembedMetadata)
         }
 
         // 2. Primary HTML extraction
@@ -87,11 +96,12 @@ object JsoupMetadataExtractor {
             primaryError = e
         }
 
-        // 3. Fallback HTML extraction if primary lacked a preview image or title, or failed with a non-permanent error
+        // 3. Fallback HTML extraction only if primary + oEmbed still lack a preview image or meaningful title
         var fallbackMetadata: ExtractedMetadata? = null
-        val needsFallback = primaryMetadata == null ||
-            primaryMetadata.previewImageUrl == null ||
-            !isMeaningfulTitle(primaryMetadata.title, initialDomain)
+        val bestImageSoFar = primaryMetadata?.previewImageUrl ?: oembedMetadata?.previewImageUrl
+        val bestTitleSoFar = primaryMetadata?.title?.takeIf { isMeaningfulTitle(it, initialDomain) }
+            ?: oembedMetadata?.title?.takeIf { isMeaningfulTitle(it, initialDomain) }
+        val needsFallback = bestImageSoFar == null || bestTitleSoFar == null
 
         val isPermanentHttpError = (primaryError as? HttpStatusException)?.statusCode == 404
 
@@ -107,7 +117,7 @@ object JsoupMetadataExtractor {
             }
 
             // If both failed to connect and URL lacked www., try www. prefix
-            if (primaryMetadata == null && fallbackMetadata == null) {
+            if (primaryMetadata == null && fallbackMetadata == null && oembedMetadata == null) {
                 val hasWww = validUrl.contains("://www.", ignoreCase = true)
                 if (!hasWww) {
                     try {

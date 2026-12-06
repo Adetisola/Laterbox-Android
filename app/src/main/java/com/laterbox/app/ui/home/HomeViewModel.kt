@@ -15,6 +15,7 @@ import com.laterbox.app.movies.domain.model.ViewingReminderItem
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
 import com.laterbox.app.movies.domain.repository.MoviesRepository
 import com.laterbox.app.remoteconfig.RemoteConfigManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -68,11 +70,11 @@ class HomeViewModel(
             }
         }.distinctBy { it.stableMediaKey }.take(12)
         emit(combined)
-    }
+    }.flowOn(Dispatchers.IO)
 
     private val linkInputsFlow = combine(
         linkRepository.inboxLinks,
-        linkRepository.archivedLinks.map { it.size }.distinctUntilChanged(),
+        linkRepository.archivedLinksCount,
         collectionRepository.collections,
         notificationHistoryRepository?.unreadCount ?: flowOf(0),
         inspectionDao?.getCompletedInspectionLinkIds()?.map { it.toSet() } ?: flowOf(emptySet())
@@ -119,18 +121,22 @@ class HomeViewModel(
         ?.distinctUntilChanged()
         ?: flowOf(true to true)
 
+    private val homePrefsFlow = userPreferencesRepository.userPreferences
+        .map { it.userName to it.hasCompletedOnboarding }
+        .distinctUntilChanged()
+
     val uiState: StateFlow<HomeUiState> = combine(
         linkInputsFlow,
         mediaInputsFlow,
-        userPreferencesRepository.userPreferences,
+        homePrefsFlow,
         _searchQuery,
         remoteFlagsFlow
-    ) { linkIn, mediaIn, prefs, query, (moviesEnabled, recsEnabled) ->
+    ) { linkIn, mediaIn, (userName, hasCompletedOnboardingPref), query, (moviesEnabled, recsEnabled) ->
         val hasExistingUserData = linkIn.inbox.isNotEmpty() ||
             linkIn.archivedCount > 0 ||
             mediaIn.hasWatchHistory
 
-        if (!prefs.hasCompletedOnboarding && hasExistingUserData && !migrationChecked) {
+        if (!hasCompletedOnboardingPref && hasExistingUserData && !migrationChecked) {
             migrationChecked = true
             viewModelScope.launch {
                 userPreferencesRepository.setHasCompletedOnboarding(true)
@@ -231,11 +237,11 @@ class HomeViewModel(
             else -> emptyList<MovieTitleSummary>() to "Watch Next"
         }
 
-        val effectiveCompletedOnboarding = prefs.hasCompletedOnboarding || hasExistingUserData
+        val effectiveCompletedOnboarding = hasCompletedOnboardingPref || hasExistingUserData
 
         HomeUiState(
             isLoading = false,
-            userName = prefs.userName,
+            userName = userName,
             searchQuery = query,
             unreadNotificationCount = linkIn.unreadNotifs,
             unreadInboxCount = linkIn.inbox.count { !it.isRead },
@@ -251,11 +257,13 @@ class HomeViewModel(
             shouldShowWelcomeSheet = !effectiveCompletedOnboarding,
             hasCompletedOnboarding = effectiveCompletedOnboarding
         )
-    }.distinctUntilChanged().stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = HomeUiState(isLoading = true)
-    )
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = HomeUiState(isLoading = true)
+        )
 
     fun onSearchQueryChange(query: String) {
         _searchQuery.value = query

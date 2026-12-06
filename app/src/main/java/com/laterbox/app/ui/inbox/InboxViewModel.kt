@@ -24,6 +24,7 @@ import com.laterbox.app.intelligence.ResurfacedLinkSuggestion
 import com.laterbox.app.intelligence.SearchTieBreaker
 import com.laterbox.app.intelligence.UserUnderstandingRepository
 import com.laterbox.app.remoteconfig.RemoteConfigManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -112,7 +114,7 @@ class InboxViewModel(
         ?: flowOf(true)
 
     private val scopeCountsFlow = combine(
-        linkRepository.archivedLinks.map { it.size }.distinctUntilChanged(),
+        linkRepository.archivedLinksCount,
         linkRepository.inboxLinks.map { list ->
             val unread = list.count { !it.isRead }
             val read = list.size - unread
@@ -121,6 +123,10 @@ class InboxViewModel(
     ) { archivedCount, (inboxUnread, inboxRead) ->
         Triple(archivedCount, inboxUnread, inboxRead)
     }
+
+    private val inboxPrefsFlow = userPreferencesRepository.userPreferences
+        .map { it.inboxViewMode to it.hasCompletedOnboarding }
+        .distinctUntilChanged()
 
     private val intelligenceInputsFlow = combine(
         combine(facetsFlow, collectionsFlow, remoteIntelEnabledFlow) { facets, collections, remoteEnabled ->
@@ -153,7 +159,7 @@ class InboxViewModel(
         _activeQuickFilter,
         _isRefreshing,
         _clipboardSuggestion,
-        userPreferencesRepository.userPreferences,
+        inboxPrefsFlow,
         unreadNotificationsFlow,
         mediaReadyFlow,
         _selectedLinkIds,
@@ -166,7 +172,7 @@ class InboxViewModel(
         val quickFilter = args[4] as InboxQuickFilter
         val refreshing = args[5] as Boolean
         val suggestion = args[6] as ClipboardSuggestion?
-        val prefs = args[7] as UserPreferences
+        val (inboxViewMode, hasCompletedOnboarding) = args[7] as Pair<InboxViewMode, Boolean>
         val unreadNotifs = args[8] as Int
         val mediaReadyIds = (args[9] as? List<Long>)?.toSet() ?: emptySet()
         val selectedIds = args[10] as Set<Long>
@@ -279,8 +285,8 @@ class InboxViewModel(
             archivedLinksCount = intel.archivedCount,
             readInboxCount = readCount,
             pendingMetadataCount = pendingCount,
-            viewMode = prefs.inboxViewMode,
-            hasCompletedOnboarding = prefs.hasCompletedOnboarding,
+            viewMode = inboxViewMode,
+            hasCompletedOnboarding = hasCompletedOnboarding,
             clipboardSuggestion = if (activeScope == InboxTabScope.ARCHIVE) null else suggestion,
             unreadNotificationCount = unreadNotifs,
             mediaReadyLinkIds = mediaReadyIds,
@@ -288,11 +294,13 @@ class InboxViewModel(
             resurfacedLinks = resurfaced,
             collectionSuggestions = colSuggestions
         )
-    }.distinctUntilChanged().stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = InboxUiState(isLoading = true)
-    )
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = InboxUiState(isLoading = true)
+        )
 
     fun checkClipboard(clipboardManager: ClipboardManager?) {
         viewModelScope.launch {

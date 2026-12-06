@@ -2425,9 +2425,13 @@ private fun EpisodeRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val releaseDateText = formatEpisodeReleaseDate(episode.airDate)
-                val formattedRuntime = com.laterbox.app.movies.domain.util.DurationFormatter.formatMinutes(episode.runtimeMinutes)
-                val dateAndDuration = listOfNotNull(releaseDateText, formattedRuntime).joinToString(" · ")
+                val releaseDateText = remember(episode.airDate) {
+                    formatEpisodeReleaseDate(episode.airDate)
+                }
+                val dateAndDuration = remember(releaseDateText, episode.runtimeMinutes) {
+                    val formattedRuntime = com.laterbox.app.movies.domain.util.DurationFormatter.formatMinutes(episode.runtimeMinutes)
+                    listOfNotNull(releaseDateText, formattedRuntime).joinToString(" · ")
+                }
                 if (dateAndDuration.isNotBlank()) {
                     Text(
                         text = dateAndDuration,
@@ -3418,14 +3422,19 @@ private tailrec fun Context.findDetailActivity(): Activity? = when (this) {
     else -> null
 }
 
+private val EPISODE_AIR_DATE_PARSER: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd", Locale.US)
+        .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+
+private val EPISODE_AIR_DATE_FORMATTER: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("MMM dd, yy", Locale.US)
+
 internal fun formatEpisodeReleaseDate(rawAirDate: String?): String? {
     val trimmed = rawAirDate?.trim()?.takeIf { it.isNotBlank() } ?: return null
-    val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-        isLenient = false
-    }
-    val parsedDate = runCatching { parser.parse(trimmed) }.getOrNull() ?: return null
-    val formatter = SimpleDateFormat("MMM dd, yy", Locale.US)
-    return formatter.format(parsedDate)
+    val parsedDate = runCatching {
+        java.time.LocalDate.parse(trimmed, EPISODE_AIR_DATE_PARSER)
+    }.getOrNull() ?: return null
+    return EPISODE_AIR_DATE_FORMATTER.format(parsedDate)
 }
 
 @Composable

@@ -14,11 +14,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-val LocalLaterboxBottomChromePadding = staticCompositionLocalOf { 0.dp }
+val LocalLaterboxBottomChromePadding = compositionLocalOf { 0.dp }
 
 @Composable
 fun LaterboxTheme(
@@ -32,34 +32,36 @@ fun LaterboxTheme(
         DefaultLaterboxTypography.scaled(fontScale)
     }
 
-    val materialColors = if (darkTheme) {
-        darkColorScheme(
-            primary = colors.accentPrimary,
-            onPrimary = colors.onAccentPrimary,
-            primaryContainer = colors.accentContainer,
-            onPrimaryContainer = colors.textPrimary,
-            background = colors.backgroundPrimary,
-            onBackground = colors.textPrimary,
-            surface = colors.surfacePrimary,
-            onSurface = colors.textPrimary,
-            surfaceVariant = colors.surfaceSecondary,
-            onSurfaceVariant = colors.textSecondary,
-            outline = colors.borderSubtle
-        )
-    } else {
-        lightColorScheme(
-            primary = colors.accentPrimary,
-            onPrimary = colors.onAccentPrimary,
-            primaryContainer = colors.accentContainer,
-            onPrimaryContainer = colors.textPrimary,
-            background = colors.backgroundPrimary,
-            onBackground = colors.textPrimary,
-            surface = colors.surfacePrimary,
-            onSurface = colors.textPrimary,
-            surfaceVariant = colors.surfaceSecondary,
-            onSurfaceVariant = colors.textSecondary,
-            outline = colors.borderSubtle
-        )
+    val materialColors = androidx.compose.runtime.remember(darkTheme, colors) {
+        if (darkTheme) {
+            darkColorScheme(
+                primary = colors.accentPrimary,
+                onPrimary = colors.onAccentPrimary,
+                primaryContainer = colors.accentContainer,
+                onPrimaryContainer = colors.textPrimary,
+                background = colors.backgroundPrimary,
+                onBackground = colors.textPrimary,
+                surface = colors.surfacePrimary,
+                onSurface = colors.textPrimary,
+                surfaceVariant = colors.surfaceSecondary,
+                onSurfaceVariant = colors.textSecondary,
+                outline = colors.borderSubtle
+            )
+        } else {
+            lightColorScheme(
+                primary = colors.accentPrimary,
+                onPrimary = colors.onAccentPrimary,
+                primaryContainer = colors.accentContainer,
+                onPrimaryContainer = colors.textPrimary,
+                background = colors.backgroundPrimary,
+                onBackground = colors.textPrimary,
+                surface = colors.surfacePrimary,
+                onSurface = colors.textPrimary,
+                surfaceVariant = colors.surfaceSecondary,
+                onSurfaceVariant = colors.textSecondary,
+                outline = colors.borderSubtle
+            )
+        }
     }
 
     val view = LocalView.current

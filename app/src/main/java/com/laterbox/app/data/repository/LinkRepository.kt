@@ -90,6 +90,8 @@ class LinkRepository(
         list.map { it.toDomain() }
     }.distinctListChanges()
 
+    val archivedLinksCount: Flow<Int> = savedLinkDao.observeArchivedCount().distinctUntilChanged()
+
     fun getLinksByCollection(collectionId: Long): Flow<List<SavedLink>> {
         return savedLinkDao.getLinksByCollection(collectionId).map { list ->
             list.map { it.toDomain() }

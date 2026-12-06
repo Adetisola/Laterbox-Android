@@ -189,7 +189,17 @@ object LaterboxPlaybackBridge {
                 return existing
             }
             val seekIncrementMs = seekSec * 1_000L
+            val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 20_000,
+                    /* maxBufferMs = */ 50_000,
+                    /* bufferForPlaybackMs = */ 1_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
             val built = ExoPlayer.Builder(appContext)
+                .setLoadControl(loadControl)
                 .setAudioAttributes(PlaybackSessionService.buildConfiguredAudioAttributes(), true)
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(seekIncrementMs)

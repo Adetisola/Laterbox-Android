@@ -29,6 +29,9 @@ interface SavedLinkDao {
     @Query("SELECT COUNT(*) FROM saved_links WHERE is_archived = 1")
     suspend fun getArchivedCount(): Int
 
+    @Query("SELECT COUNT(*) FROM saved_links WHERE is_archived = 1")
+    fun observeArchivedCount(): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM saved_links WHERE is_read = 1")
     suspend fun getTotalReadCount(): Int
 
@@ -113,7 +116,10 @@ interface SavedLinkDao {
     @Query("""
         SELECT * FROM saved_links 
         WHERE is_archived = 0 
-          AND id NOT IN (SELECT savedLinkId FROM media_inspection WHERE status = 'COMPLETED')
+          AND id NOT IN (
+              SELECT savedLinkId FROM media_inspection
+              WHERE status IN ('COMPLETED', 'UNSUPPORTED', 'CANCELLED', 'NEEDS_AUTH', 'FAILED')
+          )
         ORDER BY created_at DESC
         LIMIT :limit
     """)

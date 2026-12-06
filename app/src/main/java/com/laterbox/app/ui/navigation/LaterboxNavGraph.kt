@@ -138,7 +138,9 @@ import com.laterbox.app.ui.theme.rememberReducedMotion
 import com.laterbox.app.ui.util.BrowserLauncher
 import com.laterbox.app.ui.util.rememberLaterboxHaptics
 import com.laterbox.app.LaterboxApplication
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -286,18 +288,22 @@ fun LaterboxApp(
 
     val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val inboxUiState by inboxViewModel.uiState.collectAsStateWithLifecycle()
-    val chatUiState by chatViewModel.uiState.collectAsState()
-    val recentConversations by chatViewModel.recentConversations.collectAsState()
-    val speechState by chatViewModel.speechState.collectAsState()
-    val downloadsUiState by downloadsViewModel.uiState.collectAsState()
-    val activeDownloadsCount = remember(downloadsUiState.queueTasks) {
-        downloadsUiState.queueTasks.count {
-            it.status == DownloadState.QUEUED ||
-                it.status == DownloadState.DOWNLOADING ||
-                it.status == DownloadState.PROCESSING ||
-                it.status == DownloadState.WAITING_FOR_WIFI
-        }
+    val chatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
+    val recentConversations by chatViewModel.recentConversations.collectAsStateWithLifecycle()
+    val speechState by chatViewModel.speechState.collectAsStateWithLifecycle()
+    val activeDownloadsCountFlow = remember(downloadsViewModel) {
+        downloadsViewModel.uiState
+            .map { state ->
+                state.queueTasks.count {
+                    it.status == DownloadState.QUEUED ||
+                        it.status == DownloadState.DOWNLOADING ||
+                        it.status == DownloadState.PROCESSING ||
+                        it.status == DownloadState.WAITING_FOR_WIFI
+                }
+            }
+            .distinctUntilChanged()
     }
+    val activeDownloadsCount by activeDownloadsCountFlow.collectAsStateWithLifecycle(initialValue = 0)
 
     // Hoisted nav-scoped list/grid states & bottom chrome measurement so scroll & insets survive navigation
     val homeListState = rememberLazyListState()
@@ -617,7 +623,14 @@ fun LaterboxApp(
 
         val mainContent: @Composable () -> Unit = {
             val density = LocalDensity.current
-            val miniPlayerState by com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState.collectAsState()
+            val hasActiveMiniPlayerFlow = remember {
+                com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState
+                    .map { it != null }
+                    .distinctUntilChanged()
+            }
+            val hasActiveMiniPlayer by hasActiveMiniPlayerFlow.collectAsStateWithLifecycle(
+                initialValue = com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState.value != null
+            )
             val isImmersivePlayerRoute = currentRoute == LaterboxDestination.MoviePlayer.route || isLocalVideoViewerActive
             val isImeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
             val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
@@ -1153,6 +1166,7 @@ fun LaterboxApp(
                                 }
                             }
 
+                            val chatMiniPlayerState by com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState.collectAsStateWithLifecycle()
                             ChatScreen(
                                 uiState = chatUiState,
                                 onMenuClick = openMenuHandler,
@@ -1259,7 +1273,7 @@ fun LaterboxApp(
                                     val convId = chatUiState.activeConversationId ?: return@ChatScreen
                                     chatViewModel.deleteConversation(convId)
                                 },
-                                miniPlayerState = miniPlayerState,
+                                miniPlayerState = chatMiniPlayerState,
                                 onOpenMiniPlayerFullscreen = {
                                     (context.applicationContext as? LaterboxApplication)
                                         ?.container
@@ -2302,7 +2316,7 @@ fun LaterboxApp(
 
                     // Persistent Bottom Chrome: Multi-Surface Floating Notice + In-App Mini-Player + Docked 4-Tab Navigation Bar
                     val isChatRoute = currentRoute?.startsWith("chat") == true
-                    val showGlobalMiniPlayer = miniPlayerState != null && !isChatRoute
+                    val showGlobalMiniPlayer = hasActiveMiniPlayer && !isChatRoute
                     val currentSurface = when {
                         currentRoute == LaterboxDestination.Home.route -> com.laterbox.app.remoteconfig.RemoteUiSurface.INBOX
                         currentRoute == LaterboxDestination.Inbox.route -> com.laterbox.app.remoteconfig.RemoteUiSurface.INBOX
@@ -2368,43 +2382,11 @@ fun LaterboxApp(
                                 }
                                 com.laterbox.app.remoteconfig.RemoteConfigLayoutHelper.BottomFloatingOverlayChoice.NONE -> Unit
                             }
-                            if (!isChatRoute) {
-                                miniPlayerState?.let { activeMini ->
-                                    com.laterbox.app.movies.ui.player.MiniPlayerBar(
-                                        state = activeMini,
-                                        onOpenFullscreen = {
-                                            (context.applicationContext as? LaterboxApplication)
-                                                ?.container
-                                                ?.analyticsTracker
-                                                ?.trackFeatureUsed("mini_player")
-                                            context.startActivity(
-                                                com.laterbox.app.movies.playback.PlayerActivity.createReopenIntent(context)
-                                            )
-                                        },
-                                        onTogglePlayPause = {
-                                            (context.applicationContext as? LaterboxApplication)
-                                                ?.container
-                                                ?.analyticsTracker
-                                                ?.trackFeatureUsed("mini_player")
-                                            com.laterbox.app.movies.playback.LaterboxPlaybackBridge.toggleMiniPlayerPlayPause()
-                                        },
-                                        onClose = {
-                                            com.laterbox.app.movies.playback.LaterboxPlaybackBridge.dismissMiniPlayer(context)
-                                        },
-                                        modifier = Modifier
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                            .let { mod ->
-                                                if (!showHandsetBottomBar) {
-                                                    mod.windowInsetsPadding(
-                                                        WindowInsets.navigationBars.union(WindowInsets.ime)
-                                                            .only(WindowInsetsSides.Bottom)
-                                                    )
-                                                } else {
-                                                    mod
-                                                }
-                                            }
-                                    )
-                                }
+                            if (showGlobalMiniPlayer) {
+                                GlobalMiniPlayerSlot(
+                                    showHandsetBottomBar = showHandsetBottomBar,
+                                    context = context
+                                )
                             }
 
                             if (showHandsetBottomBar) {
@@ -2932,4 +2914,48 @@ fun LaterboxApp(
         )
     }
     }
+}
+
+@Composable
+private fun GlobalMiniPlayerSlot(
+    showHandsetBottomBar: Boolean,
+    context: android.content.Context
+) {
+    val activeMini by com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState
+        .collectAsStateWithLifecycle()
+    val state = activeMini ?: return
+    com.laterbox.app.movies.ui.player.MiniPlayerBar(
+        state = state,
+        onOpenFullscreen = {
+            (context.applicationContext as? LaterboxApplication)
+                ?.container
+                ?.analyticsTracker
+                ?.trackFeatureUsed("mini_player")
+            context.startActivity(
+                com.laterbox.app.movies.playback.PlayerActivity.createReopenIntent(context)
+            )
+        },
+        onTogglePlayPause = {
+            (context.applicationContext as? LaterboxApplication)
+                ?.container
+                ?.analyticsTracker
+                ?.trackFeatureUsed("mini_player")
+            com.laterbox.app.movies.playback.LaterboxPlaybackBridge.toggleMiniPlayerPlayPause()
+        },
+        onClose = {
+            com.laterbox.app.movies.playback.LaterboxPlaybackBridge.dismissMiniPlayer(context)
+        },
+        modifier = Modifier
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .let { mod ->
+                if (!showHandsetBottomBar) {
+                    mod.windowInsetsPadding(
+                        WindowInsets.navigationBars.union(WindowInsets.ime)
+                            .only(WindowInsetsSides.Bottom)
+                    )
+                } else {
+                    mod
+                }
+            }
+    )
 }
