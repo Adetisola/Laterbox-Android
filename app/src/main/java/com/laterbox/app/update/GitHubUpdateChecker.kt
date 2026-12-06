@@ -395,13 +395,34 @@ object GitHubUpdateChecker {
         currentVersionName: String,
         currentVersionCode: Int,
         deviceSupportedAbis: Array<String> = Build.SUPPORTED_ABIS ?: emptyArray(),
-        releaseApiUrl: String = "https://api.github.com/repos/${com.laterbox.app.BuildConfig.DEBUG_UPDATE_REPO.ifBlank { "Adetisola/Laterbox-Dist-Staging" }}/releases/latest",
+        releaseApiUrl: String = "https://api.github.com/repos/${com.laterbox.app.BuildConfig.DEBUG_UPDATE_REPO.ifBlank { "Adetisola/Laterbox-Dist-Staging" }}/releases?per_page=10",
         expectedPackageName: String = com.laterbox.app.BuildConfig.APPLICATION_ID,
         expectedSignerSha256: String = com.laterbox.app.BuildConfig.EXPECTED_INTERNAL_SIGNER_SHA256,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         try {
-            val releaseJson = fetchGitHubPublicJson(releaseApiUrl)
-            val root = JSONObject(releaseJson)
+            val releaseJson = fetchGitHubPublicJson(releaseApiUrl).trim()
+            val root = if (releaseJson.startsWith("[")) {
+                val releasesArr = org.json.JSONArray(releaseJson)
+                var selected: JSONObject? = null
+                for (i in 0 until releasesArr.length()) {
+                    val candidate = releasesArr.optJSONObject(i) ?: continue
+                    if (candidate.optBoolean("draft", false)) continue
+                    val assets = candidate.optJSONArray("assets")
+                    val hasDebugManifest = assets != null && (0 until assets.length()).any { idx ->
+                        assets.optJSONObject(idx)?.optString("name") == "debug-manifest.json"
+                    }
+                    if (hasDebugManifest) {
+                        selected = candidate
+                        break
+                    }
+                    if (selected == null) {
+                        selected = candidate
+                    }
+                }
+                selected ?: return@withContext UpdateCheckResult.InvalidRelease("No published staging releases found.")
+            } else {
+                JSONObject(releaseJson)
+            }
             val releasePageUrl = root.optString("html_url", "https://github.com/Adetisola/Laterbox-Dist-Staging/releases")
             val releaseTitle = root.optString("name", root.optString("tag_name", "Laterbox Debug"))
             val assetsArr = root.optJSONArray("assets")

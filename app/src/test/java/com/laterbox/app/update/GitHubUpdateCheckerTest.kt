@@ -674,6 +674,83 @@ class GitHubUpdateCheckerTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `checkForDebugUpdate parses prerelease list array and skips drafts`() = runBlocking {
+        val server = MockWebServer()
+        try {
+            server.start()
+            val manifestUrl = server.url("/download/debug-manifest.json").toString()
+            val apkUrl = server.url("/download/Laterbox-Debug-ARM64.apk").toString()
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    [
+                      {
+                        "tag_name": "debug-1009-draft",
+                        "draft": true,
+                        "prerelease": true,
+                        "assets": []
+                      },
+                      {
+                        "tag_name": "debug-1008-abc1234",
+                        "name": "Laterbox Debug 1.0.96-debug.1008",
+                        "draft": false,
+                        "prerelease": true,
+                        "html_url": "https://github.com/Adetisola/Laterbox-Dist-Staging/releases/tag/debug-1008-abc1234",
+                        "assets": [
+                          {
+                            "name": "debug-manifest.json",
+                            "browser_download_url": "$manifestUrl"
+                          }
+                        ]
+                      }
+                    ]
+                    """.trimIndent()
+                )
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "channel": "internal",
+                      "application_id": "com.laterbox.app.debug",
+                      "version_code": 1008,
+                      "version_name": "1.0.96-debug.1008",
+                      "git_commit_sha": "abc1234",
+                      "build_timestamp_utc": "2026-12-06T08:00:00Z",
+                      "signing_cert_sha256": "6863568751e20eead8576f692b0b891026581ef7fa59ac588a112f013b136756",
+                      "release_notes": "Debug staging build",
+                      "assets": {
+                        "arm64-v8a": {
+                          "name": "Laterbox-Debug-ARM64.apk",
+                          "download_url": "$apkUrl",
+                          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                          "size_bytes": 42000000
+                        }
+                      }
+                    }
+                    """.trimIndent()
+                )
+            )
+
+            val res = GitHubUpdateChecker.checkForDebugUpdate(
+                currentVersionName = "1.0.96-debug.1007",
+                currentVersionCode = 1007,
+                deviceSupportedAbis = arrayOf("arm64-v8a"),
+                releaseApiUrl = server.url("/repos/Adetisola/Laterbox-Dist-Staging/releases?per_page=10").toString(),
+                expectedPackageName = "com.laterbox.app.debug",
+                expectedSignerSha256 = "6863568751e20eead8576f692b0b891026581ef7fa59ac588a112f013b136756",
+            )
+            assertTrue(res is UpdateCheckResult.UpdateAvailable)
+            val info = (res as UpdateCheckResult.UpdateAvailable).updateInfo
+            assertEquals(1008, info.versionCode)
+            assertEquals("1.0.96-debug.1008", info.versionName)
+            assertEquals(apkUrl, info.downloadUrl)
+        } finally {
+            server.shutdown()
+        }
+    }
 }
 
 
