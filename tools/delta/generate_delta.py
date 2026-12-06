@@ -32,12 +32,17 @@ DEFAULT_THRESHOLD_RATIO = 0.70
 # Default number of previous published stable releases to generate direct patches from
 DEFAULT_ROLLING_WINDOW = 5
 
+def build_variants(apk_prefix: str = "Laterbox") -> List[Tuple[str, str, str, str]]:
+    clean_prefix = (apk_prefix or "Laterbox").strip() or "Laterbox"
+    return [
+        ("ARM32", f"{clean_prefix}-ARM32.apk", "armeabi-v7a", "ARM32 (armeabi-v7a)"),
+        ("ARM64", f"{clean_prefix}-ARM64.apk", "arm64-v8a", "ARM64 (arm64-v8a)"),
+        ("Universal", f"{clean_prefix}-Universal.apk", "universal", "Universal"),
+    ]
+
+
 # Architecture variants configuration: (label, filename, architecture_id, human_label)
-VARIANTS = [
-    ("ARM32", "Laterbox-ARM32.apk", "armeabi-v7a", "ARM32 (armeabi-v7a)"),
-    ("ARM64", "Laterbox-ARM64.apk", "arm64-v8a", "ARM64 (arm64-v8a)"),
-    ("Universal", "Laterbox-Universal.apk", "universal", "Universal"),
-]
+VARIANTS = build_variants("Laterbox")
 
 _VARIANT_BY_ARCH = {arch_id: (label, apk_name, arch_id, human) for label, apk_name, arch_id, human in VARIANTS}
 
@@ -101,11 +106,12 @@ def select_rolling_base_releases(
     current_tag: str = "",
     current_version: str = "",
     window: int = DEFAULT_ROLLING_WINDOW,
+    include_prereleases: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    Filters GitHub release records to published stable releases (excluding drafts,
-    prereleases, and the release currently being built), sorts newest first by actual
-    publication timestamp (`published_at`), and returns up to `window` releases.
+    Filters GitHub release records to published releases (excluding drafts,
+    prereleases unless include_prereleases=True, and the release currently being built),
+    sorts newest first by actual publication timestamp (`published_at`), and returns up to `window` releases.
     """
     if window <= 0 or not releases:
         return []
@@ -123,7 +129,7 @@ def select_rolling_base_releases(
     eligible: List[Tuple[float, str, Dict[str, Any]]] = []
 
     for rel in flat_releases:
-        if rel.get("draft") or rel.get("prerelease"):
+        if rel.get("draft") or (not include_prereleases and rel.get("prerelease")):
             continue
 
         tag_name = str(rel.get("tag_name") or rel.get("tagName") or "").strip()
@@ -257,6 +263,7 @@ def generate_delta_patches(
     base_releases: Optional[List[Dict[str, Any]]] = None,
     existing_manifest_path: Optional[str] = None,
     verify_zip: bool = False,
+    apk_prefix: str = "Laterbox",
 ) -> dict:
     """
     Generates and verifies direct delta patches from one or more base release directories
@@ -265,6 +272,7 @@ def generate_delta_patches(
     """
     os.makedirs(output_dir, exist_ok=True)
     clean_target_ver = clean_version(target_version) or target_version.strip()
+    active_variants = build_variants(apk_prefix)
 
     manifest: Dict[str, Any] = {
         "schemaVersion": 1,
@@ -275,7 +283,7 @@ def generate_delta_patches(
     }
 
     target_info_by_arch: Dict[str, Dict[str, Any]] = {}
-    for label, apk_filename, arch_id, human_label in VARIANTS:
+    for label, apk_filename, arch_id, human_label in active_variants:
         target_apk = os.path.join(target_dir, apk_filename)
         ok, reason = is_valid_apk_file(target_apk, verify_zip=verify_zip)
         if not ok:
@@ -338,7 +346,7 @@ def generate_delta_patches(
 
             print(f"\n--- Processing base release {base_ver or base_dir} ---")
 
-            for label, apk_filename, arch_id, human_label in VARIANTS:
+            for label, apk_filename, arch_id, human_label in active_variants:
                 target_info = target_info_by_arch.get(arch_id)
                 if not target_info:
                     continue
@@ -483,6 +491,8 @@ def main():
     parser.add_argument("--releases-json", default="", help="Path to GitHub releases JSON array file (for --select-bases)")
     parser.add_argument("--current-tag", default="", help="Tag name currently being built (excluded in --select-bases)")
     parser.add_argument("--window", type=int, default=DEFAULT_ROLLING_WINDOW, help="Rolling window size (default: 5)")
+    parser.add_argument("--include-prereleases", action="store_true", help="Include prereleases in --select-bases")
+    parser.add_argument("--apk-prefix", default="Laterbox", help="APK filename prefix (e.g. Laterbox or Laterbox-Debug)")
 
     parser.add_argument("--prev-dir", default="", help="Directory containing a single previous release's APKs")
     parser.add_argument(
@@ -514,6 +524,7 @@ def main():
             current_tag=args.current_tag,
             current_version=args.target_version,
             window=args.window,
+            include_prereleases=args.include_prereleases,
         )
         print(json.dumps(selected))
         return
@@ -540,6 +551,7 @@ def main():
         base_releases=parsed_bases,
         existing_manifest_path=args.existing_manifest or None,
         verify_zip=args.verify_zip,
+        apk_prefix=args.apk_prefix,
     )
 
 

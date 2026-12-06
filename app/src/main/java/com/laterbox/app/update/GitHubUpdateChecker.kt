@@ -51,13 +51,16 @@ object GitHubUpdateChecker {
         baseUrl: String = com.laterbox.app.BuildConfig.MOVIEBOX_API_BASE_URL,
         forceRefresh: Boolean = false,
         targetTag: String? = null,
+        channel: String = if (com.laterbox.app.BuildConfig.IS_INTERNAL_DEBUG_APP) "internal" else "public",
     ): String {
         val cleanBase = baseUrl.trim()
             .ifBlank { com.laterbox.app.BuildConfig.MOVIEBOX_API_BASE_URL }
             .trim()
             .trimEnd('/')
         val cleanTag = targetTag?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanChannel = channel.trim().lowercase()
         val params = buildList {
+            if (cleanChannel == "internal") add("channel=internal")
             if (forceRefresh) add("refresh=1")
             if (cleanTag != null) {
                 add("tag=${java.net.URLEncoder.encode(cleanTag, "UTF-8")}")
@@ -330,13 +333,6 @@ object GitHubUpdateChecker {
         currentVersionCode: Int = 0,
         authHeaderProvider: (suspend (Boolean) -> Pair<String, String>?)? = null,
     ): UpdateCheckResult {
-        if (com.laterbox.app.BuildConfig.IS_INTERNAL_DEBUG_APP && releasesUrl == buildBackendUpdateUrl()) {
-            return checkForDebugUpdate(
-                currentVersionName = currentVersionName,
-                currentVersionCode = currentVersionCode,
-                deviceSupportedAbis = deviceSupportedAbis,
-            )
-        }
         val primary = checkForUpdateAt(
             currentVersionName,
             releasesUrl,
@@ -347,6 +343,27 @@ object GitHubUpdateChecker {
             forceRefresh,
             currentVersionCode = currentVersionCode,
         )
+        val isInternalBackendCheck = com.laterbox.app.BuildConfig.IS_INTERNAL_DEBUG_APP &&
+            isBackendLatestUrl(releasesUrl) &&
+            publicFallbackUrl == UpdateNetworkSupport.PUBLIC_RELEASES_LATEST_URL
+        if (isInternalBackendCheck) {
+            val shouldFallback = (primary is UpdateCheckResult.NetworkError && isNetworkLevelFailure(primary.cause)) ||
+                (primary is UpdateCheckResult.ApiError && primary.statusCode in listOf(404, 502))
+            if (!shouldFallback) {
+                return primary
+            }
+            val debugFallback = checkForDebugUpdate(
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                deviceSupportedAbis = deviceSupportedAbis,
+                context = context,
+            )
+            return if (debugFallback is UpdateCheckResult.UpdateAvailable || debugFallback is UpdateCheckResult.UpToDate) {
+                debugFallback
+            } else {
+                primary
+            }
+        }
         if (primary !is UpdateCheckResult.NetworkError ||
             publicFallbackUrl == null ||
             !isNetworkLevelFailure(primary.cause) ||
@@ -398,6 +415,7 @@ object GitHubUpdateChecker {
         releaseApiUrl: String = "https://api.github.com/repos/${com.laterbox.app.BuildConfig.DEBUG_UPDATE_REPO.ifBlank { "Adetisola/Laterbox-Dist-Staging" }}/releases?per_page=10",
         expectedPackageName: String = com.laterbox.app.BuildConfig.APPLICATION_ID,
         expectedSignerSha256: String = com.laterbox.app.BuildConfig.EXPECTED_INTERNAL_SIGNER_SHA256,
+        context: Context? = null,
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         try {
             val releaseJson = fetchGitHubPublicJson(releaseApiUrl).trim()
@@ -429,11 +447,20 @@ object GitHubUpdateChecker {
                 ?: return@withContext UpdateCheckResult.InvalidRelease("Staging release has no assets.")
 
             var manifestUrl: String? = null
+            var deltaManifestUrl: String? = null
+            val parsedAssets = mutableListOf<ReleaseAsset>()
             for (i in 0 until assetsArr.length()) {
                 val asset = assetsArr.optJSONObject(i) ?: continue
-                if (asset.optString("name") == "debug-manifest.json") {
-                    manifestUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
-                    break
+                val assetName = asset.optString("name").trim()
+                val dlUrl = asset.optString("browser_download_url").trim()
+                val size = asset.optLong("size", 0L)
+                if (assetName.isNotBlank() && dlUrl.isNotBlank()) {
+                    parsedAssets.add(ReleaseAsset(assetName, dlUrl, size))
+                }
+                if (assetName == "debug-manifest.json" && dlUrl.isNotBlank()) {
+                    manifestUrl = dlUrl
+                } else if (assetName.equals(DeltaManifest.MANIFEST_FILENAME, ignoreCase = true) && dlUrl.isNotBlank()) {
+                    deltaManifestUrl = dlUrl
                 }
             }
             if (manifestUrl == null) {
@@ -444,6 +471,30 @@ object GitHubUpdateChecker {
             val manifest = DebugUpdateManifest.parse(manifestJson)
                 ?: return@withContext UpdateCheckResult.InvalidRelease("Invalid debug-manifest.json payload.")
 
+            val deltaOutcome = if (context != null && deltaManifestUrl != null && manifest.versionCode > currentVersionCode) {
+                val deltaText = runCatching { fetchGitHubPublicJson(deltaManifestUrl) }.getOrNull()
+                val parsedDelta = deltaText?.let { DeltaManifest.fromJson(it) }
+                resolveDeltaPatch(
+                    context = context,
+                    deviceSupportedAbis = deviceSupportedAbis,
+                    parsedAssets = parsedAssets,
+                    manifestProvider = {
+                        if (parsedDelta != null) {
+                            ManifestFetchOutcome(manifest = parsedDelta)
+                        } else {
+                            ManifestFetchOutcome(errorDetail = "Staging delta-manifest.json unavailable or invalid")
+                        }
+                    },
+                    patchUrlResolver = { patch ->
+                        parsedAssets.firstOrNull { it.name.equals(patch.patchFilename, ignoreCase = true) }
+                            ?.downloadUrl
+                            ?.takeIf { it.isNotBlank() }
+                    }
+                )
+            } else {
+                null
+            }
+
             evaluateDebugManifest(
                 manifest = manifest,
                 currentVersionCode = currentVersionCode,
@@ -453,6 +504,7 @@ object GitHubUpdateChecker {
                 expectedSignerSha256 = expectedSignerSha256,
                 releaseTitle = releaseTitle,
                 releasePageUrl = releasePageUrl,
+                deltaOutcome = deltaOutcome,
             )
         } catch (e: UnknownHostException) {
             UpdateCheckResult.NetworkError(UpdateNetworkSupport.userMessage(UpdateFailureKind.DNS), e)
@@ -461,7 +513,11 @@ object GitHubUpdateChecker {
         } catch (e: ConnectException) {
             UpdateCheckResult.NetworkError("Failed to connect to staging update server.", e)
         } catch (e: IOException) {
-            UpdateCheckResult.NetworkError(e.message ?: "Network error during staging update check.", e)
+            if (e.message?.contains("HTTP 403") == true || e.message?.contains("HTTP 429") == true) {
+                UpdateCheckResult.RateLimited(null, "GitHub staging API rate limit reached. Please try again shortly.")
+            } else {
+                UpdateCheckResult.NetworkError(e.message ?: "Network error during staging update check.", e)
+            }
         } catch (e: Exception) {
             UpdateCheckResult.InvalidRelease("Unexpected staging update error: ${e.message}")
         }
@@ -476,6 +532,7 @@ object GitHubUpdateChecker {
         expectedSignerSha256: String,
         releaseTitle: String,
         releasePageUrl: String,
+        deltaOutcome: DeltaResolutionOutcome? = null,
     ): UpdateCheckResult {
         if (!manifest.channel.equals("internal", ignoreCase = true)) {
             return UpdateCheckResult.InvalidRelease("Rejected update from non-internal channel '${manifest.channel}'.")
@@ -497,6 +554,7 @@ object GitHubUpdateChecker {
                 releaseVersion = manifest.versionName,
                 deviceAbis = deviceSupportedAbis.toList(),
             )
+        val deltaPatch = deltaOutcome?.patch
         return UpdateCheckResult.UpdateAvailable(
             AppUpdateInfo(
                 versionName = manifest.versionName,
@@ -506,10 +564,13 @@ object GitHubUpdateChecker {
                 releasePageUrl = releasePageUrl,
                 apkSize = selected.sizeBytes,
                 isNewer = true,
-                targetAbiLabel = selected.abi,
-                assetName = selected.name,
+                targetAbiLabel = deltaPatch?.architectureLabel?.ifBlank { selected.abi } ?: selected.abi,
+                assetName = deltaPatch?.targetApkFilename?.ifBlank { selected.name } ?: selected.name,
                 versionCode = manifest.versionCode,
                 expectedSha256 = selected.sha256,
+                deltaPatch = deltaPatch,
+                deltaDiagnosticReason = deltaOutcome?.reason,
+                deltaDiagnosticDetail = deltaOutcome?.detail,
             )
         )
     }
@@ -691,8 +752,28 @@ object GitHubUpdateChecker {
 
             val isDraft = root.optBoolean("draft", false)
             val isPrerelease = root.optBoolean("prerelease", false)
-            if (isDraft || isPrerelease) {
+            val isInternalChannel = com.laterbox.app.BuildConfig.IS_INTERNAL_DEBUG_APP ||
+                root.optString("channel", "").equals("internal", ignoreCase = true) ||
+                effectiveUrl.contains("channel=internal")
+            if (isDraft || (isPrerelease && !isInternalChannel)) {
                 return@withContext UpdateCheckResult.UpToDate(currentVersionName)
+            }
+
+            val debugManifestObj = root.optJSONObject("debug_manifest")
+            if (isInternalChannel && debugManifestObj != null) {
+                val parsedDebug = DebugUpdateManifest.parse(debugManifestObj.toString())
+                if (parsedDebug != null) {
+                    if (!parsedDebug.channel.equals("internal", ignoreCase = true)) {
+                        return@withContext UpdateCheckResult.InvalidRelease("Rejected update from non-internal channel '${parsedDebug.channel}'.")
+                    }
+                    if (parsedDebug.applicationId != com.laterbox.app.BuildConfig.APPLICATION_ID) {
+                        return@withContext UpdateCheckResult.InvalidRelease("Package mismatch: expected '${com.laterbox.app.BuildConfig.APPLICATION_ID}', got '${parsedDebug.applicationId}'.")
+                    }
+                    val expectedSigner = com.laterbox.app.BuildConfig.EXPECTED_INTERNAL_SIGNER_SHA256.replace(":", "").lowercase()
+                    if (expectedSigner.isNotBlank() && !parsedDebug.signingCertSha256.equals(expectedSigner, ignoreCase = true)) {
+                        return@withContext UpdateCheckResult.InvalidRelease("Signing certificate fingerprint mismatch in debug-manifest.json.")
+                    }
+                }
             }
 
             val tagName = root.optString("tag_name", "").trim()
@@ -701,11 +782,17 @@ object GitHubUpdateChecker {
             }
 
             val resolvedVersionCode = root.optInt("versionCode", 0).takeIf { it > 0 }
+                ?: debugManifestObj?.optInt("version_code", 0)?.takeIf { it > 0 }
                 ?: root.optJSONObject("delta_manifest")?.optInt("targetVersionCode", 0)?.takeIf { it > 0 }
 
-            val cleanVersion = AppUpdateInfo.cleanVersion(tagName)
-            val isNewerByName = AppUpdateInfo.isNewerVersion(cleanVersion, currentVersionName)
+            val cleanVersion = debugManifestObj?.optString("version_name", "")?.trim()?.takeIf { it.isNotBlank() }
+                ?: AppUpdateInfo.cleanVersion(tagName)
             val isNewerByCode = currentVersionCode > 0 && resolvedVersionCode != null && resolvedVersionCode > currentVersionCode
+            val isNewerByName = if (isInternalChannel && currentVersionCode > 0 && resolvedVersionCode != null) {
+                false
+            } else {
+                AppUpdateInfo.isNewerVersion(cleanVersion, currentVersionName)
+            }
             if (!isNewerByName && !isNewerByCode) {
                 return@withContext UpdateCheckResult.UpToDate(currentVersionName)
             }
@@ -823,7 +910,7 @@ object GitHubUpdateChecker {
         }
     }
 
-    private data class DeltaResolutionOutcome(
+    internal data class DeltaResolutionOutcome(
         val patch: DeltaPatchInfo?,
         val reason: DeltaDiagnosticReason,
         val detail: String

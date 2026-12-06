@@ -52,24 +52,29 @@ def _github_request(url: str, token: str | None = None, method: str = "GET", dat
 def fetch_latest_staging_version_code(repo: str, token: str | None = None) -> int | None:
     if repo.strip().lower() == PUBLIC_STABLE_REPO.lower():
         raise ValueError(f"Refusing to publish Laterbox Debug to stable repo {PUBLIC_STABLE_REPO}")
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
+    url = f"https://api.github.com/repos/{repo}/releases?per_page=10"
     status, body = _github_request(url, token=token)
     if status == 404:
         return None
     if status < 200 or status >= 300:
-        raise RuntimeError(f"Failed to query latest staging release ({status}): {body.decode('utf-8', errors='replace')}")
-    release = json.loads(body.decode("utf-8"))
-    for asset in release.get("assets", []):
-        if asset.get("name") == "debug-manifest.json":
-            dl_url = asset.get("browser_download_url")
-            if not dl_url:
-                continue
-            m_status, m_body = _github_request(dl_url, token=token)
-            if 200 <= m_status < 300:
-                manifest = json.loads(m_body.decode("utf-8"))
-                vcode = manifest.get("version_code")
-                if isinstance(vcode, int):
-                    return vcode
+        raise RuntimeError(f"Failed to query staging releases ({status}): {body.decode('utf-8', errors='replace')}")
+    releases = json.loads(body.decode("utf-8"))
+    if not isinstance(releases, list):
+        return None
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft"):
+            continue
+        for asset in release.get("assets", []):
+            if asset.get("name") == "debug-manifest.json":
+                dl_url = asset.get("browser_download_url")
+                if not dl_url:
+                    continue
+                m_status, m_body = _github_request(dl_url, token=token)
+                if 200 <= m_status < 300:
+                    manifest = json.loads(m_body.decode("utf-8"))
+                    vcode = manifest.get("version_code")
+                    if isinstance(vcode, int):
+                        return vcode
     return None
 
 
@@ -169,9 +174,22 @@ def publish_staging_release(
     upload_base = release["upload_url"].split("{")[0]
 
     upload_files = list(ABI_APK_MAP.values()) + ["debug-manifest.json", "checksums.sha256"]
+    if (artifacts_dir / "delta-manifest.json").is_file():
+        upload_files.append("delta-manifest.json")
+    for bsdiff_file in sorted(artifacts_dir.glob("*.bsdiff")):
+        if bsdiff_file.name not in upload_files:
+            upload_files.append(bsdiff_file.name)
     for filename in upload_files:
         file_path = artifacts_dir / filename
-        content_type = "application/vnd.android.package-archive" if filename.endswith(".apk") else "application/json" if filename.endswith(".json") else "text/plain"
+        content_type = (
+            "application/vnd.android.package-archive"
+            if filename.endswith(".apk")
+            else "application/json"
+            if filename.endswith(".json")
+            else "text/plain"
+            if filename.endswith(".sha256")
+            else "application/octet-stream"
+        )
         up_url = f"{upload_base}?name={filename}"
         up_status, up_body = _github_request(
             up_url,

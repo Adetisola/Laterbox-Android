@@ -168,11 +168,15 @@ class GitHubUpdateCheckerTest {
     fun `buildBackendUpdateUrl normalizes trailing slash and appends refresh query`() {
         assertEquals(
             "https://laterbox-moviebox-api.vercel.app/updates/laterbox/latest",
-            GitHubUpdateChecker.buildBackendUpdateUrl("https://laterbox-moviebox-api.vercel.app/", forceRefresh = false)
+            GitHubUpdateChecker.buildBackendUpdateUrl("https://laterbox-moviebox-api.vercel.app/", forceRefresh = false, channel = "public")
         )
         assertEquals(
             "https://laterbox-moviebox-api.vercel.app/updates/laterbox/latest?refresh=1",
-            GitHubUpdateChecker.buildBackendUpdateUrl("https://laterbox-moviebox-api.vercel.app", forceRefresh = true)
+            GitHubUpdateChecker.buildBackendUpdateUrl("https://laterbox-moviebox-api.vercel.app", forceRefresh = true, channel = "public")
+        )
+        assertEquals(
+            "https://laterbox-moviebox-api.vercel.app/updates/laterbox/latest?channel=internal&refresh=1",
+            GitHubUpdateChecker.buildBackendUpdateUrl("https://laterbox-moviebox-api.vercel.app", forceRefresh = true, channel = "internal")
         )
     }
 

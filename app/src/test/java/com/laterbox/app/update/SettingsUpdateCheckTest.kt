@@ -92,7 +92,12 @@ class SettingsUpdateCheckTest {
         assertTrue("Expected feedback callback", latch.await(5, TimeUnit.SECONDS))
         val recorded = server.takeRequest(2, TimeUnit.SECONDS)
         assertNotNull(recorded)
-        assertEquals("/updates/laterbox/latest?refresh=1", recorded!!.path)
+        val expectedPath = if (com.laterbox.app.BuildConfig.IS_INTERNAL_DEBUG_APP) {
+            "/updates/laterbox/latest?channel=internal&refresh=1"
+        } else {
+            "/updates/laterbox/latest?refresh=1"
+        }
+        assertEquals(expectedPath, recorded!!.path)
         assertEquals("appcheck-settings-token", recorded.getHeader("X-Firebase-AppCheck"))
         assertTrue("Unexpected feedback: $feedback", feedback.contains("Could not verify update access", ignoreCase = true))
         assertFalse(feedback.contains("up to date", ignoreCase = true))

@@ -169,6 +169,55 @@ jobs:
           owner: Adetisola
           repositories: Laterbox-Dist-Staging
 
+      - name: Generate & Verify Delta Patches from Staging Repo
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+        run: |
+          pip3 install --break-system-packages bsdiff4 || pip3 install bsdiff4
+          mkdir -p /tmp/prev_staging_releases
+          CURRENT_TAG="${{ steps.version_meta.outputs.tag }}"
+          gh api "repos/Adetisola/Laterbox-Dist-Staging/releases?per_page=15" > /tmp/staging_releases.json || echo "[]" > /tmp/staging_releases.json
+
+          SELECTED_JSON=$(python3 tools/delta/generate_delta.py \
+            --select-bases \
+            --include-prereleases \
+            --releases-json /tmp/staging_releases.json \
+            --current-tag "$CURRENT_TAG" \
+            --target-version "${{ steps.version_meta.outputs.version_name }}" \
+            --window 3)
+          echo "Selected staging base releases: $SELECTED_JSON"
+
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name "aapt2" | sort -V | tail -n 1 || true)
+          BASE_ARGS=()
+          while IFS=$'\t' read -r BASE_TAG BASE_VER; do
+            [ -n "$BASE_TAG" ] || continue
+            BASE_DIR="/tmp/prev_staging_releases/${BASE_TAG}"
+            mkdir -p "$BASE_DIR"
+            gh release download "$BASE_TAG" -R "Adetisola/Laterbox-Dist-Staging" --dir "$BASE_DIR" --pattern "Laterbox-Debug-*.apk" || true
+            BASE_VCODE=0
+            SAMPLE_APK=$(find "$BASE_DIR" -maxdepth 1 -name "Laterbox-Debug-*.apk" -type f | head -n 1 || true)
+            if [ -n "$SAMPLE_APK" ] && [ -n "$AAPT2" ]; then
+              BASE_VCODE=$("$AAPT2" dump badging "$SAMPLE_APK" 2>/dev/null | sed -n "s/^package:.* versionCode='\([0-9]*\)'.*/\1/p" | head -n 1 || true)
+              BASE_VCODE="${BASE_VCODE:-0}"
+            fi
+            BASE_ARGS+=(--base-release "${BASE_VER}:${BASE_VCODE}=${BASE_DIR}")
+          done < <(python3 - "$SELECTED_JSON" <<'PY'
+          import json, sys
+          for item in json.loads(sys.argv[1]):
+              print(item["tag_name"] + "\t" + item["version"])
+          PY
+          )
+
+          python3 tools/delta/generate_delta.py \
+            "${BASE_ARGS[@]}" \
+            --apk-prefix "Laterbox-Debug" \
+            --target-dir staging_artifacts \
+            --output-dir staging_artifacts \
+            --target-version "${{ steps.version_meta.outputs.version_name }}" \
+            --target-version-code "${{ steps.version_meta.outputs.version_code }}" \
+            --verify-zip \
+            --threshold-ratio 0.70
+
       - name: Publish Staging Release to Adetisola/Laterbox-Dist-Staging
         env:
           DISTRIBUTION_TOKEN: ${{ steps.app_token.outputs.token }}
