@@ -116,7 +116,9 @@ fun ChatScreen(
     onMessageCopied: (() -> Unit)? = null,
     ttsLoadingMessageId: String? = uiState.ttsLoadingMessageId,
     ttsPlayingMessageId: String? = uiState.ttsPlayingMessageId,
-    onReadAloudClick: ((messageId: String, content: String) -> Unit)? = null
+    onReadAloudClick: ((messageId: String, content: String) -> Unit)? = null,
+    onBackClick: (() -> Unit)? = null,
+    onClearAttachedContext: () -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -210,7 +212,15 @@ fun ChatScreen(
                     .padding(horizontal = spacing.base, vertical = spacing.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (onMenuClick != null) {
+                if (onBackClick != null) {
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.ArrowLeft,
+                        contentDescription = "Back",
+                        onClick = onBackClick,
+                        modifier = Modifier.testTag("chat_back_button")
+                    )
+                    Spacer(modifier = Modifier.width(spacing.xs))
+                } else if (onMenuClick != null) {
                     LaterboxIconButton(
                         iconRes = LaterboxIcons.Menu,
                         contentDescription = "Open navigation menu",
@@ -228,10 +238,15 @@ fun ChatScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Laterbox Assistant",
+                        text = if (uiState.activeConversationTitle == "Laterbox Assistant") {
+                            "Library, transcripts & watch"
+                        } else {
+                            "Laterbox Assistant"
+                        },
                         style = typography.metaText,
                         color = colors.textSecondary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -407,6 +422,58 @@ fun ChatScreen(
                 )
             }
 
+            val attachedContext = uiState.attachedContext
+            if (uiState.assistantEnabled && attachedContext != null) {
+                Surface(
+                    shape = LaterboxShapeTokens.Chip,
+                    color = colors.accentContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(spacing.hairline, colors.accentPrimary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.base, vertical = spacing.xxs)
+                        .testTag("chat_attached_context_chip")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = spacing.md, end = spacing.xs, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = LaterboxIcons.Sparkles),
+                            contentDescription = null,
+                            tint = colors.accentPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${attachedContext.kind.displayLabel}: ${attachedContext.title}",
+                                style = typography.uiMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            attachedContext.subtitle?.let { sub ->
+                                Text(
+                                    text = sub,
+                                    style = typography.metaText.copy(fontSize = 11.sp),
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        LaterboxIconButton(
+                            iconRes = LaterboxIcons.Close,
+                            contentDescription = "Remove attached context",
+                            onClick = onClearAttachedContext,
+                            modifier = Modifier.testTag("chat_attached_context_clear")
+                        )
+                    }
+                }
+            }
+
             // Docked Floating Composer anchored calmly at the bottom
             if (uiState.assistantEnabled) {
                 ComposerInsetHost(horizontalPadding = spacing.base) {
@@ -416,7 +483,11 @@ fun ChatScreen(
                         onSend = onSendMessage,
                         isStreaming = uiState.isStreaming,
                         onStopStreaming = onStopStreaming,
-                        placeholder = "Ask about your links, downloads, or library...",
+                        placeholder = if (attachedContext != null) {
+                            "Ask about \"${attachedContext.title}\"..."
+                        } else {
+                            "Ask about your links, downloads, or library..."
+                        },
                         onAddLinkClick = onAddLinkClick,
                         onMicClick = onMicClick,
                         speechState = speechState,

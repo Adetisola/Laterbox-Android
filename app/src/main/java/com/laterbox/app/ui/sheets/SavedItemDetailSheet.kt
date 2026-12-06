@@ -141,7 +141,8 @@ fun SavedItemDetailSheet(
     fontScale: Float = 1.0f,
     onRefreshReader: () -> Unit = {},
     onMarkReadAndArchive: (() -> Unit)? = null,
-    onTabChanged: (DetailSheetTab) -> Unit = {}
+    onTabChanged: (DetailSheetTab) -> Unit = {},
+    onAskAssistant: ((com.laterbox.app.ai.AssistantContextPayload) -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -297,11 +298,36 @@ fun SavedItemDetailSheet(
                     }
                 }
 
-                // Action buttons: Refresh (Reader only), More Menu (⋮) & Close (×)
+                // Action buttons: Ask Assistant, Refresh (Reader only), More Menu (⋮) & Close (×)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(spacing.xs)
                 ) {
+                    if (onAskAssistant != null) {
+                        LaterboxIconButton(
+                            iconRes = LaterboxIcons.Sparkles,
+                            contentDescription = if (activeTab == DetailSheetTab.READER) {
+                                "Ask Assistant about this article"
+                            } else {
+                                "Ask Assistant about this saved item"
+                            },
+                            tint = colors.accentPrimary,
+                            onClick = {
+                                val loadedArticle = (readerUiState as? ArticleReaderUiState.Loaded)?.article
+                                val payload = if (activeTab == DetailSheetTab.READER || loadedArticle != null) {
+                                    com.laterbox.app.ai.AssistantContextPayload.forArticle(
+                                        link = link,
+                                        article = loadedArticle
+                                    )
+                                } else {
+                                    com.laterbox.app.ai.AssistantContextPayload.forSavedLink(link = link)
+                                }
+                                onAskAssistant(payload)
+                            },
+                            modifier = Modifier.testTag("detail_sheet_ask_assistant_button")
+                        )
+                    }
+
                     if (isReaderEligible && activeTab == DetailSheetTab.READER) {
                         LaterboxIconButton(
                             iconRes = LaterboxIcons.Refresh,

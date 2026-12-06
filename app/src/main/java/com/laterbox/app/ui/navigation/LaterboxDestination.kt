@@ -3,6 +3,7 @@ package com.laterbox.app.ui.navigation
 import android.net.Uri
 
 sealed class LaterboxDestination(val route: String) {
+    object Home : LaterboxDestination("home")
     object Inbox : LaterboxDestination("inbox")
     object Collections : LaterboxDestination("collections")
     object Downloads : LaterboxDestination("downloads")

@@ -137,7 +137,8 @@ data class ChatUiState(
     val statusNotice: String? = null,
     val manifestOutOfSync: Boolean = false,
     val ttsLoadingMessageId: String? = null,
-    val ttsPlayingMessageId: String? = null
+    val ttsPlayingMessageId: String? = null,
+    val attachedContext: com.laterbox.app.ai.AssistantContextPayload? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -287,12 +288,15 @@ class ChatViewModel(
         loadingId to playingId
     }
 
+    private val _attachedContext = MutableStateFlow<com.laterbox.app.ai.AssistantContextPayload?>(null)
+
     private val auxiliaryTuple = combine(
         actionQueueCoordinator.pendingApproval,
         _statusNotice,
-        _manifestOutOfSync
-    ) { pendingAction, notice, manifestOutOfSync ->
-        AuxState(pendingAction, notice, manifestOutOfSync)
+        _manifestOutOfSync,
+        _attachedContext
+    ) { pendingAction, notice, manifestOutOfSync, attachedContext ->
+        AuxState(pendingAction, notice, manifestOutOfSync, attachedContext)
     }
 
     val uiState: StateFlow<ChatUiState> = combine(
@@ -334,13 +338,34 @@ class ChatViewModel(
             statusNotice = aux.notice,
             manifestOutOfSync = aux.manifestOutOfSync,
             ttsLoadingMessageId = ttsState.first,
-            ttsPlayingMessageId = ttsState.second
+            ttsPlayingMessageId = ttsState.second,
+            attachedContext = aux.attachedContext
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = ChatUiState()
     )
+
+    fun attachContext(
+        payload: com.laterbox.app.ai.AssistantContextPayload?,
+        prefillDraft: Boolean = false
+    ) {
+        val clean = payload?.sanitized()
+        _attachedContext.value = clean
+        if (clean != null) {
+            if (_activeConversationId.value != null) {
+                startNewChat()
+            }
+            if (prefillDraft && _composerText.value.isBlank()) {
+                _composerText.value = clean.defaultPrompt
+            }
+        }
+    }
+
+    fun clearAttachedContext() {
+        _attachedContext.value = null
+    }
 
     fun toggleReadAloud(messageId: String, text: String) {
         val cleanText = text.trim()
@@ -582,12 +607,19 @@ class ChatViewModel(
     fun sendMessage(prompt: String) {
         val trimmed = prompt.trim()
         if (trimmed.isBlank() || _isStreaming.value) return
+        val activeContext = _attachedContext.value
+        val effectivePrompt = if (activeContext != null) {
+            _attachedContext.value = null
+            activeContext.buildContextualPrompt(trimmed)
+        } else {
+            trimmed
+        }
 
         viewModelScope.launch {
             val convId = _activeConversationId.value ?: chatRepository.createConversation(trimmed).also {
                 _activeConversationId.value = it
             }
-            submitUserPromptToConversation(convId, trimmed)
+            submitUserPromptToConversation(convId, effectivePrompt)
         }
     }
 
@@ -1529,7 +1561,8 @@ class ChatViewModel(
     private data class AuxState(
         val pendingAction: ChatAction?,
         val notice: String?,
-        val manifestOutOfSync: Boolean = false
+        val manifestOutOfSync: Boolean = false,
+        val attachedContext: com.laterbox.app.ai.AssistantContextPayload? = null
     )
 
     companion object {

@@ -490,7 +490,7 @@ fun SavedLinkCard(
                         }
                     }
 
-                    // More (⋮) button with 12dp backdrop and dropdown menu (or checkmark in selection mode)
+                    // More (⋮) button with accessible hit area and dropdown menu (or checkmark in selection mode)
                     if (!isInSelectionMode) {
                         Box {
                             LaterboxIconButton(
@@ -498,7 +498,7 @@ fun SavedLinkCard(
                                 contentDescription = "More actions for ${link.title.ifBlank { link.domain }}",
                                 onClick = { showMenu = true },
                                 containerColor = LaterboxTheme.colors.surfaceSecondary.copy(alpha = 0.8f),
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             )
 
                             LinkQuickActionsMenu(

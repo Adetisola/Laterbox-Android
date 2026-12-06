@@ -78,6 +78,7 @@ fun SettingsScreen(
     onCloudPersonalizationConsentChange: (Boolean) -> Unit = {},
     onClearAccountMessages: () -> Unit = {},
     developerToolsContent: (@Composable () -> Unit)? = null,
+    onOpenStarterGuide: (() -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -242,6 +243,16 @@ fun SettingsScreen(
                     onClick = onNavigateToDataStorage,
                     modifier = Modifier.testTag("settings_category_data_storage")
                 )
+
+                if (onOpenStarterGuide != null) {
+                    SettingsCategoryRow(
+                        iconRes = LaterboxIcons.Bookmark,
+                        title = "Starter Guide & Tips",
+                        subtitle = "Revisit welcome guide or add sample article",
+                        onClick = onOpenStarterGuide,
+                        modifier = Modifier.testTag("settings_category_starter_guide")
+                    )
+                }
             }
 
             if (developerToolsContent != null) {

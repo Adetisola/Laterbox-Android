@@ -124,12 +124,15 @@ fun InboxScreen(
     onFilterContentType: (ContentType?) -> Unit,
     onFilterDateRange: (DateRangeFilter) -> Unit,
     onFilterQuickFilter: (InboxQuickFilter) -> Unit = {},
+    onSelectTabScope: (InboxTabScope) -> Unit = {},
     onArchiveAllRead: () -> Unit = {},
     onLinkClick: (SavedLink) -> Unit,
     onQuickOpenClick: (SavedLink) -> Unit,
     onAddLinkClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onNotificationHistoryClick: () -> Unit = {},
+    onAssistantClick: () -> Unit = {},
+    showAssistantButton: Boolean = true,
     onToggleViewMode: () -> Unit,
     onRefresh: () -> Unit,
     onCompleteOnboarding: () -> Unit,
@@ -137,6 +140,7 @@ fun InboxScreen(
     onSeedStarterGuide: (() -> Unit)? = null,
     onToggleRead: (SavedLink) -> Unit,
     onArchive: (SavedLink) -> Unit,
+    onRestore: (SavedLink) -> Unit = {},
     onDelete: (SavedLink) -> Unit,
     onToggleSelectLink: (Long) -> Unit = {},
     onSelectAll: () -> Unit = {},
@@ -368,36 +372,44 @@ fun InboxScreen(
                                 }
                             }
                     ) {
-                        // Header: Shared LaterboxTabHeader with Menu, Brand, Notification Bell & Settings
-                        LaterboxTabHeader(
-                            title = "Laterbox",
-                            subtitle = "For later, whenever you're ready",
-                            onMenuClick = onMenuClick
-                        ) {
-                            Box {
-                                LaterboxIconButton(
-                                    iconRes = LaterboxIcons.Bell,
-                                    contentDescription = "Notification History",
-                                    onClick = onNotificationHistoryClick
-                                )
-                                if (uiState.unreadNotificationCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(top = 6.dp, end = 6.dp)
-                                            .size(7.dp)
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .background(colors.accentPrimary)
-                                    )
-                                }
-                            }
-
-                            LaterboxIconButton(
-                                iconRes = LaterboxIcons.Settings,
-                                contentDescription = "Settings",
-                                onClick = onSettingsClick
-                            )
+                        val subtitleText = when (uiState.activeTabScope) {
+                            InboxTabScope.UNREAD -> if (uiState.unreadInboxCount > 0) "${uiState.unreadInboxCount} unread waiting" else "All caught up"
+                            InboxTabScope.ARCHIVE -> if (uiState.archivedLinksCount > 0) "${uiState.archivedLinksCount} archived items" else "Saved archive"
+                            InboxTabScope.ALL -> if (uiState.unreadInboxCount > 0) "${uiState.unreadInboxCount} unread · For later, whenever you're ready" else "For later, whenever you're ready"
                         }
+                        com.laterbox.app.ui.components.LaterboxPrimaryTopBar(
+                            title = "Inbox",
+                            subtitle = subtitleText,
+                            onQuickSaveClick = onAddLinkClick,
+                            showAssistant = showAssistantButton,
+                            onAssistantClick = onAssistantClick,
+                            unreadNotificationsCount = uiState.unreadNotificationCount,
+                            onNotificationsClick = onNotificationHistoryClick,
+                            onSettingsClick = onSettingsClick
+                        )
+
+                        // Unified Unread | All | Archive Scope Switcher
+                        val scopeOptions = remember(uiState.unreadInboxCount, uiState.archivedLinksCount) {
+                            InboxTabScope.entries.map { scope ->
+                                val label = when (scope) {
+                                    InboxTabScope.UNREAD -> if (uiState.unreadInboxCount > 0) "Unread (${uiState.unreadInboxCount})" else "Unread"
+                                    InboxTabScope.ALL -> "All"
+                                    InboxTabScope.ARCHIVE -> if (uiState.archivedLinksCount > 0) "Archive (${uiState.archivedLinksCount})" else "Archive"
+                                }
+                                label
+                            }
+                        }
+                        com.laterbox.app.ui.components.LaterboxSegmentedControl(
+                            options = scopeOptions,
+                            selectedIndex = InboxTabScope.entries.indexOf(uiState.activeTabScope).coerceAtLeast(0),
+                            onOptionSelected = { index ->
+                                InboxTabScope.entries.getOrNull(index)?.let(onSelectTabScope)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = spacing.base, vertical = spacing.xxs)
+                                .testTag("inbox_scope_segmented_control")
+                        )
 
                         // Search Row: [Search Field (weight 1f)] [Date Filter Button] [View Toggle Button]
                         Row(
@@ -559,11 +571,13 @@ fun InboxScreen(
                             }
                         }
                     )
-                    FilterChip(
-                        text = InboxQuickFilter.UNREAD.label,
-                        isSelected = uiState.activeQuickFilter == InboxQuickFilter.UNREAD,
-                        onClick = { onFilterQuickFilter(InboxQuickFilter.UNREAD) }
-                    )
+                    if (uiState.activeTabScope == InboxTabScope.ALL) {
+                        FilterChip(
+                            text = InboxQuickFilter.UNREAD.label,
+                            isSelected = uiState.activeQuickFilter == InboxQuickFilter.UNREAD,
+                            onClick = { onFilterQuickFilter(InboxQuickFilter.UNREAD) }
+                        )
+                    }
                     FilterChip(
                         text = InboxQuickFilter.MEDIA_READY.label,
                         isSelected = uiState.activeQuickFilter == InboxQuickFilter.MEDIA_READY,
@@ -599,7 +613,7 @@ fun InboxScreen(
                         isSelected = uiState.activeFilterType == ContentType.WEBSITE,
                         onClick = { onFilterContentType(ContentType.WEBSITE) }
                     )
-                    if (uiState.readInboxCount > 0) {
+                    if (uiState.activeTabScope != InboxTabScope.ARCHIVE && uiState.readInboxCount > 0) {
                         Box(
                             modifier = Modifier
                                 .height(32.dp)
@@ -642,6 +656,8 @@ fun InboxScreen(
                 }
             }
 
+            val bottomChromePadding = LaterboxTheme.bottomChromePadding
+
             // Main Content Area with Pull-to-Refresh
             PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,
@@ -662,23 +678,40 @@ fun InboxScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = bottomChromePadding),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            EmptyStateView(
-                                title = "Nothing saved. Yet.",
-                                subtitle = "Share links from any app to save them here.",
-                                actionText = "+ Add link manually",
-                                onActionClick = onAddLinkClick
-                            )
-                            if (onSeedStarterGuide != null) {
-                                TextButton(onClick = onSeedStarterGuide) {
-                                    Text(
-                                        text = "Try a sample guide",
-                                        style = typography.uiMedium,
-                                        color = colors.accentPrimary
+                            when (uiState.activeTabScope) {
+                                InboxTabScope.ARCHIVE -> EmptyStateView(
+                                    title = "Nothing archived yet",
+                                    subtitle = "Archived links stay searchable and ready to restore anytime.",
+                                    actionText = "Show Inbox",
+                                    onActionClick = { onSelectTabScope(InboxTabScope.ALL) }
+                                )
+                                InboxTabScope.UNREAD -> EmptyStateView(
+                                    title = "All caught up",
+                                    subtitle = "Everything in your inbox has been marked read.",
+                                    actionText = "Show All",
+                                    onActionClick = { onSelectTabScope(InboxTabScope.ALL) }
+                                )
+                                InboxTabScope.ALL -> {
+                                    EmptyStateView(
+                                        title = "Nothing saved. Yet.",
+                                        subtitle = "Share links from any app to save them here.",
+                                        actionText = "+ Add link manually",
+                                        onActionClick = onAddLinkClick
                                     )
+                                    if (onSeedStarterGuide != null) {
+                                        TextButton(onClick = onSeedStarterGuide) {
+                                            Text(
+                                                text = "Try a sample guide",
+                                                style = typography.uiMedium,
+                                                color = colors.accentPrimary
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -696,7 +729,8 @@ fun InboxScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = bottomChromePadding),
                             verticalArrangement = Arrangement.Center
                         ) {
                             EmptyStateView(
@@ -716,6 +750,7 @@ fun InboxScreen(
                                 } else {
                                     "No links found for this filter."
                                 },
+                                variant = com.laterbox.app.ui.components.EmptyStateVariant.NO_RESULTS,
                                 actionText = "Show all links",
                                 onActionClick = {
                                     onClearSearch()
@@ -734,7 +769,10 @@ fun InboxScreen(
 
                         val density = LocalDensity.current
                         val composerDp = with(density) { bottomComposerHeightPx.toDp() }
-                        val listBottomClearance = if (bottomComposerHeightPx > 0) composerDp + 12.dp else 24.dp
+                        val listBottomClearance = maxOf(
+                            bottomChromePadding + 16.dp,
+                            if (bottomComposerHeightPx > 0) composerDp + 12.dp else 24.dp
+                        )
 
                         LazyColumn(
                             state = listState,
@@ -888,7 +926,9 @@ fun InboxScreen(
                                             shape = cardShape,
                                             modifier = Modifier.padding(bottom = spacing.sm),
                                             onToggleRead = { onToggleRead(link) },
-                                            onArchive = { onArchive(link) },
+                                            onArchive = {
+                                                if (link.isArchived) onRestore(link) else onArchive(link)
+                                            },
                                             onDelete = { onDelete(link) },
                                             isMediaReady = link.id in uiState.mediaReadyLinkIds,
                                             isSelected = link.id in uiState.selectedLinkIds,
@@ -904,12 +944,15 @@ fun InboxScreen(
             }
         }
 
-        // Jump to Top (positioned cleanly above the floating composer, hidden while keyboard is open)
+        // Jump to Top (positioned cleanly above bottom chrome bar, hidden while keyboard is open)
         if (!uiState.isSelectionMode) {
             val density = LocalDensity.current
             val composerDp = with(density) { bottomComposerHeightPx.toDp() }
             val isImeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
-            val jumpBottomClearance = if (bottomComposerHeightPx > 0) composerDp + 12.dp else 20.dp
+            val jumpBottomClearance = maxOf(
+                LaterboxTheme.bottomChromePadding + 16.dp,
+                if (bottomComposerHeightPx > 0) composerDp + 12.dp else 20.dp
+            )
             AnimatedVisibility(
                 visible = showJumpToTop && !isImeVisible,
                 enter = fadeIn(),
@@ -951,14 +994,6 @@ fun InboxScreen(
                     }
                 }
             }
-        }
-
-        // Onboarding Sheet on First Launch
-        if (!uiState.hasCompletedOnboarding) {
-            OnboardingSheet(
-                onDismiss = onCompleteOnboarding,
-                onCompleteOnboardingWithOptions = onCompleteOnboardingWithOptions
-            )
         }
     }
 }

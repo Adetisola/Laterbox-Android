@@ -1,0 +1,279 @@
+package com.laterbox.app.ui.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.laterbox.app.ai.RemoteCapabilities
+import com.laterbox.app.data.local.entity.TitleReaction
+import com.laterbox.app.data.preferences.UserPreferencesRepository
+import com.laterbox.app.data.repository.CollectionRepository
+import com.laterbox.app.data.repository.LinkRepository
+import com.laterbox.app.data.repository.NotificationHistoryRepository
+import com.laterbox.app.domain.model.SavedLink
+import com.laterbox.app.media.data.db.dao.MediaInspectionDao
+import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.movies.domain.model.ViewingReminderItem
+import com.laterbox.app.movies.domain.model.WatchHistoryItem
+import com.laterbox.app.movies.domain.repository.MoviesRepository
+import com.laterbox.app.remoteconfig.RemoteConfigManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+private data class HomeLinkInputs(
+    val inbox: List<SavedLink> = emptyList(),
+    val archivedCount: Int = 0,
+    val collections: List<com.laterbox.app.domain.model.Collection> = emptyList(),
+    val unreadNotifs: Int = 0,
+    val mediaReadyIds: Set<Long> = emptySet()
+)
+
+private data class HomeMediaInputs(
+    val continueWatching: List<WatchHistoryItem> = emptyList(),
+    val watchlist: List<MovieTitleSummary> = emptyList(),
+    val viewingReminders: List<ViewingReminderItem> = emptyList(),
+    val hasWatchHistory: Boolean = false,
+    val dislikedKeys: Set<String> = emptySet(),
+    val cachedDiscovery: List<MovieTitleSummary> = emptyList()
+)
+
+class HomeViewModel(
+    private val linkRepository: LinkRepository,
+    private val moviesRepository: MoviesRepository,
+    private val collectionRepository: CollectionRepository,
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val notificationHistoryRepository: NotificationHistoryRepository? = null,
+    private val inspectionDao: MediaInspectionDao? = null,
+    private val remoteConfigManager: RemoteConfigManager? = null,
+    private val nowMs: () -> Long = { System.currentTimeMillis() }
+) : ViewModel() {
+
+    private val _searchQuery = MutableStateFlow("")
+    private var migrationChecked = false
+
+    private val cachedDiscoveryFlow = flow {
+        val cached = runCatching {
+            moviesRepository.getCachedHomeFeedWithinStaleCeiling()?.feed
+        }.getOrNull()
+        val combined = buildList {
+            if (cached != null) {
+                addAll(cached.featuredBanners)
+                cached.sections.forEach { addAll(it.items) }
+            }
+        }.distinctBy { it.stableMediaKey }.take(12)
+        emit(combined)
+    }
+
+    private val linkInputsFlow = combine(
+        linkRepository.inboxLinks,
+        linkRepository.archivedLinks.map { it.size }.distinctUntilChanged(),
+        collectionRepository.collections,
+        notificationHistoryRepository?.unreadCount ?: flowOf(0),
+        inspectionDao?.getCompletedInspectionLinkIds()?.map { it.toSet() } ?: flowOf(emptySet())
+    ) { inbox, archivedCount, collections, unreadNotifs, mediaReady ->
+        HomeLinkInputs(
+            inbox = inbox,
+            archivedCount = archivedCount,
+            collections = collections,
+            unreadNotifs = unreadNotifs,
+            mediaReadyIds = mediaReady
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private val mediaInputsFlow = combine(
+        moviesRepository.observeContinueWatching(6),
+        moviesRepository.observeWatchlist(),
+        moviesRepository.observeActiveViewingReminders(),
+        moviesRepository.observeViewingHistory(limit = 1).map { it.isNotEmpty() }.distinctUntilChanged(),
+        moviesRepository.observeAllTitleFeedback().map { feedback ->
+            feedback.filter { it.reaction == TitleReaction.DISLIKE.name }
+                .map { it.mediaKey }
+                .toSet()
+        }.distinctUntilChanged(),
+        cachedDiscoveryFlow
+    ) { args: Array<Any?> ->
+        HomeMediaInputs(
+            continueWatching = args[0] as List<WatchHistoryItem>,
+            watchlist = args[1] as List<MovieTitleSummary>,
+            viewingReminders = args[2] as List<ViewingReminderItem>,
+            hasWatchHistory = args[3] as Boolean,
+            dislikedKeys = args[4] as Set<String>,
+            cachedDiscovery = args[5] as List<MovieTitleSummary>
+        )
+    }
+
+    private val remoteFlagsFlow = remoteConfigManager?.state
+        ?.map {
+            Pair(
+                it.activeConfig.isFeatureEnabled(RemoteCapabilities.KEY_MOVIES_TV),
+                it.activeConfig.isFeatureEnabled(RemoteCapabilities.KEY_MOVIES_RECOMMENDATIONS)
+            )
+        }
+        ?.distinctUntilChanged()
+        ?: flowOf(true to true)
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        linkInputsFlow,
+        mediaInputsFlow,
+        userPreferencesRepository.userPreferences,
+        _searchQuery,
+        remoteFlagsFlow
+    ) { linkIn, mediaIn, prefs, query, (moviesEnabled, recsEnabled) ->
+        val hasExistingUserData = linkIn.inbox.isNotEmpty() ||
+            linkIn.archivedCount > 0 ||
+            mediaIn.hasWatchHistory
+
+        if (!prefs.hasCompletedOnboarding && hasExistingUserData && !migrationChecked) {
+            migrationChecked = true
+            viewModelScope.launch {
+                userPreferencesRepository.setHasCompletedOnboarding(true)
+            }
+        }
+
+        val currentMs = nowMs()
+        val trimmedQuery = query.trim()
+
+        val activeContinueWatching = if (moviesEnabled) {
+            mediaIn.continueWatching.filter {
+                !it.isCompleted &&
+                    !it.hiddenFromContinueWatching &&
+                    !it.isHiddenTitle &&
+                    (trimmedQuery.isBlank() || it.title.contains(trimmedQuery, ignoreCase = true))
+            }.take(6)
+        } else {
+            emptyList()
+        }
+
+        val linkReminders = linkIn.inbox
+            .filter { it.reminderAt != null }
+            .mapNotNull { link ->
+                val at = link.reminderAt ?: return@mapNotNull null
+                HomeReminderItem(
+                    stableKey = "link_${link.id}",
+                    title = link.title.ifBlank { link.domain },
+                    subtitle = link.domain,
+                    triggerAtMs = at,
+                    isOverdue = at <= currentMs,
+                    link = link
+                )
+            }
+
+        val mediaReminders = if (moviesEnabled) {
+            mediaIn.viewingReminders
+                .filter { !it.isDismissed }
+                .map { rem ->
+                    val epTag = if (rem.seasonNumber != null && rem.episodeNumber != null) {
+                        " · S${rem.seasonNumber} · E${rem.episodeNumber}"
+                    } else {
+                        ""
+                    }
+                    HomeReminderItem(
+                        stableKey = "media_${rem.compositeId}",
+                        title = rem.title,
+                        subtitle = "${rem.kind.label}$epTag",
+                        triggerAtMs = rem.triggerAtMillis,
+                        isOverdue = rem.triggerAtMillis <= currentMs,
+                        mediaProviderId = rem.providerId,
+                        mediaTitleId = rem.titleId
+                    )
+                }
+        } else {
+            emptyList()
+        }
+
+        val allReminders = (linkReminders + mediaReminders)
+            .filter {
+                trimmedQuery.isBlank() ||
+                    it.title.contains(trimmedQuery, ignoreCase = true) ||
+                    it.subtitle.contains(trimmedQuery, ignoreCase = true)
+            }
+            .sortedBy { it.triggerAtMs }
+            .take(4)
+
+        val filteredInbox = if (trimmedQuery.isBlank()) {
+            linkIn.inbox.sortedWith(
+                compareBy<SavedLink> { it.isRead }.thenByDescending { it.createdAt }
+            ).take(4)
+        } else {
+            linkIn.inbox.filter { link ->
+                link.title.contains(trimmedQuery, ignoreCase = true) ||
+                    link.domain.contains(trimmedQuery, ignoreCase = true) ||
+                    (link.personalNote?.contains(trimmedQuery, ignoreCase = true) == true) ||
+                    (link.description?.contains(trimmedQuery, ignoreCase = true) == true)
+            }.take(6)
+        }
+
+        val activeContinueKeys = activeContinueWatching.map { it.stableMediaKey }.toSet()
+        val watchlistPicks = if (moviesEnabled) {
+            mediaIn.watchlist
+                .filter { it.stableMediaKey !in activeContinueKeys && it.stableMediaKey !in mediaIn.dislikedKeys }
+                .filter { trimmedQuery.isBlank() || it.title.contains(trimmedQuery, ignoreCase = true) }
+        } else {
+            emptyList()
+        }
+
+        val (watchPicks, picksHeading) = when {
+            watchlistPicks.isNotEmpty() -> watchlistPicks.take(8) to "From Your Watchlist"
+            moviesEnabled && recsEnabled -> {
+                val discoveryPicks = mediaIn.cachedDiscovery
+                    .filter { it.stableMediaKey !in activeContinueKeys && it.stableMediaKey !in mediaIn.dislikedKeys }
+                    .filter { trimmedQuery.isBlank() || it.title.contains(trimmedQuery, ignoreCase = true) }
+                    .take(8)
+                discoveryPicks to "Ready to Watch"
+            }
+            else -> emptyList<MovieTitleSummary>() to "Watch Next"
+        }
+
+        val effectiveCompletedOnboarding = prefs.hasCompletedOnboarding || hasExistingUserData
+
+        HomeUiState(
+            isLoading = false,
+            userName = prefs.userName,
+            searchQuery = query,
+            unreadNotificationCount = linkIn.unreadNotifs,
+            unreadInboxCount = linkIn.inbox.count { !it.isRead },
+            totalInboxCount = linkIn.inbox.size,
+            continueWatching = activeContinueWatching,
+            upcomingReminders = allReminders,
+            recentInbox = filteredInbox,
+            collections = linkIn.collections.take(6),
+            watchPicks = watchPicks,
+            watchPicksHeading = picksHeading,
+            mediaReadyLinkIds = linkIn.mediaReadyIds,
+            showWatchSection = moviesEnabled,
+            shouldShowWelcomeSheet = !effectiveCompletedOnboarding,
+            hasCompletedOnboarding = effectiveCompletedOnboarding
+        )
+    }.distinctUntilChanged().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = HomeUiState(isLoading = true)
+    )
+
+    fun onSearchQueryChange(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun clearSearch() {
+        _searchQuery.value = ""
+    }
+
+    fun dismissLinkReminder(linkId: Long) {
+        viewModelScope.launch {
+            linkRepository.dismissReminder(linkId)
+        }
+    }
+
+    fun dismissViewingReminder(providerId: String, titleId: String) {
+        viewModelScope.launch {
+            moviesRepository.dismissViewingReminder(providerId, titleId)
+        }
+    }
+}

@@ -72,7 +72,8 @@ fun ArticleReaderSheet(
     onRefresh: () -> Unit,
     onOpenOriginal: () -> Unit,
     onMarkReadAndArchive: () -> Unit,
-    onDismissRequest: () -> Unit
+    onDismissRequest: () -> Unit,
+    onAskAssistant: ((com.laterbox.app.ai.AssistantContextPayload) -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val spacing = LaterboxTheme.spacing
@@ -102,6 +103,7 @@ fun ArticleReaderSheet(
             onOpenOriginal = onOpenOriginal,
             onMarkReadAndArchive = onMarkReadAndArchive,
             onDismissRequest = onDismissRequest,
+            onAskAssistant = onAskAssistant,
             showTopBar = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -123,7 +125,8 @@ fun ArticleReaderContent(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
     showTopBar: Boolean = true,
-    onDismissRequest: () -> Unit = {}
+    onDismissRequest: () -> Unit = {},
+    onAskAssistant: ((com.laterbox.app.ai.AssistantContextPayload) -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -166,6 +169,24 @@ fun ArticleReaderContent(
                     horizontalArrangement = Arrangement.spacedBy(spacing.xs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (onAskAssistant != null) {
+                        LaterboxIconButton(
+                            iconRes = LaterboxIcons.Sparkles,
+                            contentDescription = "Ask Assistant about this article",
+                            tint = colors.accentPrimary,
+                            onClick = {
+                                val loadedArticle = (uiState as? ArticleReaderUiState.Loaded)?.article
+                                onAskAssistant(
+                                    com.laterbox.app.ai.AssistantContextPayload.forArticle(
+                                        link = link,
+                                        article = loadedArticle
+                                    )
+                                )
+                            },
+                            modifier = Modifier.testTag("reader_ask_assistant_button")
+                        )
+                    }
+
                     Surface(
                         shape = LaterboxShapeTokens.Button,
                         color = colors.surfaceSecondary,

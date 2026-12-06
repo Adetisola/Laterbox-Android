@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.laterbox.app.ui.theme.LaterboxTheme
 
 /**
@@ -123,11 +124,19 @@ fun LaterboxPrimaryTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
+            val titleStyle = if (title.length > 14) {
+                typography.editorialDisplay.copy(
+                    fontSize = 23.sp,
+                    lineHeight = 27.sp
+                )
+            } else {
+                typography.editorialDisplay
+            }
             Text(
                 text = title,
-                style = typography.editorialDisplay,
+                style = titleStyle,
                 color = colors.textPrimary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {

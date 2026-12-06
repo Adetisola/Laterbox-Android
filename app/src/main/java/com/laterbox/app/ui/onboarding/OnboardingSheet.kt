@@ -1,16 +1,8 @@
 package com.laterbox.app.ui.onboarding
 
-import android.app.StatusBarManager
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Context
-import android.graphics.drawable.Icon as AndroidIcon
-import android.os.Build
-import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,15 +16,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -40,7 +32,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,32 +46,36 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.laterbox.app.R
 import com.laterbox.app.capture.ClipboardSuggestionManager
 import com.laterbox.app.capture.UrlCaptureExtractor
 import com.laterbox.app.capture.UrlExtractionResult
 import com.laterbox.app.domain.util.UrlNormalizer
-import com.laterbox.app.quicksave.QuickSaveTileService
 import com.laterbox.app.ui.components.LaterboxIcons
+import com.laterbox.app.ui.components.LaterboxPrimaryButton
 import com.laterbox.app.ui.components.LaterboxSecondaryButton
+import com.laterbox.app.ui.components.LaterboxShapeTokens
 import com.laterbox.app.ui.theme.LaterboxTheme
-import com.laterbox.app.ui.util.NotificationPermissionHelper
-import com.laterbox.app.ui.util.rememberNotificationPermissionRequester
 
+/**
+ * 1-step action-first welcome and revisit-able Starter Guide sheet.
+ * Works 100% offline with zero mandatory account or permission walls.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    onCompleteOnboardingWithOptions: ((seedStarterLink: Boolean, clipboardUrl: String?) -> Unit)? = null
+    onCompleteOnboardingWithOptions: ((seedStarterLink: Boolean, clipboardUrl: String?) -> Unit)? = null,
+    isStarterGuideRevisit: Boolean = false
 ) {
     val context = LocalContext.current
-    var currentStep by remember { mutableIntStateOf(1) }
-    var seedStarterLink by remember { mutableStateOf(true) }
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
 
-    val detectedClipboardLink = remember(context) {
+    val detectedClipboardLink = remember(context, isStarterGuideRevisit) {
+        if (isStarterGuideRevisit) return@remember null
         runCatching {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clipMeta = ClipboardSuggestionManager.extractClipMetadata(cm)
@@ -100,369 +95,212 @@ fun OnboardingSheet(
         mutableStateOf(detectedClipboardLink != null)
     }
 
-    var notificationsGranted by remember {
-        mutableStateOf(NotificationPermissionHelper.isNotificationPermissionGranted(context))
-    }
-    var notificationPermissionDenied by remember { mutableStateOf(false) }
-
-    LifecycleResumeEffect(Unit) {
-        notificationsGranted = NotificationPermissionHelper.isNotificationPermissionGranted(context)
-        onPauseOrDispose { }
-    }
-
-    val requestNotifications = rememberNotificationPermissionRequester(
-        onDenied = {
-            notificationsGranted = NotificationPermissionHelper.isNotificationPermissionGranted(context)
-            if (!notificationsGranted) notificationPermissionDenied = true
-        }
-    )
-
-    val completeFlow: () -> Unit = {
+    val finishOnboarding: (seedGuide: Boolean) -> Unit = { seedGuide ->
         val clipUrl = if (saveClipboardUrl) detectedClipboardLink?.first else null
         if (onCompleteOnboardingWithOptions != null) {
-            onCompleteOnboardingWithOptions(seedStarterLink, clipUrl)
+            onCompleteOnboardingWithOptions(seedGuide, clipUrl)
         } else {
             onDismiss()
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { finishOnboarding(false) },
         sheetState = sheetState,
-        containerColor = LaterboxTheme.colors.surfacePrimary,
+        shape = LaterboxTheme.shapes.Sheet,
+        containerColor = colors.surfaceElevated,
+        contentColor = colors.textPrimary,
         tonalElevation = 0.dp,
-        modifier = modifier
+        modifier = modifier.testTag("onboarding_welcome_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = LaterboxTheme.spacing.l, vertical = LaterboxTheme.spacing.m)
+                .padding(horizontal = spacing.l, vertical = spacing.xs)
         ) {
-            // Header: 2-Step Indicators & Skip Button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    (1..2).forEach { stepIndex ->
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (currentStep == stepIndex) LaterboxTheme.colors.accentPrimary
-                                    else LaterboxTheme.colors.borderSubtle
-                                )
-                        )
-                        if (stepIndex < 2) Spacer(modifier = Modifier.width(6.dp))
-                    }
-                }
-
-                TextButton(onClick = onDismiss) {
-                    Text(
-                        text = "Skip",
-                        style = LaterboxTheme.typography.metadataMono,
-                        color = LaterboxTheme.colors.textSecondary
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(LaterboxTheme.spacing.m))
-
-            AnimatedContent(
-                targetState = currentStep,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "onboarding_step"
-            ) { step ->
-                when (step) {
-                    1 -> StepOneValueAndStarter(
-                        seedStarterLink = seedStarterLink,
-                        onSeedStarterLinkChange = { seedStarterLink = it },
-                        clipboardDomain = detectedClipboardLink?.second,
-                        saveClipboardUrl = saveClipboardUrl,
-                        onSaveClipboardUrlChange = { saveClipboardUrl = it }
-                    )
-
-                    else -> StepTwoCaptureAndReminders(
-                        notificationsGranted = notificationsGranted,
-                        notificationPermissionDenied = notificationPermissionDenied,
-                        onEnableNotificationsClick = {
-                            requestNotifications {
-                                notificationsGranted = NotificationPermissionHelper.isNotificationPermissionGranted(context)
-                                if (notificationsGranted) notificationPermissionDenied = false
-                            }
-                        },
-                        onOpenNotificationSettings = {
-                            NotificationPermissionHelper.openAppNotificationSettings(context)
-                        }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(LaterboxTheme.spacing.l))
-
-            // Primary Action Button
-            Button(
-                onClick = {
-                    if (currentStep == 1) {
-                        currentStep = 2
-                    } else {
-                        completeFlow()
-                    }
-                },
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(LaterboxTheme.spacing.minTouchTarget)
-                    .testTag("onboarding_primary_cta"),
-                shape = RoundedCornerShape(LaterboxTheme.spacing.radiusSmall),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LaterboxTheme.colors.accentPrimary,
-                    contentColor = LaterboxTheme.colors.surfaceElevated
-                )
-            ) {
-                Text(
-                    text = if (currentStep == 1) "Next: Reminders & Capture →" else "Enter Laterbox",
-                    style = LaterboxTheme.typography.uiMedium.copy(fontWeight = FontWeight.Medium)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(LaterboxTheme.spacing.m))
-        }
-    }
-}
-
-@Composable
-private fun StepOneValueAndStarter(
-    seedStarterLink: Boolean,
-    onSeedStarterLinkChange: (Boolean) -> Unit,
-    clipboardDomain: String?,
-    saveClipboardUrl: Boolean,
-    onSaveClipboardUrlChange: (Boolean) -> Unit
-) {
-    val colors = LaterboxTheme.colors
-    val typography = LaterboxTheme.typography
-    val spacing = LaterboxTheme.spacing
-
-    Column {
-        Text(
-            text = "STEP 1 OF 2 — SAVE, READ OFFLINE & REMEMBER",
-            style = typography.metadataMono,
-            color = colors.accentPrimary,
-            letterSpacing = 1.sp
-        )
-        Spacer(modifier = Modifier.height(spacing.xs))
-        Text(
-            text = "A calm, private library for everything worth revisiting.",
-            style = typography.editorialDisplay.copy(fontSize = 23.sp, lineHeight = 29.sp),
-            color = colors.textPrimary
-        )
-        Spacer(modifier = Modifier.height(spacing.s))
-        Text(
-            text = "Share links from any browser or social app, read clean distraction-free articles offline, extract YouTube transcripts, and set gentle reminders — stored 100% locally.",
-            style = typography.bodyPrimary,
-            color = colors.textSecondary
-        )
-
-        Spacer(modifier = Modifier.height(spacing.md))
-
-        // Interactive Starter Guide Seed Toggle
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(spacing.cardRadius))
-                .background(colors.surfaceSecondary)
-                .border(spacing.hairline, colors.borderSubtle, RoundedCornerShape(spacing.cardRadius))
-                .clickable(role = Role.Switch) { onSeedStarterLinkChange(!seedStarterLink) }
-                .padding(horizontal = spacing.md, vertical = spacing.sm),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = spacing.sm)) {
-                Text(
-                    text = "Add a starter guide to my Inbox",
-                    style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = "Try Reader Mode & card triage immediately",
-                    style = typography.metaText,
-                    color = colors.textSecondary
-                )
-            }
-            Switch(
-                checked = seedStarterLink,
-                onCheckedChange = onSeedStarterLinkChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = colors.surfaceElevated,
-                    checkedTrackColor = colors.accentPrimary
-                )
-            )
-        }
-
-        // Optional 1-Tap Clipboard URL Offer
-        if (clipboardDomain != null) {
-            Spacer(modifier = Modifier.height(spacing.sm))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(spacing.cardRadius))
-                    .background(colors.accentContainer.copy(alpha = 0.45f))
-                    .border(spacing.hairline, colors.accentPrimary.copy(alpha = 0.35f), RoundedCornerShape(spacing.cardRadius))
-                    .clickable(role = Role.Switch) { onSaveClipboardUrlChange(!saveClipboardUrl) }
-                    .padding(horizontal = spacing.md, vertical = spacing.sm),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
             ) {
                 Row(
-                    modifier = Modifier.weight(1f).padding(end = spacing.sm),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        painter = painterResource(id = LaterboxIcons.Globe),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = colors.accentPrimary
+                    Text(
+                        text = if (isStarterGuideRevisit) "STARTER GUIDE" else "WELCOME TO LATERBOX",
+                        style = typography.metadataMono,
+                        color = colors.accentPrimary,
+                        letterSpacing = 1.sp
                     )
-                    Spacer(modifier = Modifier.width(spacing.sm))
-                    Column {
+                    TextButton(
+                        onClick = { finishOnboarding(false) },
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
                         Text(
-                            text = "Save link on clipboard",
-                            style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = clipboardDomain,
-                            style = typography.metaText,
-                            color = colors.accentPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Close",
+                            style = typography.uiMedium,
+                            color = colors.textSecondary
                         )
                     }
                 }
-                Switch(
-                    checked = saveClipboardUrl,
-                    onCheckedChange = onSaveClipboardUrlChange,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.surfaceElevated,
-                        checkedTrackColor = colors.accentPrimary
-                    )
+
+                Spacer(modifier = Modifier.height(spacing.xs))
+
+                Text(
+                    text = "A calm home for everything worth coming back to.",
+                    style = typography.editorialDisplay.copy(fontSize = 22.sp, lineHeight = 27.sp),
+                    color = colors.textPrimary
                 )
+                Spacer(modifier = Modifier.height(spacing.xs))
+                Text(
+                    text = "Save links from any app, read clean distraction-free articles offline, and pick up shows right where you left off.",
+                    style = typography.bodyPrimary,
+                    color = colors.textSecondary
+                )
+
+                Spacer(modifier = Modifier.height(spacing.sm))
+
+                Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                    WelcomeCapabilityRow(
+                        iconRes = LaterboxIcons.Plus,
+                        title = "Save in one tap",
+                        subtitle = "Paste links, use Android Share, or tap Quick Save (+) anytime"
+                    )
+                    WelcomeCapabilityRow(
+                        iconRes = LaterboxIcons.Folder,
+                        title = "Stay organized effortlessly",
+                        subtitle = "Filter Unread & Archive, group into Collections, set gentle reminders"
+                    )
+                    WelcomeCapabilityRow(
+                        iconRes = LaterboxIcons.Play,
+                        title = "Read & Watch offline",
+                        subtitle = "Saved articles, YouTube transcripts, and downloads stay private on your device"
+                    )
+                }
+
+                if (detectedClipboardLink != null) {
+                    Spacer(modifier = Modifier.height(spacing.sm))
+                    Surface(
+                        shape = LaterboxShapeTokens.Card,
+                        color = colors.accentContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(spacing.hairline, colors.accentPrimary.copy(alpha = 0.3f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Switch) { saveClipboardUrl = !saveClipboardUrl }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = spacing.md, vertical = spacing.xs),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = spacing.sm)
+                            ) {
+                                Text(
+                                    text = "Save link in your clipboard",
+                                    style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = detectedClipboardLink.second,
+                                    style = typography.metaText,
+                                    color = colors.accentPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Switch(
+                                checked = saveClipboardUrl,
+                                onCheckedChange = { saveClipboardUrl = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = colors.onAccentPrimary,
+                                    checkedTrackColor = colors.accentPrimary
+                                )
+                            )
+                        }
+                    }
+                }
             }
+
+            Spacer(modifier = Modifier.height(spacing.md))
+
+            LaterboxPrimaryButton(
+                text = if (isStarterGuideRevisit) "Back to Laterbox" else "Start exploring",
+                onClick = { finishOnboarding(false) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("onboarding_primary_cta")
+            )
+
+            Spacer(modifier = Modifier.height(spacing.xs))
+
+            LaterboxSecondaryButton(
+                text = "See what Laterbox can do",
+                onClick = { finishOnboarding(true) },
+                leadingIcon = LaterboxIcons.Sparkles,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("onboarding_starter_guide_cta")
+            )
+
+            Spacer(modifier = Modifier.height(spacing.sm))
         }
     }
 }
 
 @Composable
-private fun StepTwoCaptureAndReminders(
-    notificationsGranted: Boolean,
-    notificationPermissionDenied: Boolean,
-    onEnableNotificationsClick: () -> Unit,
-    onOpenNotificationSettings: () -> Unit
+private fun WelcomeCapabilityRow(
+    iconRes: Int,
+    title: String,
+    subtitle: String
 ) {
-    val context = LocalContext.current
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
 
-    Column {
-        Text(
-            text = "STEP 2 OF 2 — REMINDERS & 1-TAP CAPTURE",
-            style = typography.metadataMono,
-            color = colors.accentPrimary,
-            letterSpacing = 1.sp
-        )
-        Spacer(modifier = Modifier.height(spacing.xs))
-        Text(
-            text = "Remember what you saved, when it counts.",
-            style = typography.editorialDisplay.copy(fontSize = 23.sp, lineHeight = 29.sp),
-            color = colors.textPrimary
-        )
-        Spacer(modifier = Modifier.height(spacing.s))
-        Text(
-            text = "Allow gentle reminder notifications for links you schedule, and add the Quick Settings tile to capture copied URLs from anywhere.",
-            style = typography.bodyPrimary,
-            color = colors.textSecondary
-        )
-        Spacer(modifier = Modifier.height(spacing.md))
-
-        // Reminder Notification Permission Card
-        if (notificationsGranted) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(spacing.cardRadius))
-                    .background(colors.accentContainer.copy(alpha = 0.4f))
-                    .border(spacing.hairline, colors.accentPrimary.copy(alpha = 0.35f), RoundedCornerShape(spacing.cardRadius))
-                    .padding(spacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.sm)
-            ) {
-                Icon(
-                    painter = painterResource(id = LaterboxIcons.Check),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = colors.accentPrimary
-                )
-                Text(
-                    text = "Reminder notifications enabled",
-                    style = typography.uiMedium,
-                    color = colors.accentPrimary
-                )
-            }
-        } else {
-            LaterboxSecondaryButton(
-                text = if (notificationPermissionDenied) "Open Notification Settings" else "Enable Reminder Notifications",
-                onClick = if (notificationPermissionDenied) onOpenNotificationSettings else onEnableNotificationsClick,
-                leadingIcon = LaterboxIcons.Bell,
-                modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(spacing.cardRadius))
+            .background(colors.surfaceSecondary)
+            .border(spacing.hairline, colors.borderSubtle, RoundedCornerShape(spacing.cardRadius))
+            .padding(horizontal = spacing.md, vertical = spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.sm)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(LaterboxShapeTokens.IconButton)
+                .background(colors.accentContainer.copy(alpha = 0.65f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(id = iconRes),
+                contentDescription = null,
+                tint = colors.accentPrimary,
+                modifier = Modifier.size(18.dp)
             )
         }
-
-        Spacer(modifier = Modifier.height(spacing.sm))
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            LaterboxSecondaryButton(
-                text = "Add 'Save to Laterbox' Quick Tile",
-                onClick = {
-                    val statusBarManager = context.getSystemService(StatusBarManager::class.java)
-                    val componentName = ComponentName(context, QuickSaveTileService::class.java)
-                    statusBarManager?.requestAddTileService(
-                        componentName,
-                        context.getString(R.string.save_to_laterbox),
-                        AndroidIcon.createWithResource(context, R.drawable.ic_tile_save),
-                        { it.run() },
-                        { result ->
-                            if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
-                                com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
-                                    context = context,
-                                    message = "Tile added to Quick Settings!",
-                                    variant = com.laterbox.app.ui.components.LaterboxToastVariant.SUCCESS
-                                )
-                            }
-                        }
-                    )
-                },
-                leadingIcon = LaterboxIcons.Plus,
-                modifier = Modifier.fillMaxWidth()
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
             )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(spacing.cardRadius))
-                    .background(colors.surfaceSecondary)
-                    .border(spacing.hairline, colors.borderSubtle, RoundedCornerShape(spacing.cardRadius))
-                    .padding(spacing.md),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Quick Tile: Pull down Quick Settings → Edit → Drag 'Save to Laterbox'",
-                    style = typography.metadataMono,
-                    color = colors.textPrimary
-                )
-            }
+            Text(
+                text = subtitle,
+                style = typography.metaText,
+                color = colors.textSecondary
+            )
         }
     }
 }

@@ -103,8 +103,6 @@ import com.laterbox.app.domain.model.SavedLink
 import com.laterbox.app.media.domain.model.DownloadState
 import com.laterbox.app.media.ui.downloads.DownloadsTab
 import com.laterbox.app.ui.AppViewModelProvider
-import com.laterbox.app.ui.archive.ArchiveScreen
-import com.laterbox.app.ui.archive.ArchiveViewModel
 import com.laterbox.app.ui.chat.ChatScreen
 import com.laterbox.app.ui.chat.ChatViewModel
 import com.laterbox.app.ui.collections.CollectionDetailScreen
@@ -112,17 +110,18 @@ import com.laterbox.app.ui.collections.CollectionDetailViewModel
 import com.laterbox.app.ui.collections.CollectionsScreen
 import com.laterbox.app.ui.collections.CollectionsViewModel
 import com.laterbox.app.ai.speech.SpeechStatus
-import com.laterbox.app.ui.components.BottomBarDestination
-import com.laterbox.app.ui.components.FloatingChatComposer
-import com.laterbox.app.ui.components.InboxActionDock
-import com.laterbox.app.ui.components.LaterboxBottomBar
+import com.laterbox.app.ui.components.DockedNavDestination
+import com.laterbox.app.ui.components.LaterboxDockedBottomBar
 import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.appendDictatedTranscript
-import com.laterbox.app.ui.components.LaterboxModalDrawerSheet
 import com.laterbox.app.ui.components.LaterboxPersistentSidePanel
 import com.laterbox.app.ui.components.sectionForRoute
+import com.laterbox.app.ui.home.HomeScreen
+import com.laterbox.app.ui.home.HomeViewModel
 import com.laterbox.app.ui.inbox.InboxScreen
+import com.laterbox.app.ui.inbox.InboxTabScope
 import com.laterbox.app.ui.inbox.InboxViewModel
+import com.laterbox.app.ui.onboarding.OnboardingSheet
 import com.laterbox.app.ui.reader.ArticleReaderUiState
 import com.laterbox.app.ui.settings.SettingsScreen
 import com.laterbox.app.ui.settings.SettingsViewModel
@@ -134,6 +133,7 @@ import com.laterbox.app.ui.sheets.SavedItemDetailViewModel
 import com.laterbox.app.ui.sheets.isReaderEligible
 import com.laterbox.app.ui.theme.LaterboxMotion
 import com.laterbox.app.ui.theme.LaterboxTheme
+import com.laterbox.app.ui.theme.LocalLaterboxBottomChromePadding
 import com.laterbox.app.ui.theme.rememberReducedMotion
 import com.laterbox.app.ui.util.BrowserLauncher
 import com.laterbox.app.ui.util.rememberLaterboxHaptics
@@ -159,6 +159,7 @@ fun LaterboxApp(
     val reducedMotion = rememberReducedMotion()
 
     // Root-shell ViewModels only; screen/sheet ViewModels are scoped to their destinations/overlays.
+    val homeViewModel: HomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
     val inboxViewModel: InboxViewModel = viewModel(factory = AppViewModelProvider.Factory)
     val settingsViewModel: SettingsViewModel = viewModel(factory = AppViewModelProvider.Factory)
     val downloadsViewModel: com.laterbox.app.media.ui.downloads.DownloadsViewModel = viewModel(factory = AppViewModelProvider.Factory)
@@ -229,36 +230,44 @@ fun LaterboxApp(
     val handleRemoteAction: (String) -> Unit = { destination ->
         val clean = destination.trim()
         when (clean) {
-            "inbox" -> navController.navigate(LaterboxDestination.Inbox.route) {
-                popUpTo(LaterboxDestination.Inbox.route) { inclusive = true }
+            "home" -> navController.navigate(LaterboxDestination.Home.route) {
+                popUpTo(LaterboxDestination.Home.route) { inclusive = true }
                 launchSingleTop = true
             }
+            "inbox" -> {
+                inboxViewModel.onSelectTabScope(InboxTabScope.ALL)
+                navController.navigate(LaterboxDestination.Inbox.route) {
+                    popUpTo(LaterboxDestination.Home.route)
+                    launchSingleTop = true
+                }
+            }
             "collections" -> navController.navigate(LaterboxDestination.Collections.route) {
-                popUpTo(LaterboxDestination.Inbox.route)
+                popUpTo(LaterboxDestination.Home.route)
                 launchSingleTop = true
             }
             "movies" -> if (moviesTvEnabled) {
                 navController.navigate(LaterboxDestination.Movies.route) {
-                    popUpTo(LaterboxDestination.Inbox.route)
+                    popUpTo(LaterboxDestination.Home.route)
                     launchSingleTop = true
                 }
             }
             "downloads" -> navController.navigate(LaterboxDestination.Downloads.route) {
-                popUpTo(LaterboxDestination.Inbox.route)
+                popUpTo(LaterboxDestination.Home.route)
                 launchSingleTop = true
             }
-            "archive" -> navController.navigate(LaterboxDestination.Archive.route) {
-                popUpTo(LaterboxDestination.Inbox.route)
-                launchSingleTop = true
+            "archive" -> {
+                inboxViewModel.onSelectTabScope(InboxTabScope.ARCHIVE)
+                navController.navigate(LaterboxDestination.Inbox.route) {
+                    popUpTo(LaterboxDestination.Home.route)
+                    launchSingleTop = true
+                }
             }
             "assistant" -> if (effectiveAssistantEnabled) {
                 navController.navigate(LaterboxDestination.Chat.createRoute()) {
-                    popUpTo(LaterboxDestination.Inbox.route)
                     launchSingleTop = true
                 }
             }
             "settings" -> navController.navigate(LaterboxDestination.Settings.route) {
-                popUpTo(LaterboxDestination.Inbox.route)
                 launchSingleTop = true
             }
             else -> if (clean.startsWith("https://", ignoreCase = true)) {
@@ -267,6 +276,7 @@ fun LaterboxApp(
         }
     }
 
+    val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val inboxUiState by inboxViewModel.uiState.collectAsStateWithLifecycle()
     val chatUiState by chatViewModel.uiState.collectAsState()
     val recentConversations by chatViewModel.recentConversations.collectAsState()
@@ -281,25 +291,23 @@ fun LaterboxApp(
         }
     }
 
-    // Hoisted nav-scoped list/grid states & composer state so scroll & draft survive navigation
+    // Hoisted nav-scoped list/grid states & bottom chrome measurement so scroll & insets survive navigation
+    val homeListState = rememberLazyListState()
     val inboxListState = rememberLazyListState()
     val collectionsGridState = rememberLazyGridState()
-    val archiveListState = rememberLazyListState()
     val downloadsListState = rememberLazyListState()
     val moviesHomeListState = rememberLazyListState()
     val moviesFilteredListState = rememberLazyListState()
-    var inboxComposerText by rememberSaveable { mutableStateOf("") }
-    var isInboxComposerExpanded by rememberSaveable { mutableStateOf(false) }
-    var inboxOverlayHeightPx by remember { mutableIntStateOf(0) }
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
     var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    var showStarterGuideSheet by rememberSaveable { mutableStateOf(false) }
 
-    val collapseInboxComposer: () -> Unit = {
-        runCatching { focusManager.clearFocus(force = true) }
-        keyboardController?.hide()
-        isInboxComposerExpanded = false
+    val openAssistantWithContext: (com.laterbox.app.ai.AssistantContextPayload?) -> Unit = { ctxPayload ->
+        haptics.tick()
+        chatViewModel.attachContext(ctxPayload, prefillDraft = false)
+        navController.navigate(LaterboxDestination.Chat.createRoute()) {
+            launchSingleTop = true
+        }
     }
 
     var pendingAudioConsentTarget by remember { mutableStateOf<String?>(null) }
@@ -317,29 +325,17 @@ fun LaterboxApp(
         analyticsTracker?.trackScreenRoute(currentRoute)
     }
 
-    LaunchedEffect(effectiveAssistantEnabled) {
-        if (!effectiveAssistantEnabled) {
-            collapseInboxComposer()
-        }
-    }
-
     LaunchedEffect(moviesTvEnabled, currentRoute) {
         if (!moviesTvEnabled && currentRoute != null && currentRoute.startsWith("movies")) {
-            navController.navigate(LaterboxDestination.Inbox.route) {
-                popUpTo(LaterboxDestination.Inbox.route) { inclusive = true }
+            navController.navigate(LaterboxDestination.Home.route) {
+                popUpTo(LaterboxDestination.Home.route) { inclusive = true }
                 launchSingleTop = true
             }
         }
     }
 
-    val startTargetDictation: (String) -> Unit = { target ->
-        if (target == "INBOX") {
-            chatViewModel.startDictation { transcript ->
-                inboxComposerText = appendDictatedTranscript(inboxComposerText, transcript)
-            }
-        } else {
-            chatViewModel.startDictationIntoChatDraft()
-        }
+    val startTargetDictation: (String) -> Unit = { _ ->
+        chatViewModel.startDictationIntoChatDraft()
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
@@ -488,10 +484,30 @@ fun LaterboxApp(
     LaunchedEffect(initialOpenDestination) {
         val (dest, prompt) = initialOpenDestination ?: return@LaunchedEffect
         when {
+            dest == "home" || dest == LaterboxDestination.Home.route -> {
+                navController.navigate(LaterboxDestination.Home.route) {
+                    popUpTo(LaterboxDestination.Home.route) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+            dest == "inbox" || dest == LaterboxDestination.Inbox.route -> {
+                inboxViewModel.onSelectTabScope(InboxTabScope.ALL)
+                navController.navigate(LaterboxDestination.Inbox.route) {
+                    popUpTo(LaterboxDestination.Home.route)
+                    launchSingleTop = true
+                }
+            }
+            dest == "archive" || dest == LaterboxDestination.Archive.route -> {
+                inboxViewModel.onSelectTabScope(InboxTabScope.ARCHIVE)
+                navController.navigate(LaterboxDestination.Inbox.route) {
+                    popUpTo(LaterboxDestination.Home.route)
+                    launchSingleTop = true
+                }
+            }
             dest == "downloads" || dest == LaterboxDestination.Downloads.route -> {
                 downloadsViewModel.onTabSelected(DownloadsTab.QUEUE)
                 navController.navigate(LaterboxDestination.Downloads.route) {
-                    popUpTo(LaterboxDestination.Inbox.route)
+                    popUpTo(LaterboxDestination.Home.route)
                     launchSingleTop = true
                 }
             }
@@ -500,7 +516,7 @@ fun LaterboxApp(
             }
             dest == "movies" || dest == LaterboxDestination.Movies.route -> {
                 navController.navigate(LaterboxDestination.Movies.route) {
-                    popUpTo(LaterboxDestination.Inbox.route)
+                    popUpTo(LaterboxDestination.Home.route)
                     launchSingleTop = true
                 }
             }
@@ -532,16 +548,6 @@ fun LaterboxApp(
         }
     }
 
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    BackHandler(enabled = drawerState.isOpen) {
-        coroutineScope.launch { drawerState.close() }
-    }
-    val activeTabDockSpec = com.laterbox.app.ui.components.ContextualTabDockResolver.resolveForRoute(currentRoute)
-
-    BackHandler(enabled = activeTabDockSpec != null && isInboxComposerExpanded && !drawerState.isOpen) {
-        collapseInboxComposer()
-    }
-
     androidx.compose.runtime.CompositionLocalProvider(
         com.laterbox.app.ui.components.LocalLaterboxToastController provides toastController
     ) {
@@ -550,6 +556,7 @@ fun LaterboxApp(
         val currentSection = sectionForRoute(currentRoute)
         val topLevelBottomBarRoutes = remember {
             setOf(
+                LaterboxDestination.Home.route,
                 LaterboxDestination.Inbox.route,
                 LaterboxDestination.Collections.route,
                 LaterboxDestination.Movies.route,
@@ -563,27 +570,9 @@ fun LaterboxApp(
             }
         }
         val isLocalVideoViewerActive = activeViewerAsset?.mediaType == com.laterbox.app.media.domain.model.MediaType.VIDEO
-        val isInboxOverlayVisible = activeTabDockSpec != null &&
-            !isLocalVideoViewerActive &&
-            !(currentRoute == LaterboxDestination.Inbox.route && inboxUiState.isSelectionMode) &&
-            inboxUiState.hasCompletedOnboarding
-
-        LaunchedEffect(isInboxOverlayVisible, currentRoute) {
-            if (!isInboxOverlayVisible) {
-                inboxOverlayHeightPx = 0
-                isInboxComposerExpanded = false
-            }
-        }
-
-        val closeDrawerIfNarrow: () -> Unit = {
-            if (!isWideTablet) {
-                coroutineScope.launch { drawerState.close() }
-            }
-        }
 
         val navigateTopLevel: (String) -> Unit = { route ->
             haptics.tick()
-            closeDrawerIfNarrow()
             if (route == currentRoute && route in topLevelBottomBarRoutes) {
                 scrollToTopByRoute[route]?.tryEmit(Unit)
             } else {
@@ -599,47 +588,45 @@ fun LaterboxApp(
 
         val handleNewChat: () -> Unit = {
             haptics.tick()
-            closeDrawerIfNarrow()
             chatViewModel.startNewChat()
             navController.navigate(LaterboxDestination.Chat.createRoute()) {
-                popUpTo(LaterboxDestination.Inbox.route)
                 launchSingleTop = true
             }
         }
 
         val handleOpenConversation: (com.laterbox.app.data.local.entity.ChatConversationEntity) -> Unit = { conv ->
             haptics.tick()
-            closeDrawerIfNarrow()
             chatViewModel.selectConversation(conv.id)
             navController.navigate(LaterboxDestination.Chat.createRoute(conversationId = conv.id)) {
-                popUpTo(LaterboxDestination.Inbox.route)
                 launchSingleTop = true
             }
         }
 
-        val openMenuHandler: (() -> Unit)? = if (isWideTablet) {
-            null
-        } else {
-            {
-                haptics.tick()
-                coroutineScope.launch { drawerState.open() }
-            }
-        }
+        // Drawer retired on phones; wide tablets use LaterboxPersistentSidePanel so menu button is absent everywhere.
+        val openMenuHandler: (() -> Unit)? = null
 
         val mainContent: @Composable () -> Unit = {
             val density = LocalDensity.current
             val miniPlayerState by com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState.collectAsState()
             val isImmersivePlayerRoute = currentRoute == LaterboxDestination.MoviePlayer.route || isLocalVideoViewerActive
             val isImeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
+            val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
             val showHandsetBottomBar = !isWideTablet &&
                 !isImmersivePlayerRoute &&
                 currentRoute in topLevelBottomBarRoutes &&
                 !inboxUiState.isSelectionMode &&
-                inboxUiState.hasCompletedOnboarding &&
-                !(isInboxOverlayVisible && isInboxComposerExpanded && isImeVisible)
+                homeUiState.hasCompletedOnboarding
 
             LaunchedEffect(showHandsetBottomBar) {
                 if (!showHandsetBottomBar) bottomBarHeightPx = 0
+            }
+
+            val measuredChromeDp = if (bottomChromeHeightPx > 0) {
+                with(density) { bottomChromeHeightPx.toDp() }
+            } else if (!isImmersivePlayerRoute) {
+                navBarBottomDp
+            } else {
+                0.dp
             }
 
             @OptIn(ExperimentalComposeUiApi::class)
@@ -670,6 +657,9 @@ fun LaterboxApp(
                             reducedMotion = reducedMotion,
                         )
                     }
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalLaterboxBottomChromePadding provides measuredChromeDp
+                    ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -677,6 +667,7 @@ fun LaterboxApp(
                     ) {
                     val topLevelRoutes = remember {
                         setOf(
+                            LaterboxDestination.Home.route,
                             LaterboxDestination.Inbox.route,
                             LaterboxDestination.Collections.route,
                             LaterboxDestination.Movies.route,
@@ -689,7 +680,7 @@ fun LaterboxApp(
 
                     NavHost(
                         navController = navController,
-                        startDestination = LaterboxDestination.Inbox.route,
+                        startDestination = LaterboxDestination.Home.route,
                         enterTransition = {
                             if (reducedMotion) {
                                 fadeIn(animationSpec = LaterboxMotion.tweenSpec(0, reducedMotion = true))
@@ -743,6 +734,117 @@ fun LaterboxApp(
                             }
                         }
                     ) {
+                        // Home Screen (Calm Resume-First Launchpad)
+                        composable(LaterboxDestination.Home.route) {
+                            HomeScreen(
+                                uiState = homeUiState,
+                                assistantEnabled = effectiveAssistantEnabled,
+                                onSearchQueryChange = homeViewModel::onSearchQueryChange,
+                                onClearSearch = homeViewModel::clearSearch,
+                                onAddLinkClick = {
+                                    pendingSaveReset = true
+                                    showSaveSheet = true
+                                },
+                                onAssistantClick = {
+                                    openAssistantWithContext(null)
+                                },
+                                onNotificationHistoryClick = {
+                                    navController.navigate(LaterboxDestination.NotificationHistory.route)
+                                },
+                                onSettingsClick = {
+                                    navController.navigate(LaterboxDestination.Settings.route)
+                                },
+                                onOpenInboxTab = {
+                                    inboxViewModel.onSelectTabScope(InboxTabScope.ALL)
+                                    navigateTopLevel(LaterboxDestination.Inbox.route)
+                                },
+                                onOpenWatchTab = {
+                                    navigateTopLevel(LaterboxDestination.Movies.route)
+                                },
+                                onOpenCollection = { collection ->
+                                    navController.navigate(
+                                        LaterboxDestination.CollectionDetail.createRoute(
+                                            collectionId = collection.id,
+                                            collectionName = collection.name
+                                        )
+                                    )
+                                },
+                                onContinueWatchingClick = { watchItem ->
+                                    context.startActivity(
+                                        com.laterbox.app.movies.playback.PlayerActivity.createStreamIntent(
+                                            context = context,
+                                            providerId = watchItem.providerId,
+                                            titleId = watchItem.titleId,
+                                            seasonNumber = watchItem.seasonNumber,
+                                            episodeNumber = watchItem.episodeNumber
+                                        )
+                                    )
+                                },
+                                onMoviePickClick = { title ->
+                                    navController.navigate(
+                                        LaterboxDestination.MovieDetail.createRoute(
+                                            providerId = title.providerId,
+                                            titleId = title.id
+                                        )
+                                    )
+                                },
+                                onLinkClick = handleCardTap,
+                                onQuickOpenClick = handleOpenLink,
+                                onToggleRead = { link -> inboxViewModel.onToggleRead(link.id, link.isRead) },
+                                onArchive = { link ->
+                                    inboxViewModel.onArchive(link.id)
+                                    coroutineScope.launch {
+                                        val undo = toastController.showAndAwaitAction(
+                                            message = "Link archived",
+                                            actionLabel = "Undo"
+                                        )
+                                        if (undo) {
+                                            inboxViewModel.unarchive(link.id)
+                                        }
+                                    }
+                                },
+                                onDelete = { link ->
+                                    inboxViewModel.onDelete(link.id)
+                                    coroutineScope.launch {
+                                        val undo = toastController.showAndAwaitAction(
+                                            message = "Link deleted",
+                                            actionLabel = "Undo"
+                                        )
+                                        if (undo) {
+                                            inboxViewModel.onRestore(link)
+                                        }
+                                    }
+                                },
+                                onReminderClick = { reminder ->
+                                    when {
+                                        reminder.link != null -> handleCardTap(reminder.link)
+                                        reminder.mediaProviderId != null && reminder.mediaTitleId != null -> {
+                                            navController.navigate(
+                                                LaterboxDestination.MovieDetail.createRoute(
+                                                    providerId = reminder.mediaProviderId,
+                                                    titleId = reminder.mediaTitleId
+                                                )
+                                            )
+                                        }
+                                    }
+                                },
+                                onDismissReminder = { reminder ->
+                                    when {
+                                        reminder.link != null -> homeViewModel.dismissLinkReminder(reminder.link.id)
+                                        reminder.mediaProviderId != null && reminder.mediaTitleId != null -> {
+                                            homeViewModel.dismissViewingReminder(
+                                                reminder.mediaProviderId,
+                                                reminder.mediaTitleId
+                                            )
+                                        }
+                                    }
+                                },
+                                onSeedStarterGuide = inboxViewModel::seedStarterGuide,
+                                listState = homeListState,
+                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Home.route)
+                            )
+                        }
+
                         // Inbox Screen
                         composable(LaterboxDestination.Inbox.route) {
                             InboxScreen(
@@ -753,6 +855,7 @@ fun LaterboxApp(
                                 onFilterContentType = inboxViewModel::onFilterContentType,
                                 onFilterDateRange = inboxViewModel::onFilterDateRange,
                                 onFilterQuickFilter = inboxViewModel::onFilterQuickFilter,
+                                onSelectTabScope = inboxViewModel::onSelectTabScope,
                                 onArchiveAllRead = {
                                     inboxViewModel.onArchiveAllRead { archivedIds ->
                                         coroutineScope.launch {
@@ -778,6 +881,8 @@ fun LaterboxApp(
                                 onNotificationHistoryClick = {
                                     navController.navigate(LaterboxDestination.NotificationHistory.route)
                                 },
+                                onAssistantClick = { openAssistantWithContext(null) },
+                                showAssistantButton = effectiveAssistantEnabled,
                                 onToggleViewMode = inboxViewModel::onToggleViewMode,
                                 onRefresh = inboxViewModel::refresh,
                                 onCompleteOnboarding = inboxViewModel::onCompleteOnboarding,
@@ -795,6 +900,18 @@ fun LaterboxApp(
                                         )
                                         if (undo) {
                                             inboxViewModel.unarchive(link.id)
+                                        }
+                                    }
+                                },
+                                onRestore = { link ->
+                                    inboxViewModel.unarchive(link.id)
+                                    coroutineScope.launch {
+                                        val undo = toastController.showAndAwaitAction(
+                                            message = "Restored to Inbox",
+                                            actionLabel = "Undo"
+                                        )
+                                        if (undo) {
+                                            inboxViewModel.onArchive(link.id)
                                         }
                                     }
                                 },
@@ -841,11 +958,7 @@ fun LaterboxApp(
                                 onDismissClipboardSuggestion = inboxViewModel::dismissClipboardSuggestion,
                                 onMenuClick = openMenuHandler,
                                 listState = inboxListState,
-                                bottomComposerHeightPx = if (isInboxOverlayVisible) {
-                                    inboxOverlayHeightPx + (if (showHandsetBottomBar) bottomBarHeightPx else 0)
-                                } else {
-                                    0
-                                },
+                                bottomComposerHeightPx = 0,
                                 remoteConfig = remoteConfig,
                                 dismissedAnnouncementIds = dismissedAnnouncementIds,
                                 onRemoteAction = handleRemoteAction,
@@ -1154,7 +1267,9 @@ fun LaterboxApp(
                                 },
                                 onCloseMiniPlayer = {
                                     com.laterbox.app.movies.playback.LaterboxPlaybackBridge.dismissMiniPlayer(context)
-                                }
+                                },
+                                onBackClick = { navController.popBackStack() },
+                                onClearAttachedContext = { chatViewModel.clearAttachedContext() }
                             )
                         }
 
@@ -1247,30 +1362,16 @@ fun LaterboxApp(
                             )
                         }
 
-                        // Archive Screen
+                        // Legacy Archive Route redirects into unified Inbox (Unread | All | Archive)
                         composable(LaterboxDestination.Archive.route) {
-                            val archiveViewModel: ArchiveViewModel = viewModel(factory = AppViewModelProvider.Factory)
-                            val uiState by archiveViewModel.uiState.collectAsStateWithLifecycle()
-                            ArchiveScreen(
-                                uiState = uiState,
-                                onSearchQueryChange = archiveViewModel::onSearchQueryChange,
-                                onClearSearch = archiveViewModel::onClearSearch,
-                                onLinkClick = handleCardTap,
-                                onQuickOpenClick = handleOpenLink,
-                                onRestoreLink = archiveViewModel::onRestoreLink,
-                                onOpenDeleteDialog = archiveViewModel::onOpenDeleteDialog,
-                                onCloseDeleteDialog = archiveViewModel::onCloseDeleteDialog,
-                                onPermanentDelete = archiveViewModel::onPermanentDelete,
-                                onSettingsClick = {
-                                    navController.navigate(LaterboxDestination.Settings.route)
-                                },
-                                onMenuClick = openMenuHandler,
-                                viewMode = preferences.inboxViewMode,
-                                mediaReadyLinkIds = inboxUiState.mediaReadyLinkIds,
-                                onToggleRead = { link -> inboxViewModel.onToggleRead(link.id, link.isRead) },
-                                listState = archiveListState,
-                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Archive.route)
-                            )
+                            LaunchedEffect(Unit) {
+                                inboxViewModel.onSelectTabScope(InboxTabScope.ARCHIVE)
+                                navController.navigate(LaterboxDestination.Inbox.route) {
+                                    popUpTo(LaterboxDestination.Archive.route) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                            Spacer(modifier = Modifier.fillMaxSize())
                         }
 
                         // Downloads Screen
@@ -1980,6 +2081,7 @@ fun LaterboxApp(
                                         )
                                     }
                                 },
+                                onOpenStarterGuide = { showStarterGuideSheet = true }
                             )
                         }
 
@@ -2240,10 +2342,11 @@ fun LaterboxApp(
                         }
                     }
 
-                    // Persistent Bottom Chrome: Multi-Surface Floating Notice + Inbox Action Dock / Composer + In-App Mini-Player + Handset Bottom Navigation Bar
+                    // Persistent Bottom Chrome: Multi-Surface Floating Notice + In-App Mini-Player + Docked 4-Tab Navigation Bar
                     val isChatRoute = currentRoute?.startsWith("chat") == true
                     val showGlobalMiniPlayer = miniPlayerState != null && !isChatRoute
                     val currentSurface = when {
+                        currentRoute == LaterboxDestination.Home.route -> com.laterbox.app.remoteconfig.RemoteUiSurface.INBOX
                         currentRoute == LaterboxDestination.Inbox.route -> com.laterbox.app.remoteconfig.RemoteUiSurface.INBOX
                         currentRoute == LaterboxDestination.Collections.route -> com.laterbox.app.remoteconfig.RemoteUiSurface.COLLECTIONS
                         currentRoute == LaterboxDestination.Movies.route -> com.laterbox.app.remoteconfig.RemoteUiSurface.MOVIES
@@ -2271,7 +2374,6 @@ fun LaterboxApp(
                         com.laterbox.app.remoteconfig.RemoteConfigLayoutHelper.BottomFloatingOverlayChoice.NONE
                     }
                     val showBottomOverlayColumn = showGlobalMiniPlayer ||
-                        isInboxOverlayVisible ||
                         showHandsetBottomBar ||
                         floatingOverlayChoice != com.laterbox.app.remoteconfig.RemoteConfigLayoutHelper.BottomFloatingOverlayChoice.NONE
                     LaunchedEffect(showBottomOverlayColumn) {
@@ -2285,7 +2387,7 @@ fun LaterboxApp(
                                 .onSizeChanged { bottomChromeHeightPx = it.height },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            val needsNavInsets = !showHandsetBottomBar && !isInboxOverlayVisible && !showGlobalMiniPlayer
+                            val needsNavInsets = !showHandsetBottomBar && !showGlobalMiniPlayer
                             val floatingOverlayModifier = Modifier
                                 .padding(horizontal = 16.dp, vertical = 6.dp)
                                 .let { mod ->
@@ -2307,127 +2409,6 @@ fun LaterboxApp(
                                     )
                                 }
                                 com.laterbox.app.remoteconfig.RemoteConfigLayoutHelper.BottomFloatingOverlayChoice.NONE -> Unit
-                            }
-                            if (isInboxOverlayVisible) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onSizeChanged { size ->
-                                            inboxOverlayHeightPx = size.height
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                                ) {
-                                    if (isInboxComposerExpanded && effectiveAssistantEnabled) {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.End
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable(
-                                                            role = Role.Button,
-                                                            onClickLabel = "Hide assistant composer",
-                                                            onClick = collapseInboxComposer
-                                                        )
-                                                        .testTag("inbox_composer_hide_button"),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = colors.surfaceElevated.copy(alpha = 0.94f),
-                                                        border = BorderStroke(1.dp, colors.borderSubtle),
-                                                        shadowElevation = 2.dp,
-                                                        modifier = Modifier.size(32.dp)
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(
-                                                                painter = painterResource(id = LaterboxIcons.Close),
-                                                                contentDescription = "Hide assistant composer",
-                                                                modifier = Modifier.size(16.dp),
-                                                                tint = colors.textSecondary
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            FloatingChatComposer(
-                                                text = inboxComposerText,
-                                                onTextChange = { inboxComposerText = it },
-                                                onSend = {
-                                                    val prompt = inboxComposerText.trim()
-                                                    if (prompt.isNotBlank()) {
-                                                        haptics.tick()
-                                                        inboxComposerText = ""
-                                                        collapseInboxComposer()
-                                                        navController.navigate(
-                                                            LaterboxDestination.Chat.createRoute(initialPrompt = prompt)
-                                                        )
-                                                    }
-                                                },
-                                                onAddLinkClick = {
-                                                    pendingSaveReset = true
-                                                    showSaveSheet = true
-                                                },
-                                                onMicClick = { beginDictationFor("INBOX") },
-                                                speechState = speechState,
-                                                onStopDictation = {
-                                                    chatViewModel.stopDictation { transcript ->
-                                                        inboxComposerText = appendDictatedTranscript(inboxComposerText, transcript)
-                                                    }
-                                                },
-                                                onSendDictation = {
-                                                    chatViewModel.stopDictation { transcript ->
-                                                        val combined = appendDictatedTranscript(inboxComposerText, transcript).trim()
-                                                        if (combined.isNotBlank()) {
-                                                            haptics.tick()
-                                                            inboxComposerText = ""
-                                                            collapseInboxComposer()
-                                                            navController.navigate(
-                                                                LaterboxDestination.Chat.createRoute(initialPrompt = combined)
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                onCancelDictation = { chatViewModel.cancelDictation() },
-                                                showAudioConsent = pendingAudioConsentTarget == "INBOX",
-                                                onAcceptAudioConsent = acceptAudioConsentAndStart,
-                                                onDismissAudioConsent = { pendingAudioConsentTarget = null }
-                                            )
-                                        }
-                                    } else if (activeTabDockSpec != null) {
-                                        InboxActionDock(
-                                            assistantEnabled = effectiveAssistantEnabled,
-                                            onAskClick = {
-                                                haptics.tick()
-                                                isInboxComposerExpanded = true
-                                            },
-                                            onSaveClick = {
-                                                haptics.tick()
-                                                when (activeTabDockSpec.kind) {
-                                                    com.laterbox.app.ui.components.TabQuickActionKind.SAVE_LINK -> {
-                                                        pendingSaveReset = true
-                                                        showSaveSheet = true
-                                                    }
-                                                    com.laterbox.app.ui.components.TabQuickActionKind.NEW_COLLECTION -> {
-                                                        createCollectionRequestNonce += 1
-                                                    }
-                                                    com.laterbox.app.ui.components.TabQuickActionKind.WATCHLIST -> {
-                                                        navController.navigate(LaterboxDestination.MoviesWatchlist.route)
-                                                    }
-                                                }
-                                            },
-                                            primaryLabel = activeTabDockSpec.primaryLabel,
-                                            primaryIconRes = activeTabDockSpec.primaryIconRes,
-                                            primaryButtonTestTag = activeTabDockSpec.primaryButtonTestTag
-                                        )
-                                    }
-                                }
                             }
                             if (!isChatRoute) {
                                 miniPlayerState?.let { activeMini ->
@@ -2469,24 +2450,26 @@ fun LaterboxApp(
                             }
 
                             if (showHandsetBottomBar) {
-                                val bottomDestination = when (currentRoute) {
-                                    LaterboxDestination.Collections.route -> BottomBarDestination.COLLECTIONS
-                                    LaterboxDestination.Movies.route -> BottomBarDestination.MOVIES
-                                    LaterboxDestination.Downloads.route -> BottomBarDestination.DOWNLOADS
-                                    LaterboxDestination.Archive.route -> BottomBarDestination.ARCHIVE
-                                    else -> BottomBarDestination.INBOX
+                                val dockedDestination = when (currentRoute) {
+                                    LaterboxDestination.Home.route -> DockedNavDestination.HOME
+                                    LaterboxDestination.Inbox.route,
+                                    LaterboxDestination.Archive.route -> DockedNavDestination.INBOX
+                                    LaterboxDestination.Movies.route,
+                                    LaterboxDestination.Downloads.route -> DockedNavDestination.WATCH
+                                    LaterboxDestination.Collections.route -> DockedNavDestination.COLLECTIONS
+                                    else -> DockedNavDestination.HOME
                                 }
-                                LaterboxBottomBar(
-                                    currentDestination = bottomDestination,
+                                LaterboxDockedBottomBar(
+                                    currentDestination = dockedDestination,
                                     downloadsBadgeCount = activeDownloadsCount,
-                                    showMoviesTab = moviesTvEnabled,
+                                    showWatchTab = moviesTvEnabled,
+                                    ownNavigationBarInsets = true,
                                     onDestinationSelected = { dest ->
                                         val targetRoute = when (dest) {
-                                            BottomBarDestination.INBOX -> LaterboxDestination.Inbox.route
-                                            BottomBarDestination.COLLECTIONS -> LaterboxDestination.Collections.route
-                                            BottomBarDestination.MOVIES -> LaterboxDestination.Movies.route
-                                            BottomBarDestination.DOWNLOADS -> LaterboxDestination.Downloads.route
-                                            BottomBarDestination.ARCHIVE -> LaterboxDestination.Archive.route
+                                            DockedNavDestination.HOME -> LaterboxDestination.Home.route
+                                            DockedNavDestination.INBOX -> LaterboxDestination.Inbox.route
+                                            DockedNavDestination.WATCH -> LaterboxDestination.Movies.route
+                                            DockedNavDestination.COLLECTIONS -> LaterboxDestination.Collections.route
                                         }
                                         if (targetRoute != currentRoute) {
                                             navigateTopLevel(targetRoute)
@@ -2496,14 +2479,6 @@ fun LaterboxApp(
                                         }
                                     },
                                     modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height }
-                                )
-                            } else if (isInboxOverlayVisible) {
-                                Spacer(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .windowInsetsPadding(
-                                            WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
-                                        )
                                 )
                             }
                         }
@@ -2535,6 +2510,7 @@ fun LaterboxApp(
                         )
                     }
                 }
+                }
             }
             }
         }
@@ -2548,11 +2524,17 @@ fun LaterboxApp(
                     recentConversations = recentConversations,
                     unreadNotificationCount = inboxUiState.unreadNotificationCount,
                     userName = preferences.userName,
-                    onNavigateInbox = { navigateTopLevel(LaterboxDestination.Inbox.route) },
+                    onNavigateInbox = {
+                        inboxViewModel.onSelectTabScope(InboxTabScope.ALL)
+                        navigateTopLevel(LaterboxDestination.Inbox.route)
+                    },
                     onNavigateCollections = { navigateTopLevel(LaterboxDestination.Collections.route) },
                     onNavigateMovies = { navigateTopLevel(LaterboxDestination.Movies.route) },
                     onNavigateDownloads = { navigateTopLevel(LaterboxDestination.Downloads.route) },
-                    onNavigateArchive = { navigateTopLevel(LaterboxDestination.Archive.route) },
+                    onNavigateArchive = {
+                        inboxViewModel.onSelectTabScope(InboxTabScope.ARCHIVE)
+                        navigateTopLevel(LaterboxDestination.Inbox.route)
+                    },
                     onNavigateNotifications = { navigateTopLevel(LaterboxDestination.NotificationHistory.route) },
                     onNavigateSettings = { navigateTopLevel(LaterboxDestination.Settings.route) },
                     onNewChatClick = handleNewChat,
@@ -2562,9 +2544,8 @@ fun LaterboxApp(
                     currentRoute = currentRoute,
                     onNavigateMoviesSubRoute = { subRoute ->
                         haptics.tick()
-                        closeDrawerIfNarrow()
                         navController.navigate(subRoute) {
-                            popUpTo(LaterboxDestination.Inbox.route)
+                            popUpTo(LaterboxDestination.Home.route)
                             launchSingleTop = false
                         }
                     },
@@ -2575,46 +2556,7 @@ fun LaterboxApp(
                 }
             }
         } else {
-            val gesturesEnabled = !isImmersivePlayerDestination &&
-                currentRoute?.startsWith("settings") != true &&
-                currentRoute?.startsWith("collection/") != true &&
-                currentRoute?.startsWith("movies/") != true
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                gesturesEnabled = gesturesEnabled,
-                drawerContent = {
-                    LaterboxModalDrawerSheet(
-                        currentSection = currentSection,
-                        activeConversationId = chatUiState.activeConversationId,
-                        recentConversations = recentConversations,
-                        unreadNotificationCount = inboxUiState.unreadNotificationCount,
-                        userName = preferences.userName,
-                        onNavigateInbox = { navigateTopLevel(LaterboxDestination.Inbox.route) },
-                        onNavigateCollections = { navigateTopLevel(LaterboxDestination.Collections.route) },
-                        onNavigateMovies = { navigateTopLevel(LaterboxDestination.Movies.route) },
-                        onNavigateDownloads = { navigateTopLevel(LaterboxDestination.Downloads.route) },
-                        onNavigateArchive = { navigateTopLevel(LaterboxDestination.Archive.route) },
-                        onNavigateNotifications = { navigateTopLevel(LaterboxDestination.NotificationHistory.route) },
-                        onNavigateSettings = { navigateTopLevel(LaterboxDestination.Settings.route) },
-                        onNewChatClick = handleNewChat,
-                        onConversationClick = handleOpenConversation,
-                        onDeleteConversation = { convId -> chatViewModel.deleteConversation(convId) },
-                        onRenameConversation = { convId, title -> chatViewModel.renameConversation(convId, title) },
-                        currentRoute = currentRoute,
-                        onNavigateMoviesSubRoute = { subRoute ->
-                            haptics.tick()
-                            closeDrawerIfNarrow()
-                            navController.navigate(subRoute) {
-                                popUpTo(LaterboxDestination.Inbox.route)
-                                launchSingleTop = false
-                            }
-                        },
-                        moviesTvEnabled = moviesTvEnabled
-                    )
-                }
-            ) {
-                mainContent()
-            }
+            mainContent()
         }
     }
 
@@ -2869,11 +2811,43 @@ fun LaterboxApp(
                     hasEnteredReaderInSession = true
                 }
             },
+            onAskAssistant = if (effectiveAssistantEnabled) {
+                { payload ->
+                    coroutineScope.launch {
+                        detailSheetState.hide()
+                        selectedLinkForDetails = null
+                        openAssistantWithContext(payload)
+                    }
+                }
+            } else {
+                null
+            },
             onDismissRequest = {
                 coroutineScope.launch {
                     detailSheetState.hide()
                     selectedLinkForDetails = null
                 }
+            }
+        )
+    }
+
+    // First-Launch Welcome (only genuinely new installs) & Settings Starter Guide Revisit
+    if ((!homeUiState.isLoading && homeUiState.shouldShowWelcomeSheet) || showStarterGuideSheet) {
+        val isRevisit = showStarterGuideSheet && homeUiState.hasCompletedOnboarding
+        OnboardingSheet(
+            isStarterGuideRevisit = isRevisit,
+            onDismiss = {
+                showStarterGuideSheet = false
+                if (!homeUiState.hasCompletedOnboarding) {
+                    inboxViewModel.onCompleteOnboarding()
+                }
+            },
+            onCompleteOnboardingWithOptions = { seedStarterLink, clipboardUrl ->
+                showStarterGuideSheet = false
+                inboxViewModel.completeOnboardingWithOptions(
+                    seedStarterLink = seedStarterLink,
+                    clipboardUrl = clipboardUrl
+                )
             }
         )
     }

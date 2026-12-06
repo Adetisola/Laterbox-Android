@@ -44,7 +44,11 @@ private data class InboxIntelligenceInputs(
     val remoteIntelligenceEnabled: Boolean = true,
     val dismissedResurfacedIds: Set<Long> = emptySet(),
     val dismissedCollectionLinkIds: Set<Long> = emptySet(),
-    val persistedDismissals: List<com.laterbox.app.data.local.entity.SuggestionDismissalEntity> = emptyList()
+    val persistedDismissals: List<com.laterbox.app.data.local.entity.SuggestionDismissalEntity> = emptyList(),
+    val tabScope: InboxTabScope = InboxTabScope.ALL,
+    val archivedCount: Int = 0,
+    val inboxUnreadCount: Int = 0,
+    val inboxReadCount: Int = 0
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -71,15 +75,24 @@ class InboxViewModel(
     private val _activeQuickFilter = MutableStateFlow(InboxQuickFilter.ALL)
     val activeQuickFilter: StateFlow<InboxQuickFilter> = _activeQuickFilter
 
+    private val _activeTabScope = MutableStateFlow(InboxTabScope.ALL)
+    val activeTabScope: StateFlow<InboxTabScope> = _activeTabScope
+
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing
 
     private val _clipboardSuggestion = MutableStateFlow<ClipboardSuggestion?>(null)
     val clipboardSuggestion: StateFlow<ClipboardSuggestion?> = _clipboardSuggestion
 
-    private val baseLinksFlow = _searchQuery.flatMapLatest { query ->
+    private val baseLinksFlow = combine(_searchQuery, _activeTabScope) { query, tabScope ->
+        query to tabScope
+    }.flatMapLatest { (query, tabScope) ->
         if (query.isBlank()) {
-            linkRepository.inboxLinks
+            if (tabScope == InboxTabScope.ARCHIVE) {
+                linkRepository.archivedLinks
+            } else {
+                linkRepository.inboxLinks
+            }
         } else {
             linkRepository.searchLinks(query)
         }
@@ -102,21 +115,38 @@ class InboxViewModel(
         ?.distinctUntilChanged()
         ?: flowOf(true)
 
+    private val scopeCountsFlow = combine(
+        _activeTabScope,
+        linkRepository.archivedLinks.map { it.size }.distinctUntilChanged(),
+        linkRepository.inboxLinks.map { list ->
+            val unread = list.count { !it.isRead }
+            val read = list.size - unread
+            unread to read
+        }.distinctUntilChanged()
+    ) { tabScope, archivedCount, (inboxUnread, inboxRead) ->
+        listOf(tabScope, archivedCount, inboxUnread, inboxRead)
+    }
+
     private val intelligenceInputsFlow = combine(
         combine(facetsFlow, collectionsFlow, remoteIntelEnabledFlow) { facets, collections, remoteEnabled ->
             Triple(facets, collections, remoteEnabled)
         },
         combine(_dismissedResurfacedIds, _dismissedCollectionLinkIds, activeDismissalsFlow) { dismissedResurfaced, dismissedColLinks, persisted ->
             Triple(dismissedResurfaced, dismissedColLinks, persisted)
-        }
-    ) { (facets, collections, remoteEnabled), (dismissedResurfaced, dismissedColLinks, persisted) ->
+        },
+        scopeCountsFlow
+    ) { (facets, collections, remoteEnabled), (dismissedResurfaced, dismissedColLinks, persisted), scopeCounts ->
         InboxIntelligenceInputs(
             facets = facets,
             collections = collections,
             remoteIntelligenceEnabled = remoteEnabled,
             dismissedResurfacedIds = dismissedResurfaced,
             dismissedCollectionLinkIds = dismissedColLinks,
-            persistedDismissals = persisted
+            persistedDismissals = persisted,
+            tabScope = scopeCounts[0] as InboxTabScope,
+            archivedCount = scopeCounts[1] as Int,
+            inboxUnreadCount = scopeCounts[2] as Int,
+            inboxReadCount = scopeCounts[3] as Int
         )
     }
 
@@ -148,8 +178,11 @@ class InboxViewModel(
         val selectedIds = args[10] as Set<Long>
         val intel = args[11] as InboxIntelligenceInputs
 
-        // If searching, filter out archived links since searchLinks searches all
-        val unarchived = rawLinks.filter { !it.isArchived }
+        val unarchived = when (intel.tabScope) {
+            InboxTabScope.ARCHIVE -> rawLinks.filter { it.isArchived }
+            InboxTabScope.UNREAD -> rawLinks.filter { !it.isArchived && !it.isRead }
+            InboxTabScope.ALL -> rawLinks.filter { !it.isArchived }
+        }
 
         val dateFiltered = if (dateFilter != DateRangeFilter.ALL) {
             unarchived.filter { dateFilter.matches(it.createdAt) }
@@ -205,7 +238,8 @@ class InboxViewModel(
             activePersistedCollection.mapNotNull { it.linkId.takeIf { id -> id > 0L } }
         val colDismissedHashes = activePersistedCollection.map { it.linkIdentityHash }.toSet()
 
-        val resurfaced = if (intelligenceActive && isIdle) {
+        val showAiSuggestions = intelligenceActive && isIdle && intel.tabScope != InboxTabScope.ARCHIVE
+        val resurfaced = if (showAiSuggestions) {
             InboxResurfacer.selectSuggestions(
                 inboxLinks = unarchived,
                 facets = intel.facets,
@@ -217,7 +251,7 @@ class InboxViewModel(
             emptyList()
         }
 
-        val colSuggestions = if (intelligenceActive && isIdle) {
+        val colSuggestions = if (showAiSuggestions) {
             CollectionSuggester.suggestForLinks(
                 links = unarchived,
                 collections = intel.collections,
@@ -229,10 +263,14 @@ class InboxViewModel(
             emptyList()
         }
 
-        val pendingCount = unarchived.count {
-            it.metadataStatus == MetadataStatus.PENDING || it.metadataStatus == MetadataStatus.FETCHING
+        val pendingCount = if (intel.tabScope == InboxTabScope.ARCHIVE) {
+            0
+        } else {
+            unarchived.count {
+                it.metadataStatus == MetadataStatus.PENDING || it.metadataStatus == MetadataStatus.FETCHING
+            }
         }
-        val readCount = unarchived.count { it.isRead }
+        val readCount = if (intel.tabScope == InboxTabScope.ARCHIVE) 0 else intel.inboxReadCount
 
         InboxUiState(
             links = orderedLinks,
@@ -242,11 +280,14 @@ class InboxViewModel(
             activeFilterType = filterType,
             activeDateRangeFilter = dateFilter,
             activeQuickFilter = quickFilter,
+            activeTabScope = intel.tabScope,
+            unreadInboxCount = intel.inboxUnreadCount,
+            archivedLinksCount = intel.archivedCount,
             readInboxCount = readCount,
             pendingMetadataCount = pendingCount,
             viewMode = prefs.inboxViewMode,
             hasCompletedOnboarding = prefs.hasCompletedOnboarding,
-            clipboardSuggestion = suggestion,
+            clipboardSuggestion = if (intel.tabScope == InboxTabScope.ARCHIVE) null else suggestion,
             unreadNotificationCount = unreadNotifs,
             mediaReadyLinkIds = mediaReadyIds,
             selectedLinkIds = selectedIds,
@@ -360,6 +401,16 @@ class InboxViewModel(
 
     fun onFilterQuickFilter(filter: InboxQuickFilter) {
         _activeQuickFilter.value = if (_activeQuickFilter.value == filter) InboxQuickFilter.ALL else filter
+    }
+
+    fun onSelectTabScope(scope: InboxTabScope) {
+        if (_activeTabScope.value != scope) {
+            _activeTabScope.value = scope
+            _selectedLinkIds.value = emptySet()
+            if (scope == InboxTabScope.ARCHIVE && _activeQuickFilter.value == InboxQuickFilter.UNREAD) {
+                _activeQuickFilter.value = InboxQuickFilter.ALL
+            }
+        }
     }
 
     fun onArchiveAllRead(onArchived: (List<Long>) -> Unit = {}): kotlinx.coroutines.Job =

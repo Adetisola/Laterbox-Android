@@ -1,0 +1,775 @@
+package com.laterbox.app.ui.home
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.laterbox.app.data.preferences.InboxViewMode
+import com.laterbox.app.domain.model.Collection
+import com.laterbox.app.domain.model.SavedLink
+import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.movies.domain.model.WatchHistoryItem
+import com.laterbox.app.reminders.ReminderPresets
+import com.laterbox.app.ui.components.EmptyStateVariant
+import com.laterbox.app.ui.components.EmptyStateView
+import com.laterbox.app.ui.components.InboxSkeletonList
+import com.laterbox.app.ui.components.LaterboxIcons
+import com.laterbox.app.ui.components.LaterboxPrimaryTopBar
+import com.laterbox.app.ui.components.LaterboxQuickSaveButton
+import com.laterbox.app.ui.components.LaterboxSecondaryButton
+import com.laterbox.app.ui.components.LaterboxShapeTokens
+import com.laterbox.app.ui.components.SavedLinkCard
+import com.laterbox.app.ui.components.rememberSyncedTextFieldController
+import com.laterbox.app.ui.components.savedLinkCardContentType
+import com.laterbox.app.ui.theme.LaterboxTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import java.util.Calendar
+
+@Composable
+fun HomeScreen(
+    uiState: HomeUiState,
+    assistantEnabled: Boolean = true,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onAddLinkClick: () -> Unit,
+    onAssistantClick: () -> Unit,
+    onNotificationHistoryClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    onOpenInboxTab: () -> Unit,
+    onOpenWatchTab: () -> Unit,
+    onOpenCollection: (Collection) -> Unit,
+    onContinueWatchingClick: (WatchHistoryItem) -> Unit,
+    onMoviePickClick: (MovieTitleSummary) -> Unit,
+    onLinkClick: (SavedLink) -> Unit,
+    onQuickOpenClick: (SavedLink) -> Unit,
+    onToggleRead: (SavedLink) -> Unit,
+    onArchive: (SavedLink) -> Unit,
+    onDelete: (SavedLink) -> Unit,
+    onReminderClick: (HomeReminderItem) -> Unit,
+    onDismissReminder: (HomeReminderItem) -> Unit,
+    onSeedStarterGuide: (() -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
+    scrollToTopSignal: Flow<Unit> = emptyFlow(),
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    val bottomChromePadding = LaterboxTheme.bottomChromePadding
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(scrollToTopSignal, listState) {
+        scrollToTopSignal.collect {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    val greetingTitle = remember(uiState.userName) {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val base = when {
+            hour < 12 -> "Good morning"
+            hour < 17 -> "Good afternoon"
+            else -> "Good evening"
+        }
+        val cleanName = uiState.userName.trim()
+        if (cleanName.isNotEmpty()) "$base, $cleanName" else base
+    }
+
+    val greetingSubtitle = remember(uiState.unreadInboxCount, uiState.continueWatching.size, uiState.upcomingReminders.size) {
+        when {
+            uiState.upcomingReminders.isNotEmpty() -> {
+                val count = uiState.upcomingReminders.size
+                "$count ${if (count == 1) "reminder" else "reminders"} waiting"
+            }
+            uiState.unreadInboxCount > 0 -> {
+                "${uiState.unreadInboxCount} unread in inbox"
+            }
+            uiState.continueWatching.isNotEmpty() -> {
+                "Pick up right where you left off"
+            }
+            else -> "For later, whenever you're ready"
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundPrimary)
+            .testTag("home_screen")
+    ) {
+        LaterboxPrimaryTopBar(
+            title = greetingTitle,
+            subtitle = greetingSubtitle,
+            showAssistant = assistantEnabled,
+            onAssistantClick = onAssistantClick,
+            unreadNotificationsCount = uiState.unreadNotificationCount,
+            onNotificationsClick = onNotificationHistoryClick,
+            onSettingsClick = onSettingsClick
+        )
+
+        // Search & Immediate Save Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.base, vertical = spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(LaterboxShapeTokens.InputField)
+                    .background(colors.surfacePrimary)
+                    .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
+                    .padding(horizontal = spacing.md),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(id = LaterboxIcons.Search),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.width(spacing.sm))
+
+                    val searchController = rememberSyncedTextFieldController(uiState.searchQuery)
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchController.text.isEmpty()) {
+                            Text(
+                                text = "Search links, shows, reminders…",
+                                style = typography.bodySecondary,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = searchController.text,
+                            onValueChange = { next ->
+                                searchController.onLocalTextChange(next, onSearchQueryChange)
+                            },
+                            singleLine = true,
+                            textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
+                            cursorBrush = SolidColor(colors.accentPrimary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_search_input")
+                        )
+                    }
+
+                    if (searchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(LaterboxShapeTokens.IconButton)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Clear search",
+                                    onClick = { searchController.clearLocal(onClearSearch) }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(id = LaterboxIcons.Close),
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(16.dp),
+                                tint = colors.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            LaterboxQuickSaveButton(
+                onClick = onAddLinkClick,
+                compact = false,
+                modifier = Modifier.testTag("home_quick_save_button")
+            )
+        }
+
+        HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.45f), thickness = spacing.hairline)
+
+        when {
+            uiState.isLoading -> {
+                InboxSkeletonList(
+                    isHero = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            uiState.isFirstRunEmpty && uiState.isSearchActive -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = bottomChromePadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyStateView(
+                        title = "Nothing matched \"${uiState.searchQuery}\"",
+                        subtitle = "Try another keyword across your links, watchlist, or reminders.",
+                        actionText = "Clear search",
+                        onActionClick = onClearSearch,
+                        variant = EmptyStateVariant.NO_RESULTS
+                    )
+                }
+            }
+
+            uiState.isFirstRunEmpty -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = bottomChromePadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(spacing.sm),
+                        modifier = Modifier.padding(horizontal = spacing.xl)
+                    ) {
+                        EmptyStateView(
+                            title = "Your calm workspace awaits.",
+                            subtitle = "Save articles, videos, and shows in one tap—ready offline whenever you have a moment.",
+                            actionText = "+ Save your first link",
+                            onActionClick = onAddLinkClick,
+                            variant = EmptyStateVariant.DEFAULT
+                        )
+                        if (uiState.showWatchSection) {
+                            LaterboxSecondaryButton(
+                                text = "Explore Watch",
+                                onClick = onOpenWatchTab,
+                                modifier = Modifier.fillMaxWidth(0.75f)
+                            )
+                        }
+                        if (onSeedStarterGuide != null) {
+                            TextButton(onClick = onSeedStarterGuide) {
+                                Text(
+                                    text = "Add sample Starter Guide",
+                                    style = typography.uiMedium,
+                                    color = colors.accentPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("home_feed_list"),
+                    contentPadding = PaddingValues(
+                        top = spacing.sm,
+                        bottom = bottomChromePadding + 16.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(spacing.md)
+                ) {
+                    // 1. Continue Watching (verified progress only)
+                    if (uiState.continueWatching.isNotEmpty()) {
+                        item(key = "home_section_continue", contentType = "home_continue_section") {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                                HomeSectionHeader(
+                                    title = "Continue Watching",
+                                    actionLabel = "Watch →",
+                                    onActionClick = onOpenWatchTab
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = spacing.base),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.sm)
+                                ) {
+                                    items(
+                                        items = uiState.continueWatching,
+                                        key = { "continue_${it.stableMediaKey}" }
+                                    ) { item ->
+                                        ContinueWatchingHomeCard(
+                                            item = item,
+                                            onClick = { onContinueWatchingClick(item) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Due & Upcoming Reminders
+                    if (uiState.upcomingReminders.isNotEmpty()) {
+                        item(key = "home_section_reminders_header", contentType = "section_header") {
+                            HomeSectionHeader(
+                                title = "Due & Upcoming",
+                                actionLabel = null,
+                                onActionClick = null
+                            )
+                        }
+                        items(
+                            items = uiState.upcomingReminders,
+                            key = { "rem_${it.stableKey}" },
+                            contentType = { "home_reminder_row" }
+                        ) { reminder ->
+                            HomeReminderRow(
+                                reminder = reminder,
+                                onClick = { onReminderClick(reminder) },
+                                onDismiss = { onDismissReminder(reminder) },
+                                modifier = Modifier.padding(horizontal = spacing.base)
+                            )
+                        }
+                    }
+
+                    // 3. Recent Inbox (Matter-style clean rows)
+                    if (uiState.recentInbox.isNotEmpty()) {
+                        item(key = "home_section_inbox_header", contentType = "section_header") {
+                            val badgeSuffix = if (uiState.unreadInboxCount > 0) " (${uiState.unreadInboxCount} unread)" else ""
+                            HomeSectionHeader(
+                                title = "Recent Inbox$badgeSuffix",
+                                actionLabel = "Open Inbox →",
+                                onActionClick = onOpenInboxTab
+                            )
+                        }
+                        items(
+                            items = uiState.recentInbox,
+                            key = { "home_link_${it.id}" },
+                            contentType = { link -> savedLinkCardContentType(link, InboxViewMode.EDITORIAL) }
+                        ) { link ->
+                            SavedLinkCard(
+                                link = link,
+                                onClick = { onLinkClick(link) },
+                                onQuickOpenClick = { onQuickOpenClick(link) },
+                                viewMode = InboxViewMode.EDITORIAL,
+                                onToggleRead = { onToggleRead(link) },
+                                onArchive = { onArchive(link) },
+                                onDelete = { onDelete(link) },
+                                isMediaReady = link.id in uiState.mediaReadyLinkIds,
+                                modifier = Modifier.padding(horizontal = spacing.base)
+                            )
+                        }
+                    }
+
+                    // 4. Quick Collection Jump Pills
+                    if (uiState.collections.isNotEmpty() && !uiState.isSearchActive) {
+                        item(key = "home_section_collections", contentType = "home_collections_row") {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                                HomeSectionHeader(
+                                    title = "Collections",
+                                    actionLabel = null,
+                                    onActionClick = null
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = spacing.base),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                                ) {
+                                    items(
+                                        items = uiState.collections,
+                                        key = { "col_pill_${it.id}" }
+                                    ) { collection ->
+                                        Surface(
+                                            onClick = { onOpenCollection(collection) },
+                                            shape = LaterboxShapeTokens.Chip,
+                                            color = colors.surfacePrimary,
+                                            border = BorderStroke(spacing.hairline, colors.borderSubtle),
+                                            modifier = Modifier.sizeIn(minHeight = 40.dp)
+                                        ) {
+                                            Text(
+                                                text = "#${collection.name}",
+                                                style = typography.uiMedium.copy(fontSize = 13.sp),
+                                                color = colors.textPrimary,
+                                                modifier = Modifier.padding(horizontal = spacing.md, vertical = 10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 5. Watch Picks (Watchlist / Cached Discovery Picks — omitted if empty)
+                    if (uiState.showWatchSection && uiState.watchPicks.isNotEmpty()) {
+                        item(key = "home_section_watch_picks", contentType = "home_watch_picks_section") {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                                HomeSectionHeader(
+                                    title = uiState.watchPicksHeading,
+                                    actionLabel = "Browse Watch →",
+                                    onActionClick = onOpenWatchTab
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = spacing.base),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.sm)
+                                ) {
+                                    items(
+                                        items = uiState.watchPicks,
+                                        key = { "pick_${it.stableMediaKey}" }
+                                    ) { title ->
+                                        HomeWatchPickCard(
+                                            item = title,
+                                            onClick = { onMoviePickClick(title) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSectionHeader(
+    title: String,
+    actionLabel: String?,
+    onActionClick: (() -> Unit)?
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = spacing.base),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { heading() }
+        )
+        if (actionLabel != null && onActionClick != null) {
+            TextButton(
+                onClick = onActionClick,
+                contentPadding = PaddingValues(horizontal = spacing.xs, vertical = 4.dp)
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = typography.uiMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.accentPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingHomeCard(
+    item: WatchHistoryItem,
+    onClick: () -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    val context = LocalContext.current
+    val imageUrl = item.backdropUrl?.takeIf { it.startsWith("http", true) }
+        ?: item.posterUrl?.takeIf { it.startsWith("http", true) }
+    val imageRequest = remember(imageUrl, context) {
+        imageUrl?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .crossfade(true)
+                .size(480, 270)
+                .build()
+        }
+    }
+    val episodeText = item.episodeLabel?.takeIf { it.isNotBlank() }
+        ?: if (item.seasonNumber != null && item.episodeNumber != null) {
+            "S${item.seasonNumber} · E${item.episodeNumber}"
+        } else {
+            item.kind.label
+        }
+
+    Surface(
+        onClick = onClick,
+        shape = LaterboxShapeTokens.Card,
+        color = colors.surfacePrimary,
+        border = BorderStroke(spacing.hairline, colors.borderSubtle),
+        modifier = Modifier
+            .width(228.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Continue watching ${item.title}, $episodeText"
+            }
+            .testTag("home_continue_card_${item.titleId}")
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(colors.surfaceSecondary),
+                contentAlignment = Alignment.Center
+            ) {
+                if (imageRequest != null) {
+                    AsyncImage(
+                        model = imageRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(id = LaterboxIcons.Play),
+                        contentDescription = null,
+                        tint = colors.accentPrimary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = colors.backgroundPrimary.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(spacing.xs)
+                        .size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(id = LaterboxIcons.Play),
+                            contentDescription = null,
+                            tint = colors.accentPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { item.progressFraction.coerceIn(0.05f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+                color = colors.accentPrimary,
+                trackColor = colors.surfaceSecondary
+            )
+
+            Column(modifier = Modifier.padding(horizontal = spacing.sm, vertical = spacing.xs)) {
+                Text(
+                    text = item.title,
+                    style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = episodeText,
+                    style = typography.metaText,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeReminderRow(
+    reminder: HomeReminderItem,
+    onClick: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    val formattedTime = remember(reminder.triggerAtMs) {
+        ReminderPresets.formatReminderTime(reminder.triggerAtMs)
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = LaterboxShapeTokens.Card,
+        color = if (reminder.isOverdue) colors.statusWarningContainer else colors.surfacePrimary,
+        border = BorderStroke(
+            width = spacing.hairline,
+            color = if (reminder.isOverdue) colors.statusWarning.copy(alpha = 0.4f) else colors.borderSubtle
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("home_reminder_row_${reminder.stableKey}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = spacing.md, end = spacing.xs, top = spacing.sm, bottom = spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm)
+        ) {
+            Icon(
+                painter = painterResource(id = LaterboxIcons.Bell),
+                contentDescription = null,
+                tint = if (reminder.isOverdue) colors.statusWarning else colors.accentPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = reminder.title,
+                    style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (reminder.isOverdue) "Due · $formattedTime · ${reminder.subtitle}" else "$formattedTime · ${reminder.subtitle}",
+                    style = typography.metaText,
+                    color = if (reminder.isOverdue) colors.statusWarning else colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(LaterboxShapeTokens.IconButton)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Dismiss reminder",
+                        onClick = onDismiss
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = LaterboxIcons.Close),
+                    contentDescription = "Dismiss reminder",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeWatchPickCard(
+    item: MovieTitleSummary,
+    onClick: () -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    val context = LocalContext.current
+    val posterUrl = item.posterUrl?.takeIf { it.startsWith("http", true) }
+    val posterRequest = remember(posterUrl, context) {
+        posterUrl?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .crossfade(true)
+                .size(240, 360)
+                .build()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .width(116.dp)
+            .clip(LaterboxShapeTokens.MediaPoster)
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag("home_watch_pick_${item.id}")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(LaterboxShapeTokens.MediaPoster)
+                .background(colors.surfaceSecondary)
+                .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.MediaPoster),
+            contentAlignment = Alignment.Center
+        ) {
+            if (posterRequest != null) {
+                AsyncImage(
+                    model = posterRequest,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    text = item.title.take(2).uppercase(),
+                    style = typography.titleSmall,
+                    color = colors.textSecondary
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = item.title,
+            style = typography.uiMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            color = colors.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        item.releaseYear?.let { year ->
+            Text(
+                text = "$year · ${item.kind.label}",
+                style = typography.metaText.copy(fontSize = 11.sp),
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

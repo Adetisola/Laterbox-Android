@@ -3,6 +3,7 @@ package com.laterbox.app.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -187,12 +189,14 @@ fun LaterboxDockedBottomBar(
                                 if (showDownloadsBadge) {
                                     Box(
                                         modifier = Modifier
+                                            .offset(x = 9.dp, y = (-5).dp)
                                             .size(
-                                                width = if (downloadsBadgeCount > 9) 18.dp else 14.dp,
-                                                height = 14.dp
+                                                width = if (downloadsBadgeCount > 9) 20.dp else 16.dp,
+                                                height = 16.dp
                                             )
                                             .clip(CircleShape)
-                                            .background(colors.accentPrimary),
+                                            .background(colors.accentPrimary)
+                                            .border(1.5.dp, colors.surfacePrimary, CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(

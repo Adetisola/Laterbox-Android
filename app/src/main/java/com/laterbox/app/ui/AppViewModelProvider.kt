@@ -17,6 +17,18 @@ object AppViewModelProvider {
     val Factory = viewModelFactory {
         initializer {
             val app = laterboxApplication()
+            com.laterbox.app.ui.home.HomeViewModel(
+                linkRepository = app.container.linkRepository,
+                moviesRepository = app.container.moviesRepository,
+                collectionRepository = app.container.collectionRepository,
+                userPreferencesRepository = app.container.userPreferencesRepository,
+                notificationHistoryRepository = app.container.notificationHistoryRepository,
+                inspectionDao = app.container.database.mediaInspectionDao(),
+                remoteConfigManager = app.container.remoteConfigManager
+            )
+        }
+        initializer {
+            val app = laterboxApplication()
             InboxViewModel(
                 linkRepository = app.container.linkRepository,
                 userPreferencesRepository = app.container.userPreferencesRepository,

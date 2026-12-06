@@ -982,6 +982,43 @@ class InboxViewModelTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun inboxTabScope_filtersUnreadAllArchive_preservingReadAndArchiveState() = runTest {
+        val vm = createViewModel()
+        val unreadId = linkRepository.saveLink(originalUrl = "https://example.com/unread", title = "Unread One")
+        val readId = linkRepository.saveLink(originalUrl = "https://example.com/read", title = "Read One")
+        val archivedId = linkRepository.saveLink(originalUrl = "https://example.com/archived", title = "Archived One")
+        linkRepository.setRead(readId, true)
+        linkRepository.setArchived(archivedId, true)
+
+        vm.uiState.test {
+            var state = awaitItem()
+            while (state.isLoading || state.links.size < 2) state = awaitItem()
+
+            assertEquals(InboxTabScope.ALL, state.activeTabScope)
+            assertEquals(setOf(unreadId, readId), state.links.map { it.id }.toSet())
+            assertEquals(1, state.unreadInboxCount)
+            assertEquals(1, state.archivedLinksCount)
+
+            vm.onSelectTabScope(InboxTabScope.UNREAD)
+            state = awaitItem()
+            while (state.activeTabScope != InboxTabScope.UNREAD) state = awaitItem()
+            assertEquals(listOf(unreadId), state.links.map { it.id })
+
+            vm.onSelectTabScope(InboxTabScope.ARCHIVE)
+            state = awaitItem()
+            while (state.activeTabScope != InboxTabScope.ARCHIVE) state = awaitItem()
+            assertEquals(listOf(archivedId), state.links.map { it.id })
+
+            vm.unarchive(archivedId)
+            state = awaitItem()
+            while (state.links.isNotEmpty()) state = awaitItem()
+            assertEquals(0, state.archivedLinksCount)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }
 
 

@@ -7,6 +7,12 @@ import com.laterbox.app.domain.model.SavedLink
 import com.laterbox.app.intelligence.LinkCollectionSuggestion
 import com.laterbox.app.intelligence.ResurfacedLinkSuggestion
 
+enum class InboxTabScope(val label: String) {
+    UNREAD("Unread"),
+    ALL("All"),
+    ARCHIVE("Archive")
+}
+
 enum class InboxQuickFilter(val label: String) {
     ALL("All"),
     UNREAD("Unread"),
@@ -22,6 +28,9 @@ data class InboxUiState(
     val activeFilterType: ContentType? = null,
     val activeDateRangeFilter: DateRangeFilter = DateRangeFilter.ALL,
     val activeQuickFilter: InboxQuickFilter = InboxQuickFilter.ALL,
+    val activeTabScope: InboxTabScope = InboxTabScope.ALL,
+    val unreadInboxCount: Int = 0,
+    val archivedLinksCount: Int = 0,
     val readInboxCount: Int = 0,
     val pendingMetadataCount: Int = 0,
     val viewMode: InboxViewMode = InboxViewMode.HERO,

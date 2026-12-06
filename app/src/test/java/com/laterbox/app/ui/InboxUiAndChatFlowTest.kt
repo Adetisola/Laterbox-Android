@@ -343,7 +343,7 @@ class InboxUiAndChatFlowTest {
             }
         }
 
-        composeTestRule.onNodeWithText("Laterbox").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Inbox").assertIsDisplayed()
         composeTestRule.runOnIdle {
             kotlinx.coroutines.runBlocking {
                 listState.scrollToItem(10)
