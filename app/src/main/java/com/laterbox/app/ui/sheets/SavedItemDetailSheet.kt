@@ -1165,6 +1165,7 @@ fun SavedItemDetailSheet(
         if (showCustomReminderPicker) {
             CustomReminderPickerDialog(
                 initialTimestamp = link.reminderAt,
+                itemTitle = link.title?.takeIf { it.isNotBlank() } ?: link.originalUrl,
                 onDismissRequest = { showCustomReminderPicker = false },
                 onConfirm = { millis ->
                     onSetReminder(millis)

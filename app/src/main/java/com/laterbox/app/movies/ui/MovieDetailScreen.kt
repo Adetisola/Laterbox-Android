@@ -344,6 +344,7 @@ fun MovieDetailScreen(
         CustomReminderPickerDialog(
             initialTimestamp = uiState.viewingReminder?.triggerAtMillis,
             contextType = reminderContext,
+            itemTitle = uiState.details?.summary?.title,
             onDismissRequest = { showReminderPicker = false },
             onConfirm = { triggerAt ->
                 onScheduleViewingReminder(triggerAt, reminderNoteDraft.trim().takeIf { it.isNotBlank() })
@@ -374,6 +375,7 @@ fun MovieDetailScreen(
         CustomReminderPickerDialog(
             initialTimestamp = null,
             contextType = reminderContext,
+            itemTitle = target.title,
             onDismissRequest = { reminderPickerTarget = null },
             onConfirm = { triggerAt ->
                 onScheduleRelatedViewingReminder(target, triggerAt, null)

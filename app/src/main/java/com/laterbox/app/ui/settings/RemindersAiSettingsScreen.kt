@@ -525,7 +525,7 @@ fun RemindersAiSettingsScreen(
                                 color = colors.textPrimary
                             )
                             Text(
-                                text = "Show the floating Message bar in Inbox and enable Gemini chat",
+                                text = "Enable sparkle Assistant access across Home, Inbox, Watch, Collections, articles, and titles",
                                 style = typography.bodySecondary.copy(fontSize = 12.sp),
                                 color = colors.textSecondary
                             )

@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -42,9 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.laterbox.app.ui.theme.LaterboxTheme
@@ -64,6 +69,7 @@ enum class ReminderContext {
 fun CustomReminderPickerDialog(
     initialTimestamp: Long? = null,
     contextType: ReminderContext = ReminderContext.LINK,
+    itemTitle: String? = null,
     onDismissRequest: () -> Unit,
     onConfirm: (Long) -> Unit
 ) {
@@ -102,6 +108,14 @@ fun CustomReminderPickerDialog(
         }
         val df = SimpleDateFormat("EEEE, MMMM d, yyyy 'at' h:mm a", Locale.getDefault())
         df.format(Date(cal.timeInMillis))
+    }
+
+    val formattedShortTime = remember(selectedYear, selectedMonth, selectedDay, selectedHour, selectedMinute) {
+        val cal = Calendar.getInstance().apply {
+            set(selectedYear, selectedMonth, selectedDay, selectedHour, selectedMinute, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        SimpleDateFormat("EEE, MMM d · h:mm a", Locale.getDefault()).format(Date(cal.timeInMillis))
     }
 
     if (showDatePickerDialog) {
@@ -361,27 +375,98 @@ fun CustomReminderPickerDialog(
                     )
                 }
 
-                // Scheduled Summary Box
-                Box(
+                val previewTitle = itemTitle?.trim()?.takeIf { it.isNotBlank() } ?: when (contextType) {
+                    ReminderContext.LINK -> "Time to revisit your saved link"
+                    ReminderContext.MOVIE -> "Time to watch your saved movie"
+                    ReminderContext.TV_SERIES -> "Next up in your saved series"
+                }
+                val previewBody = when (contextType) {
+                    ReminderContext.LINK -> "Tap to open in Laterbox Reader or mark as read."
+                    ReminderContext.MOVIE -> "Tap to jump back to details or start watching."
+                    ReminderContext.TV_SERIES -> "Tap to check episodes and resume watching."
+                }
+
+                // Scheduled Summary + Live Android Notification Preview
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(LaterboxShapeTokens.Chip)
                         .background(colors.surfaceSecondary)
                         .border(1.dp, colors.borderSubtle, LaterboxShapeTokens.Chip)
-                        .padding(horizontal = spacing.md, vertical = spacing.sm)
+                        .padding(spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(spacing.xs)
                 ) {
-                    Column {
-                        Text(
-                            text = "Scheduled for",
-                            style = typography.metaText,
-                            color = colors.textTertiary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = formattedPreview,
-                            style = typography.uiMedium.copy(fontSize = 13.sp),
-                            color = colors.accentPrimary
-                        )
+                    Text(
+                        text = "Scheduled for",
+                        style = typography.metaText,
+                        color = colors.textTertiary
+                    )
+                    Text(
+                        text = formattedPreview,
+                        style = typography.uiMedium.copy(fontSize = 13.sp),
+                        color = colors.accentPrimary,
+                        modifier = Modifier.testTag("reminder_scheduled_summary")
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.borderSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reminder_notification_preview")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = spacing.sm, vertical = spacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accentContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(
+                                            id = if (contextType == ReminderContext.LINK) {
+                                                LaterboxIcons.Bell
+                                            } else {
+                                                LaterboxIcons.Movies
+                                            }
+                                        ),
+                                        contentDescription = null,
+                                        tint = colors.accentPrimary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Laterbox · $formattedShortTime",
+                                    style = typography.metaText.copy(fontSize = 11.sp),
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = previewTitle,
+                                style = typography.uiMedium.copy(fontSize = 13.sp),
+                                color = colors.textPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = previewBody,
+                                style = typography.bodySecondary.copy(fontSize = 12.sp),
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

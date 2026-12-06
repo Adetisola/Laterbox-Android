@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import com.laterbox.app.BuildConfig
@@ -307,6 +308,7 @@ class SettingsCollectionsAndReminderUiTest {
 
         composeTestRule.onNodeWithText("0 items").assertIsDisplayed()
         composeTestRule.onNodeWithText("1 item").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("collections_grid").performScrollToIndex(2)
         composeTestRule.onNodeWithText("3 items").assertIsDisplayed()
         composeTestRule.onNodeWithText("3 links").assertDoesNotExist()
         composeTestRule.onNodeWithText("1 link").assertDoesNotExist()

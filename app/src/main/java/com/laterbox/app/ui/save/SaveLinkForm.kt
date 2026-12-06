@@ -603,6 +603,7 @@ fun SaveLinkForm(
     if (showCustomReminderPicker) {
         CustomReminderPickerDialog(
             initialTimestamp = uiState.reminderAt,
+            itemTitle = uiState.title.takeIf { it.isNotBlank() } ?: uiState.url.takeIf { it.isNotBlank() },
             onDismissRequest = { showCustomReminderPicker = false },
             onConfirm = { triggerAtMillis ->
                 showCustomReminderPicker = false
