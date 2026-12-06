@@ -1763,4 +1763,60 @@ class MovieBoxProviderTest {
         val b3 = feed.featuredBanners[2]
         assertTrue(b3.hasExplicitPortraitBackdrop)
     }
+
+    @Test
+    fun getDetails_retriesTransientHttp500AndSucceeds() = runTest {
+        var attempts = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path?.startsWith("/detail/999") == true) {
+                    attempts += 1
+                    return if (attempts == 1) {
+                        MockResponse().setResponseCode(500).setBody("Internal Server Error")
+                    } else {
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "subject_id": "999",
+                              "title": "Recovered Title",
+                              "subject_type": 1
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
+
+        val retryProvider = MovieBoxProvider(
+            okHttpClient = OkHttpClient(),
+            baseUrlProvider = { server.url("/").toString().trimEnd('/') },
+            retryDelayMs = 0L
+        )
+        val details = retryProvider.getDetails("999").getOrThrow()
+        assertEquals("Recovered Title", details.summary.title)
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun getDetails_persistentHttp500_usesTemporaryUnavailableMessage() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return MockResponse().setResponseCode(500).setBody("Internal Server Error")
+            }
+        }
+
+        val retryProvider = MovieBoxProvider(
+            okHttpClient = OkHttpClient(),
+            baseUrlProvider = { server.url("/").toString().trimEnd('/') },
+            retryDelayMs = 0L
+        )
+        val result = retryProvider.getDetails("999")
+        assertTrue(result.isFailure)
+        assertEquals(
+            "Playback and catalogue are temporarily unavailable. Please try again shortly.",
+            result.exceptionOrNull()?.message
+        )
+    }
 }

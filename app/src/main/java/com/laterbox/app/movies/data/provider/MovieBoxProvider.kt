@@ -1865,7 +1865,7 @@ class MovieBoxProvider(
                             }
                         }
 
-                        val isRetryableStatus = response.code in setOf(502, 503, 504)
+                        val isRetryableStatus = response.code in setOf(500, 502, 503, 504)
                         if (isRetryableStatus && transientAttempt < maxTransientAttempts) {
                             shouldRetryTransient = true
                             return@use
@@ -1989,7 +1989,7 @@ class MovieBoxProvider(
             } else {
                 "Too many requests right now. Please try again in a moment."
             }
-            502, 503, 504 -> safeDetail ?: "Playback and catalogue are temporarily unavailable. Please try again shortly."
+            500, 502, 503, 504 -> safeDetail ?: "Playback and catalogue are temporarily unavailable. Please try again shortly."
             else -> safeDetail ?: "Could not load catalogue data right now."
         }
     }
