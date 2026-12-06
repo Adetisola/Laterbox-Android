@@ -138,7 +138,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --info --stacktrace
+        run: ./gradlew testPublicDebugUnitTest --info --stacktrace
 
       - name: Run Release Tooling Unit Tests
         run: |
@@ -148,7 +148,7 @@ jobs:
           python3 -m unittest discover -s tools/delta -p "test_*.py" -v
 
       - name: Run Android Lint
-        run: ./gradlew lintDebug
+        run: ./gradlew lintPublicDebug
 
       - name: Setup Signing Keystore & Version Metadata
         id: setup_keystore
@@ -174,7 +174,7 @@ jobs:
           echo "Configured release build: versionName=${{ steps.resolve_target.outputs.version_name }}, versionCode=$COMPUTED_VERSION_CODE"
 
       - name: Build Release APKs
-        run: ./gradlew assembleRelease
+        run: ./gradlew assemblePublicRelease
 
       - name: Cleanup Temporary Keystore
         if: always()
@@ -188,16 +188,16 @@ jobs:
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name "aapt2" | sort -V | tail -n 1)
           EXPECTED_SHA256="67388d12f96d7b15179ef02354842faabfaff944a49c466ad3f539d2a2063e32"
 
-          ARM32_SRC=$(find app/build/outputs/apk/release/ -name "*armeabi-v7a*.apk" | head -n 1)
-          ARM64_SRC=$(find app/build/outputs/apk/release/ -name "*arm64-v8a*.apk" | head -n 1)
-          UNIVERSAL_SRC=$(find app/build/outputs/apk/release/ -name "*universal*.apk" | head -n 1)
+          ARM32_SRC=$(find app/build/outputs/apk/public/release/ -name "*armeabi-v7a*.apk" | head -n 1)
+          ARM64_SRC=$(find app/build/outputs/apk/public/release/ -name "*arm64-v8a*.apk" | head -n 1)
+          UNIVERSAL_SRC=$(find app/build/outputs/apk/public/release/ -name "*universal*.apk" | head -n 1)
           if [ -z "$UNIVERSAL_SRC" ]; then
-            UNIVERSAL_SRC="app/build/outputs/apk/release/app-release.apk"
+            UNIVERSAL_SRC="app/build/outputs/apk/public/release/app-public-release.apk"
           fi
 
           if [ ! -f "$ARM32_SRC" ] || [ ! -f "$ARM64_SRC" ] || [ ! -f "$UNIVERSAL_SRC" ]; then
-            echo "::error::Could not find all 3 required release APKs in app/build/outputs/apk/release/!"
-            ls -la app/build/outputs/apk/release/
+            echo "::error::Could not find all 3 required release APKs in app/build/outputs/apk/public/release/!"
+            ls -la app/build/outputs/apk/public/release/
             exit 1
           fi
 

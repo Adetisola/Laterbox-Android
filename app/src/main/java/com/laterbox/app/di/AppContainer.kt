@@ -72,6 +72,7 @@ interface AppContainer {
     val surpriseMeSelector: com.laterbox.app.movies.domain.engine.SurpriseMeSelector
     val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator
     val homepageCompositionSnapshotStore: com.laterbox.app.movies.data.local.HomepageCompositionSnapshotStore
+    val internalDebugTools: com.laterbox.app.debugtools.InternalDebugTools
     suspend fun resolveBackendBaseUrl(): String
     suspend fun getBackendAppCheckToken(forceRefresh: Boolean = false): String?
     suspend fun getBackendAuthHeader(forceRefresh: Boolean = false): Pair<String, String>?
@@ -169,12 +170,22 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
+    override val internalDebugTools: com.laterbox.app.debugtools.InternalDebugTools by lazy {
+        com.laterbox.app.debugtools.InternalDebugToolsImpl(
+            context = context.applicationContext,
+            okHttpClientProvider = { sharedOkHttpClient },
+        )
+    }
+
     private val clientHeadersInterceptor: com.laterbox.app.remoteconfig.LaterboxClientHeadersInterceptor by lazy {
         com.laterbox.app.remoteconfig.LaterboxClientHeadersInterceptor(
             clientVersionCode = com.laterbox.app.BuildConfig.VERSION_CODE,
             clientVersionName = com.laterbox.app.BuildConfig.VERSION_NAME,
             backendBaseUrlProvider = { cachedBackendBaseUrl },
             versionGate = versionGate,
+            channel = com.laterbox.app.BuildConfig.APP_CHANNEL,
+            packageName = com.laterbox.app.BuildConfig.APPLICATION_ID,
+            backendOperationAllowedProvider = { internalDebugTools.isBackendOperationAllowed() },
         )
     }
 
@@ -728,7 +739,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             baseUrlProvider = { resolveBackendBaseUrl() },
             appCheckTokenProvider = { forceRefresh -> getBackendAppCheckToken(forceRefresh) },
             authHeaderProvider = { forceRefresh -> getBackendAuthHeader(forceRefresh) },
-            remoteCollectionEnabledProvider = { remoteConfigManager.currentConfig.analyticsCollectionEnabled },
+            remoteCollectionEnabledProvider = {
+                internalDebugTools.isAnalyticsAllowed() && remoteConfigManager.currentConfig.analyticsCollectionEnabled
+            },
             remoteCollectionFlow = remoteAnalyticsEnabledFlow,
         ).also { tracker ->
             remoteConfigManager.attachAnalyticsTracker(tracker)
@@ -755,7 +768,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             baseUrlProvider = { resolveBackendBaseUrl() },
             authHeaderProvider = { forceRefresh -> getBackendAuthHeader(forceRefresh) },
             installIdProvider = { userPreferencesRepository.getOrCreateInstallId() },
-            remoteCollectionEnabledProvider = { remoteConfigManager.currentConfig.analyticsCollectionEnabled },
+            remoteCollectionEnabledProvider = {
+                internalDebugTools.isAnalyticsAllowed() && remoteConfigManager.currentConfig.analyticsCollectionEnabled
+            },
             remoteCollectionFlow = remoteAnalyticsEnabledFlow,
             batchFlushDelayMs = 45_000L,
             batchFlushThreshold = 15,
@@ -763,8 +778,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
 
     override suspend fun resolveBackendBaseUrl(): String {
-        val resolved = userPreferencesRepository.userPreferencesFlow.first().movieBoxApiBaseUrl
+        internalDebugTools.probeStagingIfNeeded()
+        val configured = userPreferencesRepository.userPreferencesFlow.first().movieBoxApiBaseUrl
             .ifBlank { com.laterbox.app.BuildConfig.MOVIEBOX_API_BASE_URL }
+            .trim()
+            .trimEnd('/')
+        val resolved = internalDebugTools.resolveActiveBackendBaseUrl(configured)
             .trim()
             .trimEnd('/')
         cachedBackendBaseUrl = resolved

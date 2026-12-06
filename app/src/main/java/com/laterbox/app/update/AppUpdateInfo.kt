@@ -17,6 +17,7 @@ data class AppUpdateInfo(
     val deltaDiagnosticReason: DeltaDiagnosticReason? = null,
     val deltaDiagnosticDetail: String? = null,
     val versionCode: Int? = null,
+    val expectedSha256: String? = null,
 ) {
     val isDeltaAvailable: Boolean
         get() = deltaPatch != null

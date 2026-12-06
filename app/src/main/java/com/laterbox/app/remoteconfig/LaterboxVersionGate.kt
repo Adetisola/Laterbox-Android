@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 
 data class VersionEnforcementBlockState(
@@ -185,19 +188,42 @@ class LaterboxClientHeadersInterceptor(
     private val backendBaseUrlProvider: () -> String,
     private val versionGate: LaterboxVersionGate? = null,
     private val attachOnAnyHostForTesting: Boolean = false,
+    private val channel: String = "public",
+    private val packageName: String = "com.laterbox.app",
+    private val backendOperationAllowedProvider: () -> Boolean = { true },
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
-        val isBackend = attachOnAnyHostForTesting || isLaterboxBackendUrl(original.url, backendBaseUrlProvider())
+        val isHealthProbe = original.url.encodedPath.equals("/health", ignoreCase = true)
+        val isKnownLaterboxHost = original.url.host.equals("api.laterbox.xyz", ignoreCase = true) ||
+            original.url.host.equals("staging-api.laterbox.xyz", ignoreCase = true)
+        val isBackend = attachOnAnyHostForTesting ||
+            isLaterboxBackendUrl(original.url, backendBaseUrlProvider()) ||
+            isKnownLaterboxHost
         if (!isBackend) {
             return chain.proceed(original)
+        }
+
+        if (!isHealthProbe && !backendOperationAllowedProvider()) {
+            return Response.Builder()
+                .request(original)
+                .protocol(Protocol.HTTP_1_1)
+                .code(503)
+                .message("Staging backend not configured")
+                .body(
+                    "{\"error\":\"staging_not_configured\",\"message\":\"Staging backend is not configured or unreachable.\"}"
+                        .toResponseBody("application/json; charset=utf-8".toMediaType())
+                )
+                .build()
         }
 
         val updatedRequest = original.newBuilder()
             .header(HEADER_CLIENT, CLIENT_ANDROID)
             .header(HEADER_VERSION_CODE, clientVersionCode.toString())
             .header(HEADER_VERSION_NAME, clientVersionName)
+            .header(HEADER_CHANNEL, channel)
+            .header(HEADER_PACKAGE, packageName)
             .build()
 
         val response = chain.proceed(updatedRequest)
@@ -214,6 +240,8 @@ class LaterboxClientHeadersInterceptor(
         const val HEADER_CLIENT = "X-Laterbox-Client"
         const val HEADER_VERSION_CODE = "X-Laterbox-Version-Code"
         const val HEADER_VERSION_NAME = "X-Laterbox-Version-Name"
+        const val HEADER_CHANNEL = "X-Laterbox-Channel"
+        const val HEADER_PACKAGE = "X-Laterbox-Package"
         const val CLIENT_ANDROID = "android"
 
         fun isLaterboxBackendUrl(requestUrl: HttpUrl, backendBaseUrl: String): Boolean {

@@ -45,13 +45,13 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Android Lint
-        run: ./gradlew lintDebug
+        run: ./gradlew lintPublicDebug lintInternalDebug
 
       - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --info --stacktrace
+        run: ./gradlew testPublicDebugUnitTest testInternalDebugUnitTest --info --stacktrace
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Build Debug APKs
+        run: ./gradlew assemblePublicDebug assembleInternalDebug
 
       - name: Upload Test Reports
         if: always()
@@ -59,13 +59,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: app/build/reports/tests/
           retention-days: 1
 
-      - name: Upload Debug APK
+      - name: Upload Debug APKs
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: laterbox-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: laterbox-debug-apks
+          path: app/build/outputs/apk/*/debug/*.apk
           retention-days: 1

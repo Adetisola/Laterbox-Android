@@ -76,7 +76,8 @@ fun SettingsScreen(
     onSignOutAccount: () -> Unit = {},
     onDeleteCloudData: () -> Unit = {},
     onCloudPersonalizationConsentChange: (Boolean) -> Unit = {},
-    onClearAccountMessages: () -> Unit = {}
+    onClearAccountMessages: () -> Unit = {},
+    developerToolsContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -241,6 +242,11 @@ fun SettingsScreen(
                     onClick = onNavigateToDataStorage,
                     modifier = Modifier.testTag("settings_category_data_storage")
                 )
+            }
+
+            if (developerToolsContent != null) {
+                Spacer(modifier = Modifier.height(spacing.md))
+                developerToolsContent()
             }
 
             Spacer(modifier = Modifier.height(spacing.lg))

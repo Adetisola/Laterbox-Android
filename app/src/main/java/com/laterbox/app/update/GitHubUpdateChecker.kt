@@ -330,6 +330,13 @@ object GitHubUpdateChecker {
         currentVersionCode: Int = 0,
         authHeaderProvider: (suspend (Boolean) -> Pair<String, String>?)? = null,
     ): UpdateCheckResult {
+        if (com.laterbox.app.BuildConfig.IS_INTERNAL_DEBUG_APP && releasesUrl == buildBackendUpdateUrl()) {
+            return checkForDebugUpdate(
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                deviceSupportedAbis = deviceSupportedAbis,
+            )
+        }
         val primary = checkForUpdateAt(
             currentVersionName,
             releasesUrl,
@@ -381,6 +388,127 @@ object GitHubUpdateChecker {
             }
             is UpdateCheckResult.RateLimited -> fallback
             else -> primary
+        }
+    }
+
+    suspend fun checkForDebugUpdate(
+        currentVersionName: String,
+        currentVersionCode: Int,
+        deviceSupportedAbis: Array<String> = Build.SUPPORTED_ABIS ?: emptyArray(),
+        releaseApiUrl: String = "https://api.github.com/repos/${com.laterbox.app.BuildConfig.DEBUG_UPDATE_REPO.ifBlank { "Adetisola/Laterbox-Dist-Staging" }}/releases/latest",
+        expectedPackageName: String = com.laterbox.app.BuildConfig.APPLICATION_ID,
+        expectedSignerSha256: String = com.laterbox.app.BuildConfig.EXPECTED_INTERNAL_SIGNER_SHA256,
+    ): UpdateCheckResult = withContext(Dispatchers.IO) {
+        try {
+            val releaseJson = fetchGitHubPublicJson(releaseApiUrl)
+            val root = JSONObject(releaseJson)
+            val releasePageUrl = root.optString("html_url", "https://github.com/Adetisola/Laterbox-Dist-Staging/releases")
+            val releaseTitle = root.optString("name", root.optString("tag_name", "Laterbox Debug"))
+            val assetsArr = root.optJSONArray("assets")
+                ?: return@withContext UpdateCheckResult.InvalidRelease("Staging release has no assets.")
+
+            var manifestUrl: String? = null
+            for (i in 0 until assetsArr.length()) {
+                val asset = assetsArr.optJSONObject(i) ?: continue
+                if (asset.optString("name") == "debug-manifest.json") {
+                    manifestUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                    break
+                }
+            }
+            if (manifestUrl == null) {
+                return@withContext UpdateCheckResult.InvalidRelease("Staging release is missing debug-manifest.json.")
+            }
+
+            val manifestJson = fetchGitHubPublicJson(manifestUrl)
+            val manifest = DebugUpdateManifest.parse(manifestJson)
+                ?: return@withContext UpdateCheckResult.InvalidRelease("Invalid debug-manifest.json payload.")
+
+            evaluateDebugManifest(
+                manifest = manifest,
+                currentVersionCode = currentVersionCode,
+                currentVersionName = currentVersionName,
+                deviceSupportedAbis = deviceSupportedAbis,
+                expectedPackageName = expectedPackageName,
+                expectedSignerSha256 = expectedSignerSha256,
+                releaseTitle = releaseTitle,
+                releasePageUrl = releasePageUrl,
+            )
+        } catch (e: UnknownHostException) {
+            UpdateCheckResult.NetworkError(UpdateNetworkSupport.userMessage(UpdateFailureKind.DNS), e)
+        } catch (e: SocketTimeoutException) {
+            UpdateCheckResult.NetworkError("Staging update check timed out.", e)
+        } catch (e: ConnectException) {
+            UpdateCheckResult.NetworkError("Failed to connect to staging update server.", e)
+        } catch (e: IOException) {
+            UpdateCheckResult.NetworkError(e.message ?: "Network error during staging update check.", e)
+        } catch (e: Exception) {
+            UpdateCheckResult.InvalidRelease("Unexpected staging update error: ${e.message}")
+        }
+    }
+
+    internal fun evaluateDebugManifest(
+        manifest: DebugUpdateManifest,
+        currentVersionCode: Int,
+        currentVersionName: String,
+        deviceSupportedAbis: Array<String>,
+        expectedPackageName: String,
+        expectedSignerSha256: String,
+        releaseTitle: String,
+        releasePageUrl: String,
+    ): UpdateCheckResult {
+        if (!manifest.channel.equals("internal", ignoreCase = true)) {
+            return UpdateCheckResult.InvalidRelease("Rejected update from non-internal channel '${manifest.channel}'.")
+        }
+        if (manifest.applicationId != expectedPackageName) {
+            return UpdateCheckResult.InvalidRelease("Package mismatch: expected '$expectedPackageName', got '${manifest.applicationId}'.")
+        }
+        val normalizedExpectedSigner = expectedSignerSha256.replace(":", "").lowercase()
+        if (normalizedExpectedSigner.isNotBlank() &&
+            !manifest.signingCertSha256.equals(normalizedExpectedSigner, ignoreCase = true)
+        ) {
+            return UpdateCheckResult.InvalidRelease("Signing certificate fingerprint mismatch in debug-manifest.json.")
+        }
+        if (manifest.versionCode <= currentVersionCode) {
+            return UpdateCheckResult.UpToDate(currentVersionName)
+        }
+        val selected = manifest.selectAssetForAbis(deviceSupportedAbis.toList())
+            ?: return UpdateCheckResult.NoCompatibleApk(
+                releaseVersion = manifest.versionName,
+                deviceAbis = deviceSupportedAbis.toList(),
+            )
+        return UpdateCheckResult.UpdateAvailable(
+            AppUpdateInfo(
+                versionName = manifest.versionName,
+                releaseTitle = releaseTitle.ifBlank { "Laterbox Debug ${manifest.versionName}" },
+                releaseNotes = manifest.releaseNotes,
+                downloadUrl = selected.downloadUrl,
+                releasePageUrl = releasePageUrl,
+                apkSize = selected.sizeBytes,
+                isNewer = true,
+                targetAbiLabel = selected.abi,
+                assetName = selected.name,
+                versionCode = manifest.versionCode,
+                expectedSha256 = selected.sha256,
+            )
+        )
+    }
+
+    private fun fetchGitHubPublicJson(urlString: String): String {
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "Laterbox-Debug-Android")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IOException("HTTP $code from $urlString")
+            }
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
         }
     }
 

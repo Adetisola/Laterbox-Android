@@ -700,10 +700,10 @@ object ApkInstallerHelper {
                 pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
             } ?: return ApkVerificationResult.Error("Unable to parse APK package info")
 
-            // 1. Verify package identity
-            val expectedPackage = context.packageName.removeSuffix(".debug")
-            val archivePackage = (archiveInfo.packageName ?: "").removeSuffix(".debug")
-            if (archivePackage != expectedPackage && archiveInfo.packageName != context.packageName) {
+            // 1. Verify exact package identity (never allow cross-channel install between public and debug)
+            val expectedPackage = context.packageName
+            val archivePackage = archiveInfo.packageName ?: ""
+            if (archivePackage != expectedPackage) {
                 Log.w(TAG, "Package name mismatch: expected $expectedPackage, found $archivePackage")
                 return ApkVerificationResult.InvalidPackage(expectedPackage, archivePackage)
             }
@@ -716,6 +716,19 @@ object ApkInstallerHelper {
                 Log.w(TAG, "Signing certificate mismatch: installed=$installedSigners, archive=$archiveSigners")
                 return ApkVerificationResult.SignatureMismatch(
                     "This update file could not be verified for your current Laterbox installation."
+                )
+            }
+            val expectedInternalSigner = com.laterbox.app.BuildConfig.EXPECTED_INTERNAL_SIGNER_SHA256
+                .replace(":", "")
+                .lowercase()
+            if (com.laterbox.app.BuildConfig.IS_INTERNAL_DEBUG_APP &&
+                expectedInternalSigner.isNotBlank() &&
+                archiveSigners.isNotEmpty() &&
+                archiveSigners.none { it.replace(":", "").equals(expectedInternalSigner, ignoreCase = true) }
+            ) {
+                Log.w(TAG, "Internal signer SHA-256 mismatch: expected=$expectedInternalSigner, archive=$archiveSigners")
+                return ApkVerificationResult.SignatureMismatch(
+                    "This update APK is not signed with the Laterbox Debug internal certificate."
                 )
             }
 

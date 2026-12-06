@@ -189,8 +189,15 @@ fun LaterboxApp(
     val versionGate = remember(context) {
         (context.applicationContext as? LaterboxApplication)?.container?.versionGate
     }
+    val appContainer = remember(context) {
+        (context.applicationContext as? LaterboxApplication)?.container
+    }
+    val internalDebugTools = appContainer?.internalDebugTools
+    LaunchedEffect(internalDebugTools) {
+        internalDebugTools?.probeStagingIfNeeded()
+    }
     val toastController = remember(context) {
-        (context.applicationContext as? LaterboxApplication)?.container?.toastController
+        appContainer?.toastController
             ?: com.laterbox.app.ui.components.LaterboxToastController(coroutineScope)
     }
     val activeToasts by toastController.toasts.collectAsState()
@@ -648,6 +655,15 @@ fun LaterboxApp(
                         .fillMaxSize()
                         .padding(top = if (isImmersivePlayerRoute) 0.dp else innerPadding.calculateTopPadding())
                 ) {
+                    if (!isImmersivePlayerRoute) {
+                        internalDebugTools?.PersistentEnvironmentBar(
+                            onOpenDeveloperTools = {
+                                navController.navigate(LaterboxDestination.SettingsDeveloperTools.route) {
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
                     if (!isImmersivePlayerRoute && remoteConfig.maintenance.shouldShowStatusStrip) {
                         com.laterbox.app.remoteconfig.RemoteMaintenanceStatusStrip(
                             maintenance = remoteConfig.maintenance,
@@ -1953,6 +1969,17 @@ fun LaterboxApp(
                                 onDeleteCloudData = settingsViewModel::deleteCloudEiData,
                                 onCloudPersonalizationConsentChange = settingsViewModel::setCloudPersonalizationConsent,
                                 onClearAccountMessages = settingsViewModel::clearAccountMessages,
+                                developerToolsContent = internalDebugTools?.takeIf { it.isEnabled }?.let { tools ->
+                                    {
+                                        tools.SettingsDeveloperToolsEntry(
+                                            onOpenDeveloperTools = {
+                                                navController.navigate(LaterboxDestination.SettingsDeveloperTools.route) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                        )
+                                    }
+                                },
                             )
                         }
 
@@ -2170,6 +2197,30 @@ fun LaterboxApp(
                                     }
                                 }
                             )
+                        }
+
+                        // Settings: Internal Developer Tools (no-op in public flavor)
+                        composable(LaterboxDestination.SettingsDeveloperTools.route) {
+                            val isCheckingUpdate by settingsViewModel.isCheckingUpdate.collectAsState()
+                            if (appContainer != null && internalDebugTools?.isEnabled == true) {
+                                internalDebugTools.DeveloperToolsDestinationScreen(
+                                    appContainer = appContainer,
+                                    onBackClick = { navController.popBackStack() },
+                                    onCheckForUpdates = {
+                                        settingsViewModel.checkForUpdates { msg ->
+                                            toastController.show(
+                                                message = msg,
+                                                variant = if (msg.contains("error", ignoreCase = true) || msg.contains("failed", ignoreCase = true)) {
+                                                    com.laterbox.app.ui.components.LaterboxToastVariant.WARNING
+                                                } else {
+                                                    com.laterbox.app.ui.components.LaterboxToastVariant.NEUTRAL
+                                                }
+                                            )
+                                        }
+                                    },
+                                    isCheckingUpdate = isCheckingUpdate,
+                                )
+                            }
                         }
 
                         // Notification History Screen

@@ -1,0 +1,189 @@
+name: Laterbox Debug Staging Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: Optional release notes for this Laterbox Debug build
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: laterbox-debug-staging-publish
+  cancel-in-progress: false
+
+jobs:
+  build_and_publish_debug:
+    name: Build, Verify & Publish Laterbox Debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Cache Robolectric SDKs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository/org/robolectric
+            ~/.cache/robolectric
+          key: robolectric-${{ runner.os }}-sdk34-v2
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Grant Execute Permission for Gradlew
+        run: chmod +x gradlew
+
+      - name: Compute Internal Version Metadata & Verify Monotonic Ordering
+        id: version_meta
+        run: |
+          BASE_VERSION=$(grep -E 'versionName\s*=.*"\K[0-9]+\.[0-9]+\.[0-9]+' app/build.gradle.kts -o | head -n 1 || echo "1.0.96")
+          if [ -z "$BASE_VERSION" ]; then
+            BASE_VERSION="1.0.96"
+          fi
+          INTERNAL_BUILD_NUMBER=$((1000 + GITHUB_RUN_NUMBER))
+          INTERNAL_VERSION_NAME="${BASE_VERSION}-debug.${INTERNAL_BUILD_NUMBER}"
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          BUILD_TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          TAG="debug-${INTERNAL_BUILD_NUMBER}-${SHORT_SHA}"
+
+          echo "INTERNAL_BUILD_NUMBER=$INTERNAL_BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$INTERNAL_BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "INTERNAL_VERSION_NAME=$INTERNAL_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "GIT_COMMIT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+          echo "BUILD_TIMESTAMP_UTC=$BUILD_TS" >> "$GITHUB_ENV"
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_code=$INTERNAL_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "version_name=$INTERNAL_VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_ts=$BUILD_TS" >> "$GITHUB_OUTPUT"
+
+          python3 tools/release/publish_debug_release.py \
+            --repo "Adetisola/Laterbox-Dist-Staging" \
+            --tag "$TAG" \
+            --version-code "$INTERNAL_BUILD_NUMBER" \
+            --version-name "$INTERNAL_VERSION_NAME" \
+            --git-commit-sha "$SHORT_SHA" \
+            --build-timestamp-utc "$BUILD_TS" \
+            --signing-cert-sha256 "6863568751e20eead8576f692b0b891026581ef7fa59ac588a112f013b136756" \
+            --artifacts-dir "." \
+            --check-monotonic-only
+
+      - name: Run Release Tooling Unit Tests
+        run: python3 -m unittest discover -s tools/release -p "test_*.py" -v
+
+      - name: Run Internal Unit Tests
+        run: ./gradlew testInternalDebugUnitTest --info --stacktrace
+
+      - name: Run Internal Lint
+        run: ./gradlew lintInternalDebug
+
+      - name: Setup Internal Signing Keystore
+        env:
+          INTERNAL_KEYSTORE_BASE64: ${{ secrets.INTERNAL_KEYSTORE_BASE64 }}
+          INTERNAL_KEYSTORE_PASSWORD: ${{ secrets.INTERNAL_KEYSTORE_PASSWORD }}
+          INTERNAL_KEY_ALIAS: ${{ secrets.INTERNAL_KEY_ALIAS }}
+          INTERNAL_KEY_PASSWORD: ${{ secrets.INTERNAL_KEY_PASSWORD }}
+        run: |
+          if [ -z "$INTERNAL_KEYSTORE_BASE64" ] || [ -z "$INTERNAL_KEYSTORE_PASSWORD" ] || [ -z "$INTERNAL_KEY_ALIAS" ] || [ -z "$INTERNAL_KEY_PASSWORD" ]; then
+            echo "::error::Missing required internal signing secrets (INTERNAL_KEYSTORE_*)."
+            exit 1
+          fi
+          echo "$INTERNAL_KEYSTORE_BASE64" | base64 -d > /tmp/internal-release.keystore
+          echo "INTERNAL_KEYSTORE_PATH=/tmp/internal-release.keystore" >> "$GITHUB_ENV"
+          echo "INTERNAL_KEYSTORE_PASSWORD=$INTERNAL_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "INTERNAL_KEY_ALIAS=$INTERNAL_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "INTERNAL_KEY_PASSWORD=$INTERNAL_KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Build Signed Laterbox Debug APKs
+        run: ./gradlew assembleInternalRelease
+
+      - name: Cleanup Temporary Keystore
+        if: always()
+        run: rm -f /tmp/internal-release.keystore
+
+      - name: Locate & Verify Internal Release APKs
+        run: |
+          mkdir -p staging_artifacts
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name "aapt2" | sort -V | tail -n 1)
+          EXPECTED_SHA256="6863568751e20eead8576f692b0b891026581ef7fa59ac588a112f013b136756"
+
+          ARM32_SRC=$(find app/build/outputs/apk/internal/release/ -name "*armeabi-v7a*.apk" | head -n 1)
+          ARM64_SRC=$(find app/build/outputs/apk/internal/release/ -name "*arm64-v8a*.apk" | head -n 1)
+          UNIVERSAL_SRC=$(find app/build/outputs/apk/internal/release/ -name "*universal*.apk" | head -n 1)
+
+          if [ ! -f "$ARM32_SRC" ] || [ ! -f "$ARM64_SRC" ] || [ ! -f "$UNIVERSAL_SRC" ]; then
+            echo "::error::Missing one or more internal release APKs!"
+            ls -la app/build/outputs/apk/internal/release/ || true
+            exit 1
+          fi
+
+          cp "$ARM32_SRC" staging_artifacts/Laterbox-Debug-ARM32.apk
+          cp "$ARM64_SRC" staging_artifacts/Laterbox-Debug-ARM64.apk
+          cp "$UNIVERSAL_SRC" staging_artifacts/Laterbox-Debug-Universal.apk
+
+          for TARGET in staging_artifacts/Laterbox-Debug-ARM32.apk staging_artifacts/Laterbox-Debug-ARM64.apk staging_artifacts/Laterbox-Debug-Universal.apk; do
+            BADGING=$("$AAPT2" dump badging "$TARGET")
+            PKG=$(echo "$BADGING" | grep "^package:" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            VCODE=$(echo "$BADGING" | grep "^package:" | sed -n "s/.* versionCode='\([^']*\)'.*/\1/p")
+            if [ "$PKG" != "com.laterbox.app.debug" ]; then
+              echo "::error::Unexpected package ID in $TARGET: $PKG"
+              exit 1
+            fi
+            if [ "$VCODE" != "$INTERNAL_BUILD_NUMBER" ]; then
+              echo "::error::Unexpected versionCode in $TARGET: $VCODE"
+              exit 1
+            fi
+            "$APKSIGNER" verify --print-certs "$TARGET" | grep -iq "$EXPECTED_SHA256" || {
+              echo "::error::Signing certificate mismatch on $TARGET"
+              "$APKSIGNER" verify --print-certs "$TARGET"
+              exit 1
+            }
+          done
+
+      - name: Mint Scoped Distribution Token
+        id: app_token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.DISTRIBUTION_APP_ID }}
+          private-key: ${{ secrets.DISTRIBUTION_APP_PRIVATE_KEY }}
+          owner: Adetisola
+          repositories: Laterbox-Dist-Staging
+
+      - name: Publish Staging Release to Adetisola/Laterbox-Dist-Staging
+        env:
+          DISTRIBUTION_TOKEN: ${{ steps.app_token.outputs.token }}
+        run: |
+          NOTES="${{ github.event.inputs.release_notes }}"
+          if [ -z "$NOTES" ]; then
+            NOTES="Automated Laterbox Debug build from commit ${{ steps.version_meta.outputs.short_sha }}."
+          fi
+          python3 tools/release/publish_debug_release.py \
+            --repo "Adetisola/Laterbox-Dist-Staging" \
+            --tag "${{ steps.version_meta.outputs.tag }}" \
+            --version-code "${{ steps.version_meta.outputs.version_code }}" \
+            --version-name "${{ steps.version_meta.outputs.version_name }}" \
+            --git-commit-sha "${{ steps.version_meta.outputs.short_sha }}" \
+            --build-timestamp-utc "${{ steps.version_meta.outputs.build_ts }}" \
+            --signing-cert-sha256 "6863568751e20eead8576f692b0b891026581ef7fa59ac588a112f013b136756" \
+            --release-notes "$NOTES" \
+            --artifacts-dir "staging_artifacts"

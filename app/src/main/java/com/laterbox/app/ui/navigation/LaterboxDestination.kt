@@ -19,6 +19,7 @@ sealed class LaterboxDestination(val route: String) {
     object SettingsMoviesTv : LaterboxDestination("settings/movies_tv")
     object MoviesViewingHistory : LaterboxDestination("movies/viewing_history")
     object SettingsDataStorage : LaterboxDestination("settings/data_storage")
+    object SettingsDeveloperTools : LaterboxDestination("settings/developer_tools")
     object NotificationHistory : LaterboxDestination("notification_history")
     object WeeklyRecap : LaterboxDestination("weekly_recap")
 

@@ -1,4 +1,5 @@
 import java.time.Duration
+import java.time.Instant
 import java.util.Properties
 
 plugins {
@@ -64,6 +65,24 @@ fun resolveMovieBoxApiBaseUrl(project: Project): String =
 fun escapeBuildConfigString(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
+fun resolveGitCommitSha(project: Project): String {
+    System.getenv("GIT_COMMIT_SHA")?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+    return try {
+        val process = ProcessBuilder("git", "rev-parse", "--short=7", "HEAD")
+            .directory(project.rootDir)
+            .redirectErrorStream(true)
+            .start()
+        process.inputStream.bufferedReader().readText().trim().takeIf { process.waitFor() == 0 && it.isNotBlank() }
+            ?: "local"
+    } catch (_: Exception) {
+        "local"
+    }
+}
+
+fun resolveBuildTimestampUtc(): String =
+    System.getenv("BUILD_TIMESTAMP_UTC")?.trim()?.takeIf { it.isNotBlank() }
+        ?: "local-dev"
+
 android {
     namespace = "com.laterbox.app"
     compileSdk = 35
@@ -75,6 +94,8 @@ android {
         targetSdk = 35
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 96
         versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.96"
+        buildConfigField("String", "GIT_COMMIT_SHA", "\"${escapeBuildConfigString(resolveGitCommitSha(project))}\"")
+        buildConfigField("String", "BUILD_TIMESTAMP_UTC", "\"${escapeBuildConfigString(resolveBuildTimestampUtc())}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -105,10 +126,56 @@ android {
                 keyPassword = System.getenv("KEY_PASSWORD")
             }
         }
+        create("internalRelease") {
+            val keystorePath = System.getenv("INTERNAL_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrEmpty() && file(keystorePath).exists()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("INTERNAL_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("INTERNAL_KEY_ALIAS")
+                keyPassword = System.getenv("INTERNAL_KEY_PASSWORD")
+            }
+        }
     }
 
     val defaultMovieBoxBaseUrl = "https://api.laterbox.xyz/"
     val configuredMovieBoxUrl = resolveMovieBoxApiBaseUrl(project)
+
+    flavorDimensions += "channel"
+    productFlavors {
+        create("public") {
+            dimension = "channel"
+            applicationId = "com.laterbox.app"
+            manifestPlaceholders["appLabel"] = "@string/app_name"
+            buildConfigField("boolean", "IS_INTERNAL_DEBUG_APP", "false")
+            buildConfigField("String", "APP_CHANNEL", "\"public\"")
+            buildConfigField("int", "INTERNAL_BUILD_NUMBER", "0")
+            buildConfigField("String", "DEFAULT_STAGING_API_BASE_URL", "\"\"")
+            buildConfigField("String", "DEBUG_UPDATE_REPO", "\"\"")
+            buildConfigField("String", "EXPECTED_INTERNAL_SIGNER_SHA256", "\"\"")
+        }
+        create("internal") {
+            dimension = "channel"
+            applicationId = "com.laterbox.app.debug"
+            manifestPlaceholders["appLabel"] = "Laterbox Debug"
+            val internalBuildNum = System.getenv("INTERNAL_BUILD_NUMBER")?.toIntOrNull()
+                ?: (System.getenv("VERSION_CODE")?.toIntOrNull() ?: 96)
+            versionCode = internalBuildNum
+            val baseVersionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.96"
+            val internalVersionName = System.getenv("INTERNAL_VERSION_NAME")?.takeIf { it.isNotBlank() }
+                ?: "$baseVersionName-debug.$internalBuildNum"
+            versionName = internalVersionName
+            buildConfigField("boolean", "IS_INTERNAL_DEBUG_APP", "true")
+            buildConfigField("String", "APP_CHANNEL", "\"internal\"")
+            buildConfigField("int", "INTERNAL_BUILD_NUMBER", "$internalBuildNum")
+            buildConfigField("String", "DEFAULT_STAGING_API_BASE_URL", "\"https://staging-api.laterbox.xyz/\"")
+            buildConfigField("String", "DEBUG_UPDATE_REPO", "\"Adetisola/Laterbox-Dist-Staging\"")
+            buildConfigField(
+                "String",
+                "EXPECTED_INTERNAL_SIGNER_SHA256",
+                "\"6863568751e20eead8576f692b0b891026581ef7fa59ac588a112f013b136756\""
+            )
+        }
+    }
 
     buildTypes {
         release {
@@ -127,7 +194,6 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
             isDebuggable = true
             val debugMovieBoxUrl = configuredMovieBoxUrl.ifBlank { defaultMovieBoxBaseUrl }
             buildConfigField("String", "MOVIEBOX_API_BASE_URL", "\"${escapeBuildConfigString(debugMovieBoxUrl)}\"")
@@ -203,6 +269,19 @@ android {
         getByName("debug").assets.srcDirs("$projectDir/schemas")
         getByName("test").assets.srcDirs("$projectDir/schemas")
         getByName("test").resources.srcDirs("$projectDir/src/main/assets")
+    }
+}
+
+androidComponents {
+    onVariants(
+        selector()
+            .withFlavor("channel" to "internal")
+            .withBuildType("release")
+    ) { variant ->
+        val internalSigning = android.signingConfigs.getByName("internalRelease")
+        if (internalSigning.storeFile != null) {
+            variant.signingConfig.setConfig(internalSigning)
+        }
     }
 }
 

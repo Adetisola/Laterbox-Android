@@ -43,7 +43,7 @@
         android:allowBackup="true"
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Laterbox">
@@ -58,17 +58,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="laterbox.xyz" android:pathPrefix="/movie/" />
-                <data android:scheme="https" android:host="laterbox.xyz" android:pathPrefix="/series/" />
-                <data android:scheme="https" android:host="www.laterbox.xyz" android:pathPrefix="/movie/" />
-                <data android:scheme="https" android:host="www.laterbox.xyz" android:pathPrefix="/series/" />
-                <data android:scheme="https" android:host="laterbox-website.vercel.app" android:pathPrefix="/movie/" />
-                <data android:scheme="https" android:host="laterbox-website.vercel.app" android:pathPrefix="/series/" />
             </intent-filter>
         </activity>
 
@@ -87,7 +76,7 @@
             android:exported="true"
             android:label="@string/save_to_laterbox"
             android:theme="@style/Theme.Laterbox.TransparentSheet"
-            android:taskAffinity="com.laterbox.app.share"
+            android:taskAffinity="${applicationId}.share"
             android:launchMode="singleTask"
             android:noHistory="true"
             android:excludeFromRecents="true"
@@ -105,7 +94,7 @@
             android:exported="false"
             android:label="@string/save_to_laterbox"
             android:theme="@style/Theme.Laterbox.TransparentSheet"
-            android:taskAffinity="com.laterbox.app.quicksave"
+            android:taskAffinity="${applicationId}.quicksave"
             android:launchMode="singleTask"
             android:noHistory="true"
             android:excludeFromRecents="true"
@@ -117,7 +106,7 @@
             android:exported="true"
             android:label="@string/save_to_laterbox"
             android:theme="@style/Theme.Laterbox.TransparentSheet"
-            android:taskAffinity="com.laterbox.app.processtext"
+            android:taskAffinity="${applicationId}.processtext"
             android:launchMode="singleTask"
             android:noHistory="true"
             android:excludeFromRecents="true"
