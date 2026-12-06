@@ -7,7 +7,9 @@ import com.laterbox.app.reminders.NotificationTier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -132,11 +134,15 @@ class NotificationTelemetryClient(
     private val remoteCollectionFlow: StateFlow<Boolean>? = null,
     private val versionCode: Int = BuildConfig.VERSION_CODE,
     private val autoDispatchOnRecord: Boolean = true,
+    private val batchFlushDelayMs: Long = 0L,
+    private val batchFlushThreshold: Int = 15,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueMutex = Mutex()
     private val flushMutex = Mutex()
+    private val flushScheduleLock = Any()
 
     @Volatile
     private var remoteCollectionEnabled: Boolean =
@@ -145,15 +151,23 @@ class NotificationTelemetryClient(
     @Volatile
     private var serverPausedUntilMs: Long = 0L
 
+    @Volatile
+    private var transientBackoffUntilMs: Long = 0L
+
+    @Volatile
+    private var consecutiveTransientFailures: Int = 0
+
+    private var scheduledFlushJob: Job? = null
+
     private val enabled: Boolean
         get() = remoteCollectionEnabled &&
             (remoteCollectionEnabledProvider?.invoke() ?: true) &&
-            System.currentTimeMillis() >= serverPausedUntilMs
+            clockMs() >= serverPausedUntilMs
 
     private sealed interface DispatchResult {
         data class Accepted(val pausedByServer: Boolean = false) : DispatchResult
         data class DropPermanent(val statusCode: Int, val reason: String) : DispatchResult
-        data object RetryLater : DispatchResult
+        data class RetryLater(val isRateLimited: Boolean = false) : DispatchResult
     }
 
     init {
@@ -162,8 +176,12 @@ class NotificationTelemetryClient(
                 remoteCollectionFlow.collect { allowed ->
                     val wasAllowed = remoteCollectionEnabled
                     remoteCollectionEnabled = allowed
-                    if (allowed && !wasAllowed) {
+                    if (!allowed) {
+                        cancelScheduledFlush()
+                    } else if (!wasAllowed) {
                         serverPausedUntilMs = 0L
+                        transientBackoffUntilMs = 0L
+                        consecutiveTransientFailures = 0
                         if (enabled && autoDispatchOnRecord) {
                             flushOfflineQueue()
                         }
@@ -181,7 +199,7 @@ class NotificationTelemetryClient(
         fatigueScore: Double? = null,
         localHour: Int? = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
         explanation: String = "",
-        timestampMs: Long = System.currentTimeMillis(),
+        timestampMs: Long = clockMs(),
         eventId: String = UUID.randomUUID().toString(),
     ) {
         if (!enabled) return
@@ -208,7 +226,7 @@ class NotificationTelemetryClient(
         fatigueScore: Double? = null,
         localHour: Int? = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
         explanation: String = "",
-        timestampMs: Long = System.currentTimeMillis(),
+        timestampMs: Long = clockMs(),
         eventId: String = UUID.randomUUID().toString(),
     ) {
         if (!enabled) return
@@ -239,28 +257,83 @@ class NotificationTelemetryClient(
             explanation = safeExplanation,
             timestampMs = safeTs,
         )
-        enqueueOffline(record)
-        if (autoDispatchOnRecord && enabled) {
+        val queuedCount = enqueueOffline(record)
+        if (autoDispatchOnRecord && enabled && queuedCount > 0) {
+            if (batchFlushDelayMs <= 0L || queuedCount >= batchFlushThreshold.coerceAtLeast(1)) {
+                cancelScheduledFlush()
+                flushOfflineQueue()
+            } else {
+                scheduleDebouncedFlush(batchFlushDelayMs)
+            }
+        }
+    }
+
+    fun flushAsync() {
+        cancelScheduledFlush()
+        if (!enabled) return
+        scope.launch {
             flushOfflineQueue()
         }
+    }
+
+    private fun scheduleDebouncedFlush(delayMs: Long) {
+        if (!enabled) return
+        val safeDelayMs = delayMs.coerceAtLeast(1L)
+        synchronized(flushScheduleLock) {
+            if (scheduledFlushJob?.isActive == true) {
+                return
+            }
+            scheduledFlushJob = scope.launch {
+                val selfJob = coroutineContext[Job]
+                delay(safeDelayMs)
+                synchronized(flushScheduleLock) {
+                    if (scheduledFlushJob === selfJob) {
+                        scheduledFlushJob = null
+                    }
+                }
+                if (enabled) {
+                    flushOfflineQueue()
+                }
+            }
+        }
+    }
+
+    private fun cancelScheduledFlush() {
+        synchronized(flushScheduleLock) {
+            scheduledFlushJob?.cancel()
+            scheduledFlushJob = null
+        }
+    }
+
+    private fun recordTransientBackoff(isRateLimited: Boolean) {
+        consecutiveTransientFailures += 1
+        val idx = (consecutiveTransientFailures - 1).coerceIn(0, TRANSIENT_BACKOFF_MS.lastIndex)
+        var backoffMs = TRANSIENT_BACKOFF_MS[idx]
+        if (isRateLimited) {
+            backoffMs = maxOf(backoffMs, RATE_LIMIT_BACKOFF_MS)
+        }
+        transientBackoffUntilMs = clockMs() + backoffMs
     }
 
     suspend fun flushOfflineQueue() = flushMutex.withLock {
         if (!enabled) return@withLock
         while (enabled) {
+            if (clockMs() < transientBackoffUntilMs) break
             val batch = queueMutex.withLock {
                 loadQueueUnlocked().take(MAX_BATCH_SIZE)
             }
             if (batch.isEmpty()) break
             when (val result = sendBatch(batch)) {
                 is DispatchResult.Accepted -> {
+                    consecutiveTransientFailures = 0
+                    transientBackoffUntilMs = 0L
                     val sentIds = batch.map { it.eventId }.toSet()
                     queueMutex.withLock {
                         val remaining = loadQueueUnlocked().filterNot { it.eventId in sentIds }
                         saveQueueUnlocked(remaining)
                     }
                     if (result.pausedByServer) {
-                        serverPausedUntilMs = System.currentTimeMillis() + SERVER_PAUSE_BACKOFF_MS
+                        serverPausedUntilMs = clockMs() + SERVER_PAUSE_BACKOFF_MS
                         break
                     }
                 }
@@ -273,11 +346,13 @@ class NotificationTelemetryClient(
                         }
                     } else {
                         val settledIds = mutableSetOf<String>()
-                        var hitTransientFailure = false
+                        var transientFailure: DispatchResult.RetryLater? = null
                         var paused = false
                         for (item in batch) {
                             when (val singleResult = sendBatch(listOf(item))) {
                                 is DispatchResult.Accepted -> {
+                                    consecutiveTransientFailures = 0
+                                    transientBackoffUntilMs = 0L
                                     settledIds += item.eventId
                                     if (singleResult.pausedByServer) {
                                         paused = true
@@ -287,8 +362,8 @@ class NotificationTelemetryClient(
                                 is DispatchResult.DropPermanent -> {
                                     settledIds += item.eventId
                                 }
-                                DispatchResult.RetryLater -> {
-                                    hitTransientFailure = true
+                                is DispatchResult.RetryLater -> {
+                                    transientFailure = singleResult
                                     break
                                 }
                             }
@@ -300,13 +375,19 @@ class NotificationTelemetryClient(
                             }
                         }
                         if (paused) {
-                            serverPausedUntilMs = System.currentTimeMillis() + SERVER_PAUSE_BACKOFF_MS
+                            serverPausedUntilMs = clockMs() + SERVER_PAUSE_BACKOFF_MS
                             break
                         }
-                        if (hitTransientFailure) break
+                        if (transientFailure != null) {
+                            recordTransientBackoff(isRateLimited = transientFailure.isRateLimited)
+                            break
+                        }
                     }
                 }
-                DispatchResult.RetryLater -> break
+                is DispatchResult.RetryLater -> {
+                    recordTransientBackoff(isRateLimited = result.isRateLimited)
+                    break
+                }
             }
         }
     }
@@ -314,18 +395,20 @@ class NotificationTelemetryClient(
     internal suspend fun queuedCountForTest(): Int = queueMutex.withLock { loadQueueUnlocked().size }
 
     internal suspend fun clearQueueForTest() = queueMutex.withLock {
+        cancelScheduledFlush()
         prefs.edit().remove(KEY_OFFLINE_QUEUE).apply()
     }
 
-    private suspend fun enqueueOffline(record: NotificationTelemetryEvent) = queueMutex.withLock {
-        if (!enabled) return@withLock
+    private suspend fun enqueueOffline(record: NotificationTelemetryEvent): Int = queueMutex.withLock {
+        if (!enabled) return@withLock 0
         val list = loadQueueUnlocked().toMutableList()
-        if (list.any { it.eventId == record.eventId }) return@withLock
+        if (list.any { it.eventId == record.eventId }) return@withLock list.size
         list.add(record)
         while (list.size > MAX_QUEUE_SIZE) {
             list.removeAt(0)
         }
         saveQueueUnlocked(list)
+        list.size
     }
 
     private fun loadQueueUnlocked(): List<NotificationTelemetryEvent> {
@@ -350,9 +433,9 @@ class NotificationTelemetryClient(
     }
 
     private suspend fun sendBatch(events: List<NotificationTelemetryEvent>): DispatchResult {
-        if (events.isEmpty() || !enabled) return DispatchResult.RetryLater
-        val baseUrl = runCatching { baseUrlProvider() }.getOrNull()?.trim()?.trimEnd('/') ?: return DispatchResult.RetryLater
-        val parsedBase = baseUrl.toHttpUrlOrNull() ?: return DispatchResult.RetryLater
+        if (events.isEmpty() || !enabled) return DispatchResult.RetryLater()
+        val baseUrl = runCatching { baseUrlProvider() }.getOrNull()?.trim()?.trimEnd('/') ?: return DispatchResult.RetryLater()
+        val parsedBase = baseUrl.toHttpUrlOrNull() ?: return DispatchResult.RetryLater()
         val url = parsedBase.newBuilder()
             .addPathSegments("notifications/v1/events")
             .build()
@@ -379,7 +462,7 @@ class NotificationTelemetryClient(
                         val paused = raw.isNotBlank() &&
                             runCatching { JSONObject(raw).optBoolean("paused", false) }.getOrDefault(false)
                         if (paused) {
-                            serverPausedUntilMs = System.currentTimeMillis() + SERVER_PAUSE_BACKOFF_MS
+                            serverPausedUntilMs = clockMs() + SERVER_PAUSE_BACKOFF_MS
                         }
                         return DispatchResult.Accepted(pausedByServer = paused)
                     }
@@ -395,16 +478,16 @@ class NotificationTelemetryClient(
                     return when {
                         resp.code == 400 || resp.code == 422 ->
                             DispatchResult.DropPermanent(resp.code, "schema_rejected")
-                        else -> DispatchResult.RetryLater
+                        else -> DispatchResult.RetryLater(isRateLimited = resp.code == 429)
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                return DispatchResult.RetryLater
+                return DispatchResult.RetryLater()
             }
         }
-        return DispatchResult.RetryLater
+        return DispatchResult.RetryLater()
     }
 
     private fun getOrCreateFallbackInstallId(): String {
@@ -422,6 +505,8 @@ class NotificationTelemetryClient(
         private const val MAX_QUEUE_SIZE = 200
         const val MAX_BATCH_SIZE = 50
         private const val SERVER_PAUSE_BACKOFF_MS = 5 * 60_000L
+        private const val RATE_LIMIT_BACKOFF_MS = 5 * 60_000L
+        private val TRANSIENT_BACKOFF_MS = longArrayOf(30_000L, 120_000L, 300_000L, 900_000L)
         internal const val MIN_TIMESTAMP_MS = 1_600_000_000_000L
         internal const val MAX_TIMESTAMP_MS = 4_102_444_800_000L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

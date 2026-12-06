@@ -56,6 +56,8 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var lastReconcileAtMs: Long = 0L
+    @Volatile
+    private var lastEiBackgroundSyncAtMs: Long = 0L
 
     private suspend fun reconcileInspectionsIfNeeded(minIntervalMs: Long = 30_000L) {
         val now = System.currentTimeMillis()
@@ -174,7 +176,6 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                 runCatching { container.userUnderstandingRepository.runDailyMaintenance() }
                 runCatching { container.accountManager.refreshSessionFromStorage() }
                 com.laterbox.app.intelligence.EiSyncWorker.enqueuePeriodic(this@LaterboxApplication)
-                com.laterbox.app.intelligence.EiSyncWorker.enqueueSoon(this@LaterboxApplication, delaySeconds = 6L)
 
                 try {
                     val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
@@ -214,15 +215,24 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                     container.analyticsTracker.onAppForegrounded()
                     applicationScope.launch {
                         reconcileInspectionsIfNeeded()
-                        runCatching { container.eiSyncCoordinator.runBackgroundSync() }
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastEiBackgroundSyncAtMs >= EI_FOREGROUND_SYNC_MIN_INTERVAL_MS) {
+                            lastEiBackgroundSyncAtMs = nowMs
+                            runCatching { container.eiSyncCoordinator.runBackgroundSync() }
+                        }
                     }
                 }
 
                 override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
                     container.remoteConfigManager.onAppBackgrounded()
                     container.analyticsTracker.onAppBackgrounded()
+                    runCatching { container.notificationTelemetryClient.flushAsync() }
                 }
             }
         )
+    }
+
+    companion object {
+        private const val EI_FOREGROUND_SYNC_MIN_INTERVAL_MS = 5 * 60_000L
     }
 }

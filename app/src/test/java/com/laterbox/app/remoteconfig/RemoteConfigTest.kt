@@ -1,7 +1,10 @@
 package com.laterbox.app.remoteconfig
 
+import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.test.core.app.ApplicationProvider
 import com.laterbox.app.ai.RemoteCapabilities
+import com.laterbox.app.analytics.LaterboxAnalyticsTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,9 +24,15 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class RemoteConfigTest {
 
     @get:Rule
@@ -538,7 +548,7 @@ class RemoteConfigTest {
             manager.onAppBackgrounded()
             kotlinx.coroutines.delay(60L)
             val countAtBackground = server.requestCount
-            nowMs += 10_000L
+            nowMs += 70_000L
             kotlinx.coroutines.delay(150L)
             assertEquals(countAtBackground, server.requestCount)
         } finally {
@@ -869,5 +879,194 @@ class RemoteConfigTest {
         assertEquals(futureStartIso, reparsed.snapshot.maintenance.startsAt)
         assertEquals(futureEndIso, reparsed.snapshot.maintenance.endsAt)
         assertEquals(futureEndIso, reparsed.snapshot.announcements[0].expiresAt)
+    }
+
+    @Test
+    fun manager_defaultPollIntervalIs15Minutes_andForegroundRespectsMinRefreshInterval() = runBlocking {
+        assertEquals(900_000L, RemoteConfigManager.DEFAULT_FOREGROUND_POLL_INTERVAL_MS)
+
+        val dsFile = File(tempFolder.newFolder("rc_fg_throttle_ds"), "test_fg_throttle.preferences_pb")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            var nowMs = 1_795_200_000_000L
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) { dsFile }
+            val cache = RemoteConfigCache(dataStore)
+            val client = RemoteConfigClient(
+                okHttpClient = OkHttpClient(),
+                baseUrlProvider = { server.url("/").toString().trimEnd('/') },
+                appCheckTokenProvider = { "token-1" },
+                clientVersionCode = 200,
+                clientVersionName = "1.0.67",
+                clockMs = { nowMs },
+            )
+            val repo = RemoteConfigRepository(cache, client, clientVersionCode = 200, clockMs = { nowMs })
+            val manager = RemoteConfigManager(
+                repository = repo,
+                applicationScope = scope,
+                foregroundPollIntervalMs = 900_000L,
+            )
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("ETag", "\"rev-30\"")
+                    .setBody(sampleValidPayload(revision = 30, minRefresh = 900))
+            )
+            manager.onAppForegrounded()
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (manager.currentConfig.revision != 30 && System.currentTimeMillis() < deadline) {
+                kotlinx.coroutines.delay(25L)
+            }
+            assertEquals(30, manager.currentConfig.revision)
+            assertEquals(1, server.requestCount)
+
+            // Re-foregrounding after 60s must honor minRefresh=900 rather than bypassing throttle
+            nowMs += 60_000L
+            manager.onAppForegrounded()
+            kotlinx.coroutines.delay(150L)
+            assertEquals(1, server.requestCount)
+
+            // After >= 900s elapsed, foregrounding refreshes cleanly
+            nowMs += 850_000L
+            server.enqueue(MockResponse().setResponseCode(304).addHeader("ETag", "\"rev-30\""))
+            manager.onAppForegrounded()
+            val deadline2 = System.currentTimeMillis() + 3_000L
+            while (server.requestCount < 2 && System.currentTimeMillis() < deadline2) {
+                kotlinx.coroutines.delay(25L)
+            }
+            assertEquals(2, server.requestCount)
+            manager.onAppBackgrounded()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun client_omitsNoCacheHeaderOnRoutineFetch_andSendsOnForceRefresh() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(304).addHeader("ETag", "\"rev-1\""))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("ETag", "\"rev-2\"")
+                .setBody(sampleValidPayload(revision = 2))
+        )
+        val client = RemoteConfigClient(
+            okHttpClient = OkHttpClient(),
+            baseUrlProvider = { server.url("/").toString().trimEnd('/') },
+            appCheckTokenProvider = { "token-1" },
+            clientVersionCode = 200,
+            clientVersionName = "1.0.67",
+        )
+
+        val routine = client.fetchPublishedConfig(cachedEtag = "\"rev-1\"", forceRefresh = false)
+        assertTrue(routine is RemoteConfigFetchOutcome.NotModified)
+        val routineReq = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertNull(routineReq.getHeader("Cache-Control"))
+        assertEquals("\"rev-1\"", routineReq.getHeader("If-None-Match"))
+
+        val forced = client.fetchPublishedConfig(cachedEtag = "\"rev-1\"", forceRefresh = true)
+        assertTrue(forced is RemoteConfigFetchOutcome.Updated)
+        val forcedReq = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("no-cache", forcedReq.getHeader("Cache-Control"))
+    }
+
+    @Test
+    fun repository_emitsConfigRefreshAnalyticsOnlyOn200_andEnforces300sBackoffWithoutErrorAnalyticsOn429() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("laterbox_analytics_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        val analyticsServer = MockWebServer()
+        analyticsServer.start()
+
+        val dsFile = File(tempFolder.newFolder("rc_analytics_ds"), "test_rc_analytics.preferences_pb")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val recordedEvents = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
+            analyticsServer.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    val arr = JSONObject(request.body.readUtf8()).getJSONArray("events")
+                    for (i in 0 until arr.length()) {
+                        recordedEvents.add(arr.getJSONObject(i))
+                    }
+                    return MockResponse().setResponseCode(200).setBody("""{"acceptedCount":${arr.length()},"paused":false}""")
+                }
+            }
+
+            var nowMs = 1_795_200_000_000L
+            val tracker = LaterboxAnalyticsTracker(
+                appContext = ctx,
+                okHttpClient = OkHttpClient(),
+                baseUrlProvider = { analyticsServer.url("/").toString().trimEnd('/') },
+                appCheckTokenProvider = { "token-1" },
+                batchFlushIntervalMs = 25L,
+                clockMs = { nowMs },
+            )
+
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) { dsFile }
+            val cache = RemoteConfigCache(dataStore)
+            val client = RemoteConfigClient(
+                okHttpClient = OkHttpClient(),
+                baseUrlProvider = { server.url("/").toString().trimEnd('/') },
+                appCheckTokenProvider = { "token-1" },
+                clientVersionCode = 200,
+                clientVersionName = "1.0.67",
+                clockMs = { nowMs },
+            )
+            val repo = RemoteConfigRepository(
+                cache = cache,
+                client = client,
+                clientVersionCode = 200,
+                clockMs = { nowMs },
+                analyticsTracker = tracker,
+            )
+
+            // 1. 200 Updated emits config_refresh_ms
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("ETag", "\"rev-40\"")
+                    .setBody(sampleValidPayload(revision = 40, minRefresh = 900))
+            )
+            repo.refreshIfNeeded(forceRefresh = false)
+            val d1 = System.currentTimeMillis() + 2_000L
+            while (recordedEvents.none { it.optString("metricName") == "config_refresh_ms" } && System.currentTimeMillis() < d1) {
+                kotlinx.coroutines.delay(20L)
+            }
+            assertEquals(1, recordedEvents.count { it.optString("metricName") == "config_refresh_ms" })
+
+            // 2. 304 NotModified must NOT emit config_refresh_ms
+            nowMs += 905_000L
+            server.enqueue(MockResponse().setResponseCode(304).addHeader("ETag", "\"rev-40\""))
+            repo.refreshIfNeeded(forceRefresh = false)
+            kotlinx.coroutines.delay(150L)
+            assertEquals(1, recordedEvents.count { it.optString("metricName") == "config_refresh_ms" })
+
+            // 3. HTTP 429 activates >= 300s backoff and suppresses app_error_observed feedback loop
+            nowMs += 905_000L
+            server.enqueue(MockResponse().setResponseCode(429).setBody("Too Many Requests"))
+            val state429 = repo.refreshIfNeeded(forceRefresh = false)
+            assertTrue(state429.nextRetryAtEpochMs - nowMs >= 300_000L)
+            kotlinx.coroutines.delay(150L)
+            assertEquals(0, recordedEvents.count { it.optString("eventType") == "app_error_observed" })
+
+            // Inside 300s backoff window even bypassThrottle=true must not retry
+            nowMs += 120_000L
+            repo.refreshIfNeeded(forceRefresh = false, bypassThrottle = true)
+            assertEquals(3, server.requestCount)
+
+            // After 300s backoff expires, retry succeeds
+            nowMs += 200_000L
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("ETag", "\"rev-41\"")
+                    .setBody(sampleValidPayload(revision = 41, minRefresh = 900))
+            )
+            val recovered = repo.refreshIfNeeded(forceRefresh = false)
+            assertEquals(41, recovered.activeConfig.revision)
+            assertEquals(4, server.requestCount)
+        } finally {
+            analyticsServer.shutdown()
+            scope.cancel()
+        }
     }
 }
