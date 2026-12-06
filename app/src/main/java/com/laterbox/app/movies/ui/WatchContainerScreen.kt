@@ -131,7 +131,7 @@ fun WatchContainerScreen(
             .distinctUntilChanged()
     }
     val savedDownloadsCount by savedDownloadsCountFlow.collectAsStateWithLifecycle(
-        initialValue = downloadsViewModel.uiState.value.assets.size
+        initialValue = 0
     )
 
     val subtitle = when (selectedSegment) {

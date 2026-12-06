@@ -629,7 +629,7 @@ fun LaterboxApp(
                     .distinctUntilChanged()
             }
             val hasActiveMiniPlayer by hasActiveMiniPlayerFlow.collectAsStateWithLifecycle(
-                initialValue = com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState.value != null
+                initialValue = false
             )
             val isImmersivePlayerRoute = currentRoute == LaterboxDestination.MoviePlayer.route || isLocalVideoViewerActive
             val isImeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
