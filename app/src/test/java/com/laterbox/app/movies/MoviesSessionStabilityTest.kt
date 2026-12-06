@@ -275,7 +275,22 @@ class MoviesSessionStabilityTest {
             )
             awaitCondition(executor) {
                 val state = vm.uiState.value
-                state.feed != null && !state.isLoading && state.personalizedForYouRail.isNotEmpty()
+                state.feed != null &&
+                    !state.isLoading &&
+                    state.personalizedForYouRail.isNotEmpty() &&
+                    vm.homepageLayoutState.value == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED
+            }
+            // Allow any initial Room facet/feedback Flow emission that arrived right after pinning to settle
+            testScheduler.advanceTimeBy(100L)
+            testScheduler.runCurrent()
+            executor.submit {}.get()
+            if (vm.hasPendingSessionRefresh.value) {
+                vm.refresh()
+                awaitCondition(executor) {
+                    !vm.uiState.value.isLoading &&
+                        !vm.hasPendingSessionRefresh.value &&
+                        vm.homepageLayoutState.value == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED
+                }
             }
 
             val initialRailIds = vm.uiState.value.personalizedForYouRail.map { it.item.id }
