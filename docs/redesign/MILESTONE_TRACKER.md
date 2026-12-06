@@ -10,9 +10,9 @@
 
 | Milestone | Scope | Status | Checkpoint Commit | Automated Checks | Device Checks (Pixel 9 / Galaxy A02s) | GitHub CI |
 |---|---|---|---|---|---|---|
-| **A** | Discovery, Audit & Experience Architecture Docs (`docs/redesign/*`) | **Completed** | Pending commit | Repo/codebase audit + `git fetch` verified | Pixel 9 baseline captured earlier; Galaxy A02s pending physical test | — |
-| **B** | Unified Design Foundations, Tokens, Top Bar, Segmented Control & Docked 4-Tab Bar | **Next** | — | — | — | — |
-| **C** | App Shell, `Home`, `Inbox` (`Unread\|All\|Archive`), 1-Step Welcome & Retire `FloatingChatComposer` | Pending | — | — | — | — |
+| **A** | Discovery, Audit & Experience Architecture Docs (`docs/redesign/*`) | **Completed** | `docs/redesign` commit | Repo/codebase audit + `git fetch` verified | Pixel 9 baseline captured; Galaxy A02s pending physical test | — |
+| **B** | Unified Design Foundations, Tokens, Top Bar, Segmented Control & Docked 4-Tab Bar | **Completed** | Pending commit | `LaterboxThemeTest`, `LaterboxDesignSystemTest`, `ContextualTabDockResolverTest` (both flavors) + `assemblePublicDebug` + `assembleInternalDebug` passed | Component UI verified via Robolectric; Galaxy A02s pending physical test | Pushing to CI (runs full lint + tests) |
+| **C** | App Shell, `Home`, `Inbox` (`Unread\|All\|Archive`), 1-Step Welcome & Retire `FloatingChatComposer` | **Next** | — | — | — | — |
 | **D** | `Watch` (`Discover\|Downloads\|Watchlist` + visible History), `MovieDetail`, `MoviePlayer` & PiP/Mini-Player | Pending | — | — | — | — |
 | **E** | `Collections` (Grid/List, unambiguous Save vs. New Collection) & Context-Aware `Assistant` | Pending | — | — | — | — |
 | **F** | `Reminders` (Live-Preview Composer + Single-Custom Smart Reminder) & `Settings` (Starter Guide) | Pending | — | — | — | — |

@@ -1,23 +1,37 @@
 package com.laterbox.app.ui.components
 
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.laterbox.app.ui.theme.LaterboxTheme
+
+enum class EmptyStateVariant {
+    DEFAULT,
+    NO_RESULTS,
+    OFFLINE,
+    PERMISSION_DENIED,
+    ERROR
+}
 
 @Composable
 fun EmptyStateView(
@@ -26,63 +40,113 @@ fun EmptyStateView(
     modifier: Modifier = Modifier,
     actionText: String? = null,
     onActionClick: (() -> Unit)? = null,
-    supportingHint: String? = null
+    supportingHint: String? = null,
+    variant: EmptyStateVariant = EmptyStateVariant.DEFAULT,
+    @DrawableRes iconRes: Int? = null,
+    secondaryActionText: String? = null,
+    onSecondaryActionClick: (() -> Unit)? = null
 ) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    val resolvedIcon = iconRes ?: when (variant) {
+        EmptyStateVariant.DEFAULT -> null
+        EmptyStateVariant.NO_RESULTS -> LaterboxIcons.Search
+        EmptyStateVariant.OFFLINE -> LaterboxIcons.Refresh
+        EmptyStateVariant.PERMISSION_DENIED -> LaterboxIcons.BellOff
+        EmptyStateVariant.ERROR -> LaterboxIcons.Refresh
+    }
+
+    val iconTint = when (variant) {
+        EmptyStateVariant.ERROR -> colors.statusDanger
+        EmptyStateVariant.OFFLINE, EmptyStateVariant.PERMISSION_DENIED -> colors.statusWarning
+        else -> colors.accentPrimary
+    }
+
+    val iconBg = when (variant) {
+        EmptyStateVariant.ERROR -> colors.statusDangerContainer
+        EmptyStateVariant.OFFLINE, EmptyStateVariant.PERMISSION_DENIED -> colors.statusWarningContainer
+        else -> colors.accentContainer
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = LaterboxTheme.spacing.xl, vertical = LaterboxTheme.spacing.xxl),
+            .padding(horizontal = spacing.xl, vertical = spacing.xxl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        if (resolvedIcon != null) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(iconBg)
+                    .border(BorderStroke(spacing.hairline, colors.borderSubtle), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = resolvedIcon),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = iconTint
+                )
+            }
+            Spacer(modifier = Modifier.height(spacing.m))
+        }
+
         Text(
             text = title,
-            style = LaterboxTheme.typography.editorialTitle,
-            color = LaterboxTheme.colors.textPrimary,
+            style = typography.editorialTitle,
+            color = colors.textPrimary,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(LaterboxTheme.spacing.s))
+        Spacer(modifier = Modifier.height(spacing.s))
 
         Text(
             text = subtitle,
-            style = LaterboxTheme.typography.bodyPrimary,
-            color = LaterboxTheme.colors.textSecondary,
+            style = typography.bodyPrimary,
+            color = colors.textSecondary,
             textAlign = TextAlign.Center
         )
 
-        if (actionText != null && onActionClick != null) {
-            Spacer(modifier = Modifier.height(LaterboxTheme.spacing.xl))
-
-            Button(
-                onClick = onActionClick,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = LaterboxTheme.colors.surfacePrimary,
-                    contentColor = LaterboxTheme.colors.textPrimary
-                ),
-                modifier = Modifier
-                    .sizeIn(minWidth = 140.dp, minHeight = LaterboxTheme.spacing.minTouchTarget)
-                    .border(
-                        width = LaterboxTheme.spacing.hairline,
-                        color = LaterboxTheme.colors.borderSubtle,
-                        shape = RoundedCornerShape(8.dp)
-                    )
+        if ((actionText != null && onActionClick != null) || (secondaryActionText != null && onSecondaryActionClick != null)) {
+            Spacer(modifier = Modifier.height(spacing.l))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = actionText,
-                    style = LaterboxTheme.typography.uiLabel
-                )
+                if (secondaryActionText != null && onSecondaryActionClick != null) {
+                    LaterboxSecondaryButton(
+                        text = secondaryActionText,
+                        onClick = onSecondaryActionClick
+                    )
+                }
+                if (actionText != null && onActionClick != null) {
+                    if (variant == EmptyStateVariant.ERROR || variant == EmptyStateVariant.PERMISSION_DENIED) {
+                        LaterboxPrimaryButton(
+                            text = actionText,
+                            onClick = onActionClick
+                        )
+                    } else {
+                        LaterboxSecondaryButton(
+                            text = actionText,
+                            onClick = onActionClick
+                        )
+                    }
+                }
             }
         }
 
         if (supportingHint != null) {
-            Spacer(modifier = Modifier.height(LaterboxTheme.spacing.m))
+            Spacer(modifier = Modifier.height(spacing.m))
 
             Text(
                 text = supportingHint,
-                style = LaterboxTheme.typography.metadataMono,
-                color = LaterboxTheme.colors.textTertiary,
+                style = typography.metadataMono,
+                color = colors.textTertiary,
                 textAlign = TextAlign.Center
             )
         }

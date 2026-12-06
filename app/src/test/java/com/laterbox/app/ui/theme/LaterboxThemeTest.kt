@@ -67,6 +67,23 @@ class LaterboxThemeTest {
 
         val darkWarningOnBg = contrastRatio(DarkLaterboxColors.statusWarning, DarkLaterboxColors.backgroundPrimary)
         assertTrue("Dark warning must exceed 4.5:1 (AA), got $darkWarningOnBg", darkWarningOnBg >= 4.5)
+
+        val lightTertiaryOnBg = contrastRatio(LightLaterboxColors.textTertiary, LightLaterboxColors.backgroundPrimary)
+        assertTrue("Light tertiary text must exceed 4.5:1 (AA), got $lightTertiaryOnBg", lightTertiaryOnBg >= 4.5)
+
+        val darkTertiaryOnBg = contrastRatio(DarkLaterboxColors.textTertiary, DarkLaterboxColors.backgroundPrimary)
+        assertTrue("Dark tertiary text must exceed 4.5:1 (AA), got $darkTertiaryOnBg", darkTertiaryOnBg >= 4.5)
+
+        val lightOnAccent = contrastRatio(LightLaterboxColors.onAccentPrimary, LightLaterboxColors.accentPrimary)
+        assertTrue("Light onAccentPrimary must exceed 4.5:1 (AA), got $lightOnAccent", lightOnAccent >= 4.5)
+
+        val darkOnAccent = contrastRatio(DarkLaterboxColors.onAccentPrimary, DarkLaterboxColors.accentPrimary)
+        assertTrue("Dark onAccentPrimary must exceed 4.5:1 (AA), got $darkOnAccent", darkOnAccent >= 4.5)
+
+        assertTrue(
+            "Dark elevated surface must be lighter than secondary surface for depth hierarchy",
+            DarkLaterboxColors.surfaceElevated.luminance() > DarkLaterboxColors.surfaceSecondary.luminance()
+        )
     }
 
     @Test

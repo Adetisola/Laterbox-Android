@@ -22,19 +22,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.laterbox.app.ui.theme.LaterboxMotion
 import com.laterbox.app.ui.theme.LaterboxTheme
+import com.laterbox.app.ui.theme.rememberReducedMotion
 
 typealias LaterboxShapeTokens = com.laterbox.app.ui.theme.LaterboxShapeTokens
 
@@ -298,19 +304,24 @@ fun LaterboxBanner(
     val spacing = LaterboxTheme.spacing
 
     val bgColor = when {
-        isWarning -> colors.statusDanger.copy(alpha = 0.12f)
-        isSuccess -> colors.statusSuccess.copy(alpha = 0.12f)
+        isWarning -> colors.statusDangerContainer
+        isSuccess -> colors.statusSuccessContainer
         else -> colors.accentContainer
     }
     val borderColor = when {
-        isWarning -> colors.statusDanger.copy(alpha = 0.4f)
-        isSuccess -> colors.statusSuccess.copy(alpha = 0.4f)
+        isWarning -> colors.statusDanger.copy(alpha = 0.45f)
+        isSuccess -> colors.statusSuccess.copy(alpha = 0.45f)
         else -> colors.accentPrimary.copy(alpha = 0.4f)
     }
     val textColor = when {
         isWarning -> colors.statusDanger
         isSuccess -> colors.statusSuccess
         else -> colors.accentPrimary
+    }
+    val statusIconRes = when {
+        isWarning -> LaterboxIcons.BellOff
+        isSuccess -> LaterboxIcons.Check
+        else -> LaterboxIcons.Sparkles
     }
 
     Box(
@@ -326,6 +337,13 @@ fun LaterboxBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Icon(
+                painter = painterResource(id = statusIconRes),
+                contentDescription = null,
+                tint = textColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(spacing.sm))
             Text(
                 text = text,
                 style = typography.bodySecondary,
@@ -364,7 +382,7 @@ fun LaterboxSheetSurface(
 
 /**
  * Standardised filter chip matching the Inbox reference design.
- * 12dp corner radius (LaterboxShapeTokens.Chip), 32dp height, hairline border.
+ * 12dp corner radius (LaterboxShapeTokens.Chip), >= 34dp visual height, hairline border.
  */
 @Composable
 fun LaterboxFilterChip(
@@ -379,17 +397,20 @@ fun LaterboxFilterChip(
     val spacing = LaterboxTheme.spacing
 
     val bg = if (isSelected) colors.accentPrimary else colors.surfacePrimary
-    val textColor = if (isSelected) colors.surfaceElevated else colors.textSecondary
+    val textColor = if (isSelected) colors.onAccentPrimary else colors.textSecondary
     val borderColor = if (isSelected) colors.accentPrimary else colors.borderSubtle
 
     Box(
         modifier = modifier
-            .height(32.dp)
+            .heightIn(min = 34.dp)
             .clip(LaterboxShapeTokens.Chip)
             .background(bg)
             .border(spacing.hairline, borderColor, LaterboxShapeTokens.Chip)
-            .clickable(onClick = onClick)
-            .padding(horizontal = spacing.md),
+            .clickable(
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .padding(horizontal = spacing.md, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -401,6 +422,7 @@ fun LaterboxFilterChip(
                 style = typography.uiMedium,
                 color = textColor,
                 fontSize = 12.sp,
+                maxLines = 1,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
             )
             if (!badgeText.isNullOrBlank()) {
@@ -408,17 +430,152 @@ fun LaterboxFilterChip(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) colors.surfaceElevated.copy(alpha = 0.25f) else colors.accentContainer)
+                        .background(if (isSelected) colors.onAccentPrimary.copy(alpha = 0.16f) else colors.accentContainer)
                         .padding(horizontal = 6.dp, vertical = 1.dp)
                 ) {
                     Text(
                         text = badgeText,
                         style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                        color = if (isSelected) colors.surfaceElevated else colors.accentPrimary
+                        color = if (isSelected) colors.onAccentPrimary else colors.accentPrimary
                     )
                 }
             }
         }
     }
+}
+
+/**
+ * Reusable segmented control for bounded 2-3 option switches
+ * (e.g. Discover | Downloads | Watchlist, Unread | All | Archive, Grid | List).
+ */
+@Composable
+fun LaterboxSegmentedControl(
+    options: List<String>,
+    selectedIndex: Int,
+    onOptionSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "segmented_option"
+) {
+    if (options.isEmpty()) return
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    val reducedMotion = rememberReducedMotion()
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = spacing.minTouchTarget)
+            .clip(LaterboxShapeTokens.SegmentedTrack)
+            .background(colors.surfaceSecondary)
+            .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.SegmentedTrack)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) colors.surfaceElevated else Color.Transparent,
+                animationSpec = LaterboxMotion.tweenSpec(
+                    durationMillis = LaterboxMotion.durationShort,
+                    reducedMotion = reducedMotion
+                ),
+                label = "segment_bg_$index"
+            )
+            val textColor by animateColorAsState(
+                targetValue = if (selected) colors.textPrimary else colors.textSecondary,
+                animationSpec = LaterboxMotion.tweenSpec(
+                    durationMillis = LaterboxMotion.durationShort,
+                    reducedMotion = reducedMotion
+                ),
+                label = "segment_text_$index"
+            )
+            val tabModifier = Modifier
+                .weight(1f)
+                .heightIn(min = 42.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(bgColor)
+                .let { mod ->
+                    if (selected) {
+                        mod.border(spacing.hairline, colors.borderSubtle, RoundedCornerShape(9.dp))
+                    } else {
+                        mod
+                    }
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(),
+                    role = Role.Tab,
+                    onClick = { onOptionSelected(index) }
+                )
+                .padding(horizontal = spacing.sm, vertical = 6.dp)
+                .testTag("${testTagPrefix}_$index")
+
+            Box(
+                modifier = tabModifier,
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = typography.uiLabel.copy(
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Consistent Quick Save (+) action distinctly labeled for saving links/content.
+ */
+@Composable
+fun LaterboxQuickSaveButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = true,
+    contentDescription: String = "Save link"
+) {
+    if (compact) {
+        val colors = LaterboxTheme.colors
+        LaterboxIconButton(
+            iconRes = LaterboxIcons.Plus,
+            contentDescription = contentDescription,
+            onClick = onClick,
+            tint = colors.onAccentPrimary,
+            containerColor = colors.accentPrimary,
+            borderColor = colors.accentPrimary,
+            modifier = modifier
+        )
+    } else {
+        LaterboxPrimaryButton(
+            text = "Save link",
+            leadingIcon = LaterboxIcons.Plus,
+            onClick = onClick,
+            modifier = modifier
+        )
+    }
+}
+
+/**
+ * Unambiguous New Collection creation action kept distinct from Quick Save (+).
+ */
+@Composable
+fun LaterboxNewCollectionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    label: String = "New collection"
+) {
+    LaterboxSecondaryButton(
+        text = label,
+        leadingIcon = LaterboxIcons.FolderAdd,
+        onClick = onClick,
+        modifier = modifier
+    )
 }
 

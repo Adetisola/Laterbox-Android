@@ -1,19 +1,25 @@
 package com.laterbox.app.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.laterbox.app.ui.theme.LaterboxTheme
 
 /**
@@ -84,5 +90,115 @@ fun LaterboxTabHeader(
             horizontalArrangement = Arrangement.spacedBy(spacing.xs),
             content = actions
         )
+    }
+}
+
+/**
+ * Unified top bar for primary destinations (Home, Inbox, Watch, Collections)
+ * exposing persistent Assistant, Notifications, Settings, and optional Quick Save (+)
+ * without requiring a phone navigation drawer.
+ */
+@Composable
+fun LaterboxPrimaryTopBar(
+    title: String,
+    subtitle: String? = null,
+    onAssistantClick: (() -> Unit)? = null,
+    onNotificationsClick: (() -> Unit)? = null,
+    unreadNotificationsCount: Int = 0,
+    onSettingsClick: (() -> Unit)? = null,
+    onQuickSaveClick: (() -> Unit)? = null,
+    showAssistant: Boolean = true,
+    modifier: Modifier = Modifier,
+    extraLeadingActions: (@Composable RowScope.() -> Unit)? = null
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = spacing.base, vertical = spacing.sm),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = typography.editorialDisplay,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = typography.metaText,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.xxs)
+        ) {
+            extraLeadingActions?.invoke(this)
+
+            if (onQuickSaveClick != null) {
+                LaterboxQuickSaveButton(
+                    onClick = onQuickSaveClick,
+                    compact = true,
+                    modifier = Modifier.testTag("top_bar_quick_save_button")
+                )
+            }
+
+            if (showAssistant && onAssistantClick != null) {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Sparkles,
+                    contentDescription = "Open Laterbox Assistant",
+                    onClick = onAssistantClick,
+                    tint = colors.accentPrimary,
+                    modifier = Modifier.testTag("top_bar_assistant_button")
+                )
+            }
+
+            if (onNotificationsClick != null) {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Bell,
+                    contentDescription = if (unreadNotificationsCount > 0) {
+                        "Notifications, $unreadNotificationsCount unread"
+                    } else {
+                        "Notifications"
+                    },
+                    onClick = onNotificationsClick,
+                    badge = if (unreadNotificationsCount > 0) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accentPrimary)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.testTag("top_bar_notifications_button")
+                )
+            }
+
+            if (onSettingsClick != null) {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.User,
+                    contentDescription = "Account and settings",
+                    onClick = onSettingsClick,
+                    modifier = Modifier.testTag("top_bar_settings_button")
+                )
+            }
+        }
     }
 }

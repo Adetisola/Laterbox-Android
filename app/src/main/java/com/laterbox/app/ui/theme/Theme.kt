@@ -14,6 +14,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+val LocalLaterboxBottomChromePadding = staticCompositionLocalOf { 0.dp }
+
 @Composable
 fun LaterboxTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -29,7 +35,7 @@ fun LaterboxTheme(
     val materialColors = if (darkTheme) {
         darkColorScheme(
             primary = colors.accentPrimary,
-            onPrimary = colors.surfaceElevated,
+            onPrimary = colors.onAccentPrimary,
             primaryContainer = colors.accentContainer,
             onPrimaryContainer = colors.textPrimary,
             background = colors.backgroundPrimary,
@@ -43,7 +49,7 @@ fun LaterboxTheme(
     } else {
         lightColorScheme(
             primary = colors.accentPrimary,
-            onPrimary = colors.surfaceElevated,
+            onPrimary = colors.onAccentPrimary,
             primaryContainer = colors.accentContainer,
             onPrimaryContainer = colors.textPrimary,
             background = colors.backgroundPrimary,
@@ -105,6 +111,11 @@ object LaterboxTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalLaterboxTypography.current
+
+    val bottomChromePadding: Dp
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalLaterboxBottomChromePadding.current
 
     val spacing: LaterboxSpacing
         get() = LaterboxSpacing

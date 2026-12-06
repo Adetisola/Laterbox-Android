@@ -12,6 +12,7 @@ object LaterboxIcons {
     @DrawableRes val Search = R.drawable.ic_huge_search
     @DrawableRes val ViewList = R.drawable.ic_huge_view_list
     @DrawableRes val ViewCard = R.drawable.ic_huge_view_card
+    @DrawableRes val Home = R.drawable.ic_huge_home
     @DrawableRes val Inbox = R.drawable.ic_huge_inbox
     @DrawableRes val Folder = R.drawable.ic_huge_folder
     @DrawableRes val FolderAdd = R.drawable.ic_huge_folder_add

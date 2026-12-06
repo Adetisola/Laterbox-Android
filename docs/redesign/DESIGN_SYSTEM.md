@@ -14,11 +14,11 @@ Laterbox is a **warm, editorial, dark-friendly personal library and cinema produ
 | `surfaceElevated` | `#FFFFFF` | `#2B2B28` | Dialogs, menus, active segmented pill, popovers |
 | `textPrimary` | `#191919` | `#EDEDEA` | Primary titles, body headlines |
 | `textSecondary` | `#66645E` | `#A5A39D` | Subtitles, secondary labels, inactive nav items |
-| `textTertiary` | `#7A7770` *(tuned for legibility)* | `#7D7B75` | Captions, dividers/metadata hints |
+| `textTertiary` | `#737069` *(WCAG AA tuned)* | `#82807A` *(WCAG AA tuned)* | Captions, dividers/metadata hints |
 | `borderSubtle` | `#E6E4DD` | `#2C2C29` | Hairline `1.dp` structural dividers & card strokes |
 | `borderFocused` | `#191919` | `#EDEDEA` | Active input/focus outline |
-| `accentPrimary` | `#C85A32` *(Terracotta)* | `#E07048` *(Terracotta)* | Primary CTA, active nav indicator, active toggle/progress |
-| `onAccentPrimary` | `#FFFFFF` | `#141414` *(high-contrast on `#E07048` or white on deep terracotta button `#C85A32`)* | Text/icons on primary accent buttons (verified `>= 4.5:1` contrast) |
+| `accentPrimary` | `#BC4F28` *(Terracotta — WCAG AA tuned from `#C85A32`)* | `#E07048` *(Terracotta)* | Primary CTA, active nav indicator, active toggle/progress |
+| `onAccentPrimary` | `#FFFFFF` | `#141414` | Text/icons on primary accent buttons (`>= 4.5:1` contrast) |
 | `accentContainer` | `#F9EBE5` | `#332019` | Soft selected backgrounds, active nav pill container |
 | `statusDanger` | `#B8322A` | `#E55A50` | Destructive actions, failed states (paired with icon/text, never color alone) |
 | `statusSuccess` | `#2E7D32` | `#4CAF50` | Completed downloads, verified sync/saved states |
