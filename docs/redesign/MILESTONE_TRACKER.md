@@ -1,0 +1,30 @@
+# Laterbox Android Redesign — Milestone Tracker
+
+- **Repository**: `Adetisola/Laterbox-Android` (`main`)
+- **Verified Baseline**: `03359d0` (synced with `origin/main`)
+- **Release Gate**: No `v*` tag, public APK publish, or production deployment without explicit user green light.
+
+---
+
+## Milestone Progress
+
+| Milestone | Scope | Status | Checkpoint Commit | Automated Checks | Device Checks (Pixel 9 / Galaxy A02s) | GitHub CI |
+|---|---|---|---|---|---|---|
+| **A** | Discovery, Audit & Experience Architecture Docs (`docs/redesign/*`) | **Completed** | Pending commit | Repo/codebase audit + `git fetch` verified | Pixel 9 baseline captured earlier; Galaxy A02s pending physical test | — |
+| **B** | Unified Design Foundations, Tokens, Top Bar, Segmented Control & Docked 4-Tab Bar | **Next** | — | — | — | — |
+| **C** | App Shell, `Home`, `Inbox` (`Unread\|All\|Archive`), 1-Step Welcome & Retire `FloatingChatComposer` | Pending | — | — | — | — |
+| **D** | `Watch` (`Discover\|Downloads\|Watchlist` + visible History), `MovieDetail`, `MoviePlayer` & PiP/Mini-Player | Pending | — | — | — | — |
+| **E** | `Collections` (Grid/List, unambiguous Save vs. New Collection) & Context-Aware `Assistant` | Pending | — | — | — | — |
+| **F** | `Reminders` (Live-Preview Composer + Single-Custom Smart Reminder) & `Settings` (Starter Guide) | Pending | — | — | — | — |
+| **G** | System-Wide Polish, Accessibility/Performance Audit & Final Redesign Report | Pending | — | — | — | — |
+
+---
+
+## Mandatory Per-Milestone Acceptance Gates (B–G)
+1. **Git Safety**: `git fetch origin`, `git status --short --branch`, reconcile newer `origin/main` commits safely; preserve unrelated work.
+2. **Personalization & Data Integrity**: Verified signals only; exclusions & existing preferences/data preserved.
+3. **Bottom Inset Contract**: Single bottom-inset owner verified across gesture nav, 3-button nav, IME, mini-player, and PiP.
+4. **Accessibility**: `>= 48.dp` touch targets, TalkBack semantics, `1.3x–1.5x` font scaling, reduced motion, non-color status signals.
+5. **Performance (Galaxy A02s)**: Zero expensive blurs, minimal overdraw, stable lazy keys/types, bounded image sizes.
+6. **Automated Checks**: Unit/UI tests + `lintPublicDebug` + `lintInternalDebug` + `assemblePublicDebug` + `assembleInternalDebug`.
+7. **Checkpoint & CI**: Coherent commit pushed to `origin/main` + GitHub Actions monitored (`Laterbox CI` & `Laterbox Debug Staging Release`).
