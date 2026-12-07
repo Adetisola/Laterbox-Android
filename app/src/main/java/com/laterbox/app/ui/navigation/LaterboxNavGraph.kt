@@ -1551,6 +1551,13 @@ fun LaterboxApp(
                                     navController.navigate(LaterboxDestination.MoviesViewingHistory.route)
                                 },
                                 onRefreshMovies = moviesHomeViewModel::refresh,
+                                onOpenSearch = {
+                                    navController.navigate(
+                                        LaterboxDestination.MoviesCatalogue.createRoute(
+                                            focusSearch = true
+                                        )
+                                    )
+                                },
                                 onOpenCatalogue = { kind, genre ->
                                     val queryArg = moviesUiState.activeSearchQuery.takeIf { it.isNotBlank() }
                                     val sortArg = moviesUiState.selectedSort.takeIf { it != com.laterbox.app.movies.domain.model.CatalogueSort.POPULAR }?.wireValue
@@ -1678,6 +1685,19 @@ fun LaterboxApp(
                                         LaterboxDestination.DownloadedSeriesDetail.createRoute(series.seriesKey)
                                     )
                                 },
+                                playbackPreferences = remember(preferences) {
+                                    com.laterbox.app.movies.ui.PlayerPlaybackPreferences(
+                                        autoplayNextEpisode = preferences.moviesAutoplayNextEpisode,
+                                        autoplayCountdownSeconds = preferences.moviesAutoplayCountdownSeconds,
+                                        showSkipButtons = preferences.moviesShowSkipButtons,
+                                        autoSkipIntro = preferences.moviesAutoSkipIntro,
+                                        autoSkipCredits = preferences.moviesAutoSkipCredits,
+                                        defaultQualityHeight = preferences.moviesDefaultQualityHeight,
+                                        subtitleStyle = preferences.toSubtitleStyleConfig(),
+                                        ambientModeEnabled = preferences.moviesAmbientModeEnabled
+                                    )
+                                },
+                                onSubtitleStyleChange = settingsViewModel::setSubtitleStyleConfig,
                                 downloadsListState = downloadsListState,
                                 downloadsScrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Movies.route)
                             )
@@ -2239,7 +2259,8 @@ fun LaterboxApp(
                                 hiddenTitles = historyState.hiddenTitles,
                                 onUnhideTitle = settingsViewModel::unhideMovieTitle,
                                 onRemoveRecentlyViewed = settingsViewModel::removeRecentlyViewed,
-                                onClearRecentlyViewed = settingsViewModel::clearRecentlyViewed
+                                onClearRecentlyViewed = settingsViewModel::clearRecentlyViewed,
+                                seriesMetadataByKey = historyState.seriesMetadataByKey
                             )
                         }
 

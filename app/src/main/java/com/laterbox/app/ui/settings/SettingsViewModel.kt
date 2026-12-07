@@ -44,6 +44,7 @@ data class ViewingHistoryUiState(
     val recentlyViewed: List<MovieTitleSummary> = emptyList(),
     val hiddenTitles: List<WatchHistoryItem> = emptyList(),
     val offlineMatches: List<com.laterbox.app.movies.domain.model.OfflineMediaMatch> = emptyList(),
+    val seriesMetadataByKey: Map<String, com.laterbox.app.movies.ui.ViewingHistorySeriesMetadata> = emptyMap(),
     val actionFeedbackMessage: String? = null,
     val actionErrorMessage: String? = null
 )
@@ -893,10 +894,13 @@ class SettingsViewModel(
         }
     }
 
+    private val _viewingHistorySeriesMetadata =
+        MutableStateFlow<Map<String, com.laterbox.app.movies.ui.ViewingHistorySeriesMetadata>>(emptyMap())
+
     val viewingHistoryUiState: StateFlow<ViewingHistoryUiState> = if (moviesRepository == null) {
         MutableStateFlow(ViewingHistoryUiState(isLoading = false)).asStateFlow()
     } else {
-        combine(
+        val baseFlow = combine(
             moviesRepository.observeViewingHistory(5_000),
             moviesRepository.observeRecentlyViewed(200),
             moviesRepository.observeHiddenHistory(500),
@@ -937,6 +941,42 @@ class SettingsViewModel(
                 actionFeedbackMessage = overrides.actionFeedbackMessage,
                 actionErrorMessage = overrides.actionErrorMessage
             )
+        }
+        viewModelScope.launch {
+            moviesRepository.observeViewingHistory(5_000).collect { history ->
+                val targets = LinkedHashMap<String, WatchHistoryItem>()
+                for (item in history) {
+                    val key = com.laterbox.app.movies.ui.ViewingHistoryHierarchyBuilder.resolveSeriesKey(item) ?: continue
+                    if (key !in targets) targets[key] = item
+                }
+                if (targets.isEmpty()) return@collect
+                val resolved = LinkedHashMap<String, com.laterbox.app.movies.ui.ViewingHistorySeriesMetadata>()
+                for ((seriesKey, sample) in targets) {
+                    val cached = runCatching {
+                        moviesRepository.getCachedDetailsFast(sample.providerId, sample.titleId)
+                    }.getOrNull()?.details ?: continue
+                    if (cached.seasons.isEmpty()) continue
+                    val seasonCounts = cached.seasons.mapNotNull { s ->
+                        val count = maxOf(s.episodeCount, s.availableEpisodes.size)
+                        if (count > 0) s.seasonNumber to count else null
+                    }.toMap()
+                    val seasonTitles = cached.seasons.associate { it.seasonNumber to it.title }
+                    val seasonArtworks = cached.seasons.associate { it.seasonNumber to it.imageUrl }
+                    resolved[seriesKey] = com.laterbox.app.movies.ui.ViewingHistorySeriesMetadata(
+                        knownTotalSeasons = cached.seasons.size,
+                        knownTotalEpisodes = seasonCounts.values.sum().takeIf { it > 0 },
+                        seasonEpisodeCounts = seasonCounts,
+                        seasonTitles = seasonTitles,
+                        seasonArtworks = seasonArtworks
+                    )
+                }
+                if (resolved.isNotEmpty() && resolved != _viewingHistorySeriesMetadata.value) {
+                    _viewingHistorySeriesMetadata.value = resolved
+                }
+            }
+        }
+        combine(baseFlow, _viewingHistorySeriesMetadata) { base, metadata ->
+            base.copy(seriesMetadataByKey = metadata)
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),

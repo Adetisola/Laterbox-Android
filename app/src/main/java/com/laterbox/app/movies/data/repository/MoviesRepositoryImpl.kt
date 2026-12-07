@@ -2109,7 +2109,7 @@ class MoviesRepositoryImpl(
                         MovieBoxProvider.PROVIDER_ID -> DataSourceBadge.LIVE_MOVIEBOX
                         InternetArchiveMoviesProvider.PROVIDER_ID -> DataSourceBadge.LIVE_INTERNET_ARCHIVE
                         TvMazeSeriesProvider.PROVIDER_ID -> DataSourceBadge.LIVE_TVMAZE
-                        else -> DataSourceBadge.LIVE_INTERNET_ARCHIVE
+                        else -> DataSourceBadge.LIVE_MOVIEBOX
                     }
                 )
             )
@@ -3295,7 +3295,7 @@ class MoviesRepositoryImpl(
                 compositeId = resolvedCompositeId,
                 canonicalId = cid,
                 providerId = resolvedProviderId,
-                titleId = titleId
+                titleId = resolvedTitleId
             )
             if (rawCompositeId != resolvedCompositeId) {
                 moviesDao.deleteHiddenTitle(

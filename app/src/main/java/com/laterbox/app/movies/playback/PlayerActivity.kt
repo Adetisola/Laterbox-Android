@@ -275,6 +275,9 @@ class PlayerActivity : ComponentActivity() {
                                         lifecycleScope.launch {
                                             container.userPreferencesRepository.setMoviesAmbientModeEnabled(enabled)
                                         }
+                                    },
+                                    onSwitchLocalAsset = { nextAssetId ->
+                                        launchTargetState.value = PlaybackSessionTarget.LocalVideo(nextAssetId)
                                     }
                                 )
                             }

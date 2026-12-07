@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.padding
@@ -176,15 +177,33 @@ fun MoviesViewingHistoryScreen(
                 )
             },
             text = {
-                Text(
-                    text = if (selectedTab == ViewingHistoryTab.RECENTLY_VIEWED) {
-                        "Remove all titles from your Recently Viewed list?"
-                    } else {
-                        "Choose whether to remove only watched trailers or clear all watched movies, episodes, and trailers."
-                    },
-                    style = typography.bodySecondary,
-                    color = colors.textSecondary
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = if (selectedTab == ViewingHistoryTab.RECENTLY_VIEWED) {
+                            "Remove all titles from your Recently Viewed list?"
+                        } else {
+                            "Choose whether to remove only watched trailers or clear all watched movies, episodes, and trailers."
+                        },
+                        style = typography.bodySecondary,
+                        color = colors.textSecondary
+                    )
+                    if (selectedTab != ViewingHistoryTab.RECENTLY_VIEWED && items.any { it.isTrailer }) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = {
+                                onClearHistory(true)
+                                showClearDialog = false
+                            },
+                            border = BorderStroke(1.dp, colors.accentPrimary.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .testTag("viewing_history_confirm_clear_trailers")
+                        ) {
+                            Text("Clear Trailers Only", color = colors.accentPrimary, style = typography.buttonLabel)
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -202,21 +221,8 @@ fun MoviesViewingHistoryScreen(
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { showClearDialog = false }) {
-                        Text("Cancel", color = colors.textSecondary)
-                    }
-                    if (selectedTab != ViewingHistoryTab.RECENTLY_VIEWED && items.any { it.isTrailer }) {
-                        TextButton(
-                            onClick = {
-                                onClearHistory(true)
-                                showClearDialog = false
-                            },
-                            modifier = Modifier.testTag("viewing_history_confirm_clear_trailers")
-                        ) {
-                            Text("Clear Trailers", color = colors.accentPrimary)
-                        }
-                    }
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Cancel", color = colors.textSecondary)
                 }
             }
         )

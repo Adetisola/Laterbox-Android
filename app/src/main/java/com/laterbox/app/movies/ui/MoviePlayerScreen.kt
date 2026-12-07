@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -158,6 +159,7 @@ import com.laterbox.app.movies.ui.player.playerDragGestures
 import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.theme.LaterboxTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -368,6 +370,7 @@ fun LocalVideoPlayerScreen(
     onSubtitleStyleChange: (SubtitleStyleConfig) -> Unit = {},
     onToggleAmbientMode: ((Boolean) -> Unit)? = null,
     offlineSubtitles: List<SubtitleTrack>? = null,
+    onSwitchLocalAsset: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -480,6 +483,37 @@ fun LocalVideoPlayerScreen(
         hasLoadedSavedProgress = true
     }
 
+    var nextOfflineEpisode by remember(asset.id, movieRefParts) {
+        mutableStateOf<Triple<Int, Int, String>?>(null)
+    }
+    LaunchedEffect(asset.id, movieRefParts, onSwitchLocalAsset) {
+        if (onSwitchLocalAsset == null || appContainer == null) {
+            nextOfflineEpisode = null
+            return@LaunchedEffect
+        }
+        val currentSeason = movieRefParts?.seasonNumber ?: return@LaunchedEffect
+        val currentEp = movieRefParts.episodeNumber ?: return@LaunchedEffect
+        nextOfflineEpisode = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val allAssets = appContainer.mediaRepository.getAllAssets().first()
+                allAssets.asSequence()
+                    .filter { it.id != asset.id && it.mediaType == com.laterbox.app.media.domain.model.MediaType.VIDEO }
+                    .mapNotNull { candidate ->
+                        val parts = com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey.parseMediaParts(candidate.sourceRef)
+                            ?: return@mapNotNull null
+                        val s = parts.seasonNumber ?: return@mapNotNull null
+                        val e = parts.episodeNumber ?: return@mapNotNull null
+                        if (parts.providerId == movieRefParts.providerId && parts.titleId == movieRefParts.titleId) {
+                            Triple(s, e, candidate.id)
+                        } else null
+                    }
+                    .filter { (s, e, _) -> s > currentSeason || (s == currentSeason && e > currentEp) }
+                    .sortedWith(compareBy<Triple<Int, Int, String>> { it.first }.thenBy { it.second })
+                    .firstOrNull()
+            }.getOrNull()
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -493,7 +527,7 @@ fun LocalVideoPlayerScreen(
             startPositionMs = savedPositionMs,
             activeTitleId = movieRefParts?.titleId ?: asset.id,
             availableDubs = emptyList(),
-            nextEpisodeTarget = null,
+            nextEpisodeTarget = nextOfflineEpisode?.let { it.first to it.second },
             nextEpisodePreview = null,
             relatedTitles = emptyList(),
             playbackPreferences = playbackPreferences,
@@ -521,7 +555,11 @@ fun LocalVideoPlayerScreen(
             },
             onSelectAudioDub = { _, _ -> },
             onSelectInStreamAudio = { _, _ -> },
-            onNextEpisode = {},
+            onNextEpisode = {
+                nextOfflineEpisode?.let { (_, _, nextId) ->
+                    onSwitchLocalAsset?.invoke(nextId)
+                }
+            },
             onSaveProgressForEpisode = { pos, dur, _ ->
                 if (hasLoadedSavedProgress && (pos > 0L || dur > 0L)) {
                     val cleanPos = pos.coerceAtLeast(0L)
@@ -2058,21 +2096,24 @@ private fun ActiveVideoPlayerContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 // Speed Selector Pill
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = if (selectedSpeed != 1.0f) colors.accentPrimary else Color.White.copy(alpha = 0.14f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { showSpeedDialog = true }
                                         .testTag("player_speed_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -2085,7 +2126,8 @@ private fun ActiveVideoPlayerContent(
                                         Text(
                                             text = "${selectedSpeed}x",
                                             style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.White
+                                            color = Color.White,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -2097,10 +2139,11 @@ private fun ActiveVideoPlayerContent(
                                     else -> "Fit"
                                 }
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = Color.White.copy(alpha = 0.14f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             resizeMode = when (resizeMode) {
                                                 AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -2110,35 +2153,42 @@ private fun ActiveVideoPlayerContent(
                                         }
                                         .testTag("player_resize_button")
                                 ) {
-                                    Text(
-                                        text = resizeLabel,
-                                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = resizeLabel,
+                                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
 
                                 if (nextEpisodeTarget == null && !effectiveIsLandscape) {
                                     Text(
-                                        text = "Hold video for 2×",
+                                        text = "Hold for 2×",
                                         style = typography.caption,
                                         color = Color.White.copy(alpha = 0.58f),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 2.dp)
                                     )
                                 }
                             }
 
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (nextEpisodeTarget != null) {
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = colors.accentPrimary,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .heightIn(min = 40.dp)
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable {
                                                 latestSaveEpisodeProgress(
                                                     exoPlayer.currentPosition,
@@ -2149,22 +2199,27 @@ private fun ActiveVideoPlayerContent(
                                             }
                                             .testTag("player_next_episode_button")
                                     ) {
-                                        Text(
-                                            text = "Next S${nextEpisodeTarget.first}·E${nextEpisodeTarget.second}",
-                                            style = typography.caption.copy(fontWeight = FontWeight.Bold),
-                                            color = colors.onAccentPrimary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Next S${nextEpisodeTarget.first}·E${nextEpisodeTarget.second}",
+                                                style = typography.caption.copy(fontWeight = FontWeight.Bold),
+                                                color = colors.onAccentPrimary,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
 
                                 // Ambient Mode Toggle Pill (icon-only in narrow portrait, icon+label in landscape)
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = if (ambientModeEnabled) colors.accentPrimary else Color.White.copy(alpha = 0.16f),
                                     modifier = Modifier
-                                        .let { base -> if (effectiveIsLandscape) base else base.size(34.dp) }
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .let { base -> if (effectiveIsLandscape) base.heightIn(min = 40.dp) else base.size(40.dp) }
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             val next = !ambientModeEnabled
                                             ambientModeEnabled = next
@@ -2174,7 +2229,7 @@ private fun ActiveVideoPlayerContent(
                                 ) {
                                     if (effectiveIsLandscape) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
@@ -2182,7 +2237,7 @@ private fun ActiveVideoPlayerContent(
                                                 painter = painterResource(LaterboxIcons.Sparkles),
                                                 contentDescription = if (ambientModeEnabled) "Disable Ambient Mode" else "Enable Ambient Mode",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                             Text(
                                                 text = "Ambient",
@@ -2196,19 +2251,19 @@ private fun ActiveVideoPlayerContent(
                                                 painter = painterResource(LaterboxIcons.Sparkles),
                                                 contentDescription = if (ambientModeEnabled) "Disable Ambient Mode" else "Enable Ambient Mode",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
+                                                modifier = Modifier.size(17.dp)
                                             )
                                         }
                                     }
                                 }
 
-                                // Icon-Only Rotate Button (switches between Landscape and Portrait)
+                                // Icon-Only Fullscreen / Rotate Button (switches between Landscape and Portrait)
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = if (forcedLandscape != null) colors.accentPrimary else Color.White.copy(alpha = 0.16f),
                                     modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             forcedLandscape = !effectiveIsLandscape
                                         }
@@ -2219,7 +2274,9 @@ private fun ActiveVideoPlayerContent(
                                         modifier = Modifier.testTag("player_rotate_button")
                                     ) {
                                         Icon(
-                                            painter = painterResource(LaterboxIcons.Refresh),
+                                            painter = painterResource(
+                                                if (effectiveIsLandscape) LaterboxIcons.FullscreenExit else LaterboxIcons.Fullscreen
+                                            ),
                                             contentDescription = if (effectiveIsLandscape) "Rotate to portrait" else "Rotate to landscape",
                                             tint = Color.White,
                                             modifier = Modifier.size(18.dp)

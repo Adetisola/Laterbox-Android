@@ -1406,78 +1406,81 @@ fun MovieDetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     color = if (uiState.memberCollectionIds.isNotEmpty()) colors.accentContainer else colors.surfacePrimary,
                                     border = BorderStroke(
                                         0.75.dp,
                                         if (uiState.memberCollectionIds.isNotEmpty()) colors.accentPrimary else colors.borderSubtle
                                     ),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(20.dp))
                                         .clickable { showCollectionDialog = true }
                                         .testTag("detail_quick_collection_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
                                             painter = painterResource(LaterboxIcons.FolderAdd),
                                             contentDescription = null,
                                             tint = if (uiState.memberCollectionIds.isNotEmpty()) colors.accentPrimary else colors.textSecondary,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = if (uiState.memberCollectionIds.isNotEmpty()) {
                                                 "In ${uiState.memberCollectionIds.size} Collection${if (uiState.memberCollectionIds.size == 1) "" else "s"}"
                                             } else "Add to",
-                                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                            style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                             color = colors.textPrimary
                                         )
                                     }
                                 }
 
                                 Surface(
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     color = if (uiState.viewingReminder != null) colors.accentContainer else colors.surfacePrimary,
                                     border = BorderStroke(
                                         0.75.dp,
                                         if (uiState.viewingReminder != null) colors.accentPrimary else colors.borderSubtle
                                     ),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(20.dp))
                                         .clickable { showReminderPicker = true }
                                         .testTag("detail_quick_remind_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
                                             painter = painterResource(LaterboxIcons.Bell),
                                             contentDescription = null,
                                             tint = if (uiState.viewingReminder != null) colors.accentPrimary else colors.textSecondary,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = if (uiState.viewingReminder != null) "Reminder Set" else "Remind Me",
-                                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                            style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                             color = colors.textPrimary
                                         )
                                     }
                                 }
 
                                 Surface(
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     color = if (uiState.isTitleCompleted) colors.accentContainer else colors.surfacePrimary,
                                     border = BorderStroke(
                                         0.75.dp,
                                         if (uiState.isTitleCompleted) colors.accentPrimary else colors.borderSubtle
                                     ),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(20.dp))
                                         .clickable {
                                             if (uiState.isTitleCompleted) {
                                                 onMarkUnwatched()
@@ -1488,9 +1491,9 @@ fun MovieDetailScreen(
                                         .testTag("detail_quick_watched_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
                                             painter = painterResource(
@@ -1498,11 +1501,11 @@ fun MovieDetailScreen(
                                             ),
                                             contentDescription = null,
                                             tint = if (uiState.isTitleCompleted) colors.accentPrimary else colors.textSecondary,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = if (uiState.isTitleCompleted) "Mark as unwatched" else "Mark as watched",
-                                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                            style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                             color = colors.textPrimary
                                         )
                                     }
