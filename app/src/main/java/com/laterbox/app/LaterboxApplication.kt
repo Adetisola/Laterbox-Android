@@ -8,7 +8,6 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.google.firebase.Firebase
 import com.google.firebase.appcheck.appCheck
-import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.laterbox.app.data.metadata.MetadataSyncWorker
 import com.laterbox.app.di.AppContainer
 import com.laterbox.app.di.DefaultAppContainer
@@ -80,15 +79,11 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
             return
         }
 
-        // Initialize Firebase App Check: Debug provider in debug builds, Play Integrity in release builds
+        // Initialize Firebase App Check: Debug provider in debug builds, Play Integrity in release/benchmark builds
         try {
-            val isDebug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-            val providerFactory = if (isDebug) {
-                com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory.getInstance()
-            } else {
-                PlayIntegrityAppCheckProviderFactory.getInstance()
-            }
-            Firebase.appCheck.installAppCheckProviderFactory(providerFactory)
+            Firebase.appCheck.installAppCheckProviderFactory(
+                com.laterbox.app.auth.AppCheckProviderResolver.resolve()
+            )
             Log.d("LaterboxApplication", "Installed App Check provider factory")
         } catch (e: Exception) {
             Log.w("LaterboxApplication", "Failed to install App Check provider: ${e.message}")

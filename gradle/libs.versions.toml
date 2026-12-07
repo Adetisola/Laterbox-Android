@@ -2,9 +2,6 @@
 agp = "8.7.2"
 kotlin = "2.0.21"
 ksp = "2.0.21-1.0.28"
-compileSdk = "35"
-targetSdk = "35"
-minSdk = "26"
 composeBom = "2024.10.01"
 room = "2.6.1"
 datastore = "1.1.1"
@@ -86,9 +83,8 @@ media3-session = { group = "androidx.media3", name = "media3-session", version.r
 youtubedl-library = { group = "io.github.junkfood02.youtubedl-android", name = "library", version.ref = "youtubedl" }
 youtubedl-ffmpeg = { group = "io.github.junkfood02.youtubedl-android", name = "ffmpeg", version.ref = "youtubedl" }
 
-# Firebase & AI Logic (Google AI Studio backend)
+# Firebase Auth & App Check
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
-firebase-ai = { group = "com.google.firebase", name = "firebase-ai" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
 firebase-appcheck-playintegrity = { group = "com.google.firebase", name = "firebase-appcheck-playintegrity" }
 firebase-appcheck-debug = { group = "com.google.firebase", name = "firebase-appcheck-debug" }

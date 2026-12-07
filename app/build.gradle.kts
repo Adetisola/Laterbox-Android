@@ -1,5 +1,4 @@
 import java.time.Duration
-import java.time.Instant
 import java.util.Properties
 
 plugins {
@@ -101,6 +100,8 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        resourceConfigurations += listOf("en")
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
@@ -255,7 +256,12 @@ android {
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "/META-INF/INDEX.LIST",
                 "/META-INF/DEPENDENCIES",
-                "/META-INF/*.kotlin_module"
+                "/META-INF/*.kotlin_module",
+                "/META-INF/*.version",
+                "/META-INF/proguard/**",
+                "/DebugProbesKt.bin",
+                "/kotlin-tooling-metadata.json",
+                "/org/apache/commons/codec/language/bm/**"
             )
         }
     }
@@ -266,7 +272,6 @@ android {
     }
 
     sourceSets {
-        getByName("debug").assets.srcDirs("$projectDir/schemas")
         getByName("test").assets.srcDirs("$projectDir/schemas")
         getByName("test").resources.srcDirs("$projectDir/src/main/assets")
     }
@@ -345,7 +350,7 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.appcheck.playintegrity)
-    implementation(libs.firebase.appcheck.debug)
+    debugImplementation(libs.firebase.appcheck.debug)
 
     // Unit & Local Testing
     testImplementation(libs.junit)
