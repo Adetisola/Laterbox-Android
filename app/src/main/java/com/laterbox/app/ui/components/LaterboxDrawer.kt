@@ -67,59 +67,6 @@ enum class DrawerPrimarySection {
 }
 
 @Composable
-fun LaterboxModalDrawerSheet(
-    currentSection: DrawerPrimarySection,
-    activeConversationId: String?,
-    recentConversations: List<ChatConversationEntity>,
-    unreadNotificationCount: Int,
-    userName: String,
-    onNavigateInbox: () -> Unit,
-    onNavigateCollections: () -> Unit,
-    onNavigateMovies: () -> Unit = {},
-    onNavigateDownloads: () -> Unit,
-    onNavigateArchive: () -> Unit,
-    onNavigateNotifications: () -> Unit,
-    onNavigateSettings: () -> Unit,
-    onNewChatClick: () -> Unit,
-    onConversationClick: (ChatConversationEntity) -> Unit,
-    onDeleteConversation: (String) -> Unit,
-    onRenameConversation: (String, String) -> Unit = { _, _ -> },
-    currentRoute: String? = null,
-    onNavigateMoviesSubRoute: (String) -> Unit = {},
-    moviesTvEnabled: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    val colors = LaterboxTheme.colors
-    ModalDrawerSheet(
-        modifier = modifier.width(304.dp),
-        drawerContainerColor = colors.backgroundPrimary,
-        drawerContentColor = colors.textPrimary
-    ) {
-        LaterboxDrawerContent(
-            currentSection = currentSection,
-            activeConversationId = activeConversationId,
-            recentConversations = recentConversations,
-            unreadNotificationCount = unreadNotificationCount,
-            userName = userName,
-            onNavigateInbox = onNavigateInbox,
-            onNavigateCollections = onNavigateCollections,
-            onNavigateMovies = onNavigateMovies,
-            onNavigateDownloads = onNavigateDownloads,
-            onNavigateArchive = onNavigateArchive,
-            onNavigateNotifications = onNavigateNotifications,
-            onNavigateSettings = onNavigateSettings,
-            onNewChatClick = onNewChatClick,
-            onConversationClick = onConversationClick,
-            onDeleteConversation = onDeleteConversation,
-            onRenameConversation = onRenameConversation,
-            currentRoute = currentRoute,
-            onNavigateMoviesSubRoute = onNavigateMoviesSubRoute,
-            moviesTvEnabled = moviesTvEnabled
-        )
-    }
-}
-
-@Composable
 fun LaterboxPersistentSidePanel(
     currentSection: DrawerPrimarySection,
     activeConversationId: String?,

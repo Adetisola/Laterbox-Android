@@ -394,33 +394,3 @@ fun RemoteFloatingNoticeDeck(
         }
     }
 }
-
-@Composable
-fun RemoteMaintenanceNoticeBanner(
-    maintenance: RemoteMaintenanceConfig,
-    modifier: Modifier = Modifier,
-) {
-    if (!maintenance.enabled || maintenance.mode == RemoteMaintenanceMode.NONE) return
-    val defaultTitle = if (maintenance.mode == RemoteMaintenanceMode.FULL) {
-        "Scheduled Service Maintenance"
-    } else {
-        "Online Streaming Maintenance"
-    }
-    val defaultMsg = if (maintenance.allowLocalOfflineAccess) {
-        "Remote services are temporarily paused. Your local Inbox, Reader, Collections, and Downloads remain available offline."
-    } else {
-        "Online services are temporarily paused for maintenance."
-    }
-
-    RemoteAnnouncementBannerCard(
-        title = maintenance.title.ifBlank { defaultTitle },
-        message = maintenance.message.ifBlank { defaultMsg },
-        severity = if (maintenance.mode == RemoteMaintenanceMode.FULL) {
-            RemoteAnnouncementSeverity.CRITICAL
-        } else {
-            RemoteAnnouncementSeverity.WARNING
-        },
-        dismissible = false,
-        modifier = modifier,
-    )
-}

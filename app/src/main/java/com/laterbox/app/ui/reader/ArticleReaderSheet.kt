@@ -62,58 +62,6 @@ sealed class ArticleReaderUiState {
     data class Error(val message: String) : ArticleReaderUiState()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ArticleReaderSheet(
-    link: SavedLink,
-    uiState: ArticleReaderUiState,
-    fontScale: Float,
-    sheetState: SheetState,
-    onRefresh: () -> Unit,
-    onOpenOriginal: () -> Unit,
-    onMarkReadAndArchive: () -> Unit,
-    onDismissRequest: () -> Unit,
-    onAskAssistant: ((com.laterbox.app.ai.AssistantContextPayload) -> Unit)? = null
-) {
-    val colors = LaterboxTheme.colors
-    val spacing = LaterboxTheme.spacing
-
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        shape = LaterboxTheme.shapes.Sheet,
-        containerColor = colors.backgroundPrimary,
-        contentColor = colors.textPrimary,
-        tonalElevation = LaterboxTheme.elevations.sheet,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = spacing.sm)
-                    .size(width = spacing.dragHandleWidth, height = spacing.dragHandleHeight)
-                    .clip(RoundedCornerShape(spacing.radiusFull))
-                    .background(colors.borderSubtle)
-            )
-        }
-    ) {
-        ArticleReaderContent(
-            link = link,
-            uiState = uiState,
-            fontScale = fontScale,
-            onRefresh = onRefresh,
-            onOpenOriginal = onOpenOriginal,
-            onMarkReadAndArchive = onMarkReadAndArchive,
-            onDismissRequest = onDismissRequest,
-            onAskAssistant = onAskAssistant,
-            showTopBar = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.94f)
-                .navigationBarsPadding()
-                .testTag("article_reader_sheet")
-        )
-    }
-}
-
 @Composable
 fun ArticleReaderContent(
     link: SavedLink,

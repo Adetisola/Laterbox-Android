@@ -151,31 +151,6 @@ fun Modifier.skeletonShimmer(
 }
 
 @Composable
-fun rememberSkeletonAlpha(): Float {
-    val controller = LocalSkeletonShimmerController.current
-    if (controller != null) {
-        DisposableEffect(controller) {
-            controller.registerConsumer()
-            onDispose { controller.unregisterConsumer() }
-        }
-        val phase = controller.animatedState?.value ?: 0f
-        val pulse = 0.5f - 0.5f * cos(phase * 2f * PI.toFloat())
-        return 0.45f + 0.35f * pulse
-    }
-    val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
-    val alpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.80f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "skeleton_alpha"
-    )
-    return alpha
-}
-
-@Composable
 fun SavedLinkCardSkeleton(
     modifier: Modifier = Modifier,
     isHero: Boolean = true

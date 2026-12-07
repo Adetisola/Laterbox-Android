@@ -44,64 +44,6 @@ import com.laterbox.app.update.AppUpdateInfo
 import java.util.Locale
 
 @Composable
-fun AboutPrivacySettingsScreen(
-    isCheckingUpdate: Boolean,
-    availableUpdateInfo: AppUpdateInfo?,
-    onCheckForUpdates: () -> Unit,
-    onDismissUpdateDialog: () -> Unit,
-    onPostponeUpdate: (String) -> Unit,
-    onBackClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    localMetrics: LocalLibraryMetrics? = null,
-    onResetActivityCounters: (() -> Unit)? = null,
-    onResetAnalyticsInstallId: (() -> Unit)? = null,
-    preferences: UserPreferences? = null,
-    onCloudPersonalizationConsentChange: ((Boolean) -> Unit)? = null,
-    onDeleteCloudPersonalizationData: (() -> Unit)? = null,
-    isDeletingCloudData: Boolean = false,
-) {
-    val colors = LaterboxTheme.colors
-    val spacing = LaterboxTheme.spacing
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.backgroundPrimary)
-    ) {
-        SettingsSubpageHeader(
-            title = "About Laterbox",
-            onBackClick = onBackClick
-        )
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-        ) {
-            Spacer(modifier = Modifier.height(spacing.xs))
-
-            AboutLaterboxSection(
-                isCheckingUpdate = isCheckingUpdate,
-                availableUpdateInfo = availableUpdateInfo,
-                onCheckForUpdates = onCheckForUpdates,
-                onDismissUpdateDialog = onDismissUpdateDialog,
-                onPostponeUpdate = onPostponeUpdate,
-                localMetrics = localMetrics,
-                onResetActivityCounters = onResetActivityCounters,
-                onResetAnalyticsInstallId = onResetAnalyticsInstallId,
-                preferences = preferences,
-                onCloudPersonalizationConsentChange = onCloudPersonalizationConsentChange,
-                onDeleteCloudPersonalizationData = onDeleteCloudPersonalizationData,
-                isDeletingCloudData = isDeletingCloudData,
-            )
-
-            Spacer(modifier = Modifier.height(80.dp))
-        }
-    }
-}
-
-@Composable
 fun AboutLaterboxSection(
     isCheckingUpdate: Boolean,
     availableUpdateInfo: AppUpdateInfo?,

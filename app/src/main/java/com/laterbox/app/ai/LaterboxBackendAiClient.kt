@@ -53,12 +53,6 @@ data class TtsAudioPayload(
     val durationEstimateMs: Int
 )
 
-data class DigestGenerationResult(
-    val title: String,
-    val body: String,
-    val source: String
-)
-
 data class AiHealthStatus(
     val status: String,
     val geminiConfigured: Boolean,

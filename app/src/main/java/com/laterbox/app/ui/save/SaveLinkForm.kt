@@ -616,47 +616,6 @@ fun SaveLinkForm(
 }
 
 @Composable
-private fun CollectionChip(
-    name: String,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = LaterboxTheme.colors
-    val typography = LaterboxTheme.typography
-    val spacing = LaterboxTheme.spacing
-
-    val bgColor = if (isSelected) colors.accentContainer else colors.surfaceSecondary
-    val borderColor = if (isSelected) colors.accentPrimary else colors.borderSubtle
-    val textColor = if (isSelected) colors.accentPrimary else colors.textPrimary
-
-    Box(
-        modifier = Modifier
-            .sizeIn(minWidth = spacing.minTouchTarget, minHeight = spacing.minTouchTarget)
-            .clickable(
-                role = Role.Checkbox,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .height(spacing.chipHeight)
-                .clip(LaterboxShapeTokens.Chip)
-                .background(bgColor)
-                .border(spacing.hairline, borderColor, LaterboxShapeTokens.Chip)
-                .padding(horizontal = spacing.md),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = name,
-                style = typography.metaText,
-                color = textColor
-            )
-        }
-    }
-}
-
-@Composable
 private fun ReminderOptionChip(
     label: String,
     isSelected: Boolean,

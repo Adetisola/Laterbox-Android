@@ -4162,8 +4162,6 @@ class MoviesRepositoryImpl(
         )
     }
 
-    private fun buildHomeCacheKey(): String = "home_feed:composite"
-
     internal fun buildMovieBoxHomeCacheKey(baseUrl: String): String {
         val normalized = baseUrl.trim().trimEnd('/').lowercase()
         val digest = java.security.MessageDigest.getInstance("SHA-256")

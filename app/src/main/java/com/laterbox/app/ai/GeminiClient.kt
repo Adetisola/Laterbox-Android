@@ -15,11 +15,6 @@ data class GeminiTurn(
     val text: String
 )
 
-data class GeminiGenerationOptions(
-    val temperature: Float = 0.7f,
-    val maxOutputTokens: Int = 1024
-)
-
 object GeminiClient {
 
     fun redactSecrets(text: String?, apiKey: String? = null): String {

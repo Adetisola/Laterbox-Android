@@ -2262,29 +2262,6 @@ fun MovieDetailScreen(
     }
 }
 
-@Composable
-private fun MetadataPillChip(
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    val colors = LaterboxTheme.colors
-    val typography = LaterboxTheme.typography
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
-        color = colors.surfacePrimary,
-        border = BorderStroke(0.75.dp, colors.borderSubtle)
-    ) {
-        Text(
-            text = label,
-            style = typography.caption,
-            color = colors.textSecondary,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        )
-    }
-}
-
 internal fun computeEpisodePartialProgressFraction(
     episodeProgress: com.laterbox.app.movies.domain.model.EpisodeProgressState?,
     isWatched: Boolean

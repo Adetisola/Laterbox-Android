@@ -39,14 +39,6 @@ enum class FontSizeScale(val scaleFactor: Float, val label: String) {
     LARGE(1.15f, "Large")
 }
 
-@Deprecated("Migrated to independent schedule toggles in SmartReminderSettings")
-enum class SmartReminderSchedule(val label: String, val description: String) {
-    DAILY_DIGEST("Daily Digest", "Once a day at your chosen time"),
-    TWICE_DAILY("Morning & Evening", "Twice a day at 9:00 AM and 8:00 PM"),
-    WEEKEND_ROUNDUP("Weekend Roundup", "Every Saturday & Sunday morning"),
-    CONTINUOUS_MONITOR("Continuous Monitor", "Monitors unread links and nudges when idle")
-}
-
 enum class SmartReminderPersistence(val maxNudges: Int, val label: String) {
     ONCE(1, "1 time"),
     TWICE(2, "2 times"),

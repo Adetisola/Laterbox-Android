@@ -169,39 +169,6 @@ fun MovieRatingBadge(
     }
 }
 
-@Composable
-fun DataSourceBadgeChip(
-    badge: DataSourceBadge,
-    modifier: Modifier = Modifier
-) {
-    val colors = LaterboxTheme.colors
-    val container = if (badge.isSampleFixture) {
-        colors.statusWarning.copy(alpha = 0.16f)
-    } else {
-        colors.surfaceSecondary
-    }
-    val textColor = if (badge.isSampleFixture) {
-        colors.statusWarning
-    } else {
-        colors.textSecondary
-    }
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = container,
-        border = BorderStroke(0.5.dp, textColor.copy(alpha = 0.25f))
-    ) {
-        Text(
-            text = badge.displayLabel.uppercase(Locale.US),
-            style = LaterboxTheme.typography.badgeText,
-            color = textColor,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-        )
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MoviePosterCard(
@@ -1116,26 +1083,6 @@ fun MovieCollectionPickerBottomSheet(
     }
 }
 
-@Composable
-fun MovieCollectionPickerDialog(
-    title: String,
-    collections: List<Collection>,
-    memberCollectionIds: Set<Long> = emptySet(),
-    onSelectCollection: (Long) -> Unit,
-    onCreateAndAddCollection: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    MovieCollectionPickerBottomSheet(
-        title = title,
-        collections = collections,
-        memberCollectionIds = memberCollectionIds,
-        onSelectCollection = onSelectCollection,
-        onCreateAndAddCollection = onCreateAndAddCollection,
-        onDismiss = onDismiss,
-        sheetTestTag = "movie_collection_picker_dialog"
-    )
-}
-
 private const val HERO_VIRTUAL_MULTIPLIER = 1000
 
 internal fun virtualIndexToBannerIndex(page: Int, bannerCount: Int): Int {
@@ -1627,46 +1574,6 @@ fun CatalogueRailsSkeleton(
                 }
             }
         }
-    }
-}
-
-@Composable
-fun MoviesHomeSkeleton(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(vertical = 16.dp)
-            .testTag("movies_loading_skeleton"),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        HeroCarouselSkeleton()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(86.dp)
-                    .height(30.dp)
-                    .skeletonShimmer(shape = RoundedCornerShape(16.dp))
-            )
-            Box(
-                modifier = Modifier
-                    .width(78.dp)
-                    .height(30.dp)
-                    .skeletonShimmer(shape = RoundedCornerShape(16.dp))
-            )
-            Box(
-                modifier = Modifier
-                    .width(72.dp)
-                    .height(30.dp)
-                    .skeletonShimmer(shape = RoundedCornerShape(16.dp))
-            )
-        }
-        ContinueWatchingSectionSkeleton()
-        CatalogueRailsSkeleton(railCount = 2)
     }
 }
 

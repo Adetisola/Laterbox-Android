@@ -3637,10 +3637,6 @@ class MoviesHomeViewModel(
         }
     }
 
-    private fun recomputeDiscovery() {
-        scheduleDiscoveryRecompute(immediate = true)
-    }
-
     private fun applyClientFiltersToFilteredItems() {
         val state = _uiState.value
         val rawSnapshot = rawFilteredItems

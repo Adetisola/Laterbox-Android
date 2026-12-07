@@ -1178,61 +1178,6 @@ fun SavedItemDetailSheet(
 }
 
 @Composable
-private fun CollectionSelectionChip(
-    name: String,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = LaterboxTheme.colors
-    val typography = LaterboxTheme.typography
-    val spacing = LaterboxTheme.spacing
-
-    val bg = if (isSelected) colors.accentContainer else colors.surfaceSecondary
-    val borderColor = if (isSelected) colors.accentPrimary else colors.borderSubtle
-    val textColor = if (isSelected) colors.accentPrimary else colors.textSecondary
-
-    Box(
-        modifier = Modifier
-            .sizeIn(minWidth = spacing.minTouchTarget, minHeight = spacing.minTouchTarget)
-            .clickable(
-                role = Role.Button,
-                onClickLabel = "Select $name collection",
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .height(34.dp)
-                .clip(LaterboxShapeTokens.Chip)
-                .background(bg)
-                .border(spacing.hairline, borderColor, LaterboxShapeTokens.Chip)
-                .padding(horizontal = spacing.md),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (isSelected) {
-                    Icon(
-                        painter = painterResource(id = LaterboxIcons.Check),
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = colors.accentPrimary
-                    )
-                }
-                Text(
-                    text = name,
-                    style = typography.metaText.copy(fontSize = 12.sp),
-                    color = textColor
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ReminderDetailChip(
     label: String,
     onClick: () -> Unit
