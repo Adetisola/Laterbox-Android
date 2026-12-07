@@ -380,15 +380,7 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("movies_search_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("movies_home_filters_row").assertDoesNotExist()
         composeTestRule.onNodeWithTag("movies_tmdb_setup_card").assertDoesNotExist()
-
-        composeTestRule.runOnIdle { filterQuery = "classic" }
-        composeTestRule.onNodeWithTag("movies_home_filters_row").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("movies_home_kind_movie").assertIsDisplayed().performClick()
-        assertEquals(MediaKind.MOVIE, selectedKind)
-
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_sort_top_rated"))
-        composeTestRule.onNodeWithTag("movies_home_sort_top_rated").assertIsDisplayed().performClick()
-        assertEquals(CatalogueSort.TOP_RATED, selectedSort)
+        composeTestRule.onNodeWithTag("movies_discover_browse_shortcuts").assertIsDisplayed()
     }
 
     @Test
@@ -882,18 +874,6 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("movies_home_recently_added_rail").assertIsDisplayed()
         composeTestRule.onNodeWithText("Latest verified additions & releases").assertIsDisplayed()
         assertEquals(null, clickedSortSeeAll)
-
-        composeTestRule.runOnIdle { filterQuery = "korean" }
-        composeTestRule.onNodeWithTag("movies_home_genre_fantasy").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_regions_expand_toggle"))
-        composeTestRule.onNodeWithTag("movies_home_regions_expand_toggle").performClick()
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_shortcut_k_drama"))
-        composeTestRule.onNodeWithTag("movies_home_shortcut_k_drama").assertIsDisplayed().performClick()
-        assertEquals(com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut.K_DRAMA, clickedShortcut)
-
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_country_korea"))
-        composeTestRule.onNodeWithTag("movies_home_country_korea").performClick()
-        assertEquals("Korea", clickedCountry)
     }
 
     @Test
@@ -931,10 +911,10 @@ class MoviesUiAndNavigationTest {
 
         composeTestRule.onNodeWithTag("catalogue_filters_toggle").performClick()
         composeTestRule.onNodeWithTag("genre_chip_Fantasy").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("catalogue_shortcut_hollywood").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("catalogue_shortcut_hollywood").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(com.laterbox.app.movies.domain.model.MoviesDiscoveryShortcut.HOLLYWOOD, clickedShortcut)
 
-        composeTestRule.onNodeWithTag("catalogue_country_united_states").performClick()
+        composeTestRule.onNodeWithTag("catalogue_country_united_states").performScrollTo().performClick()
         assertEquals("United States", clickedCountry)
 
         composeTestRule.onNodeWithTag("catalogue_reset_filters").assertIsDisplayed().performClick()
@@ -1542,16 +1522,6 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("movies_home_quick_picks_rail").assertDoesNotExist()
         composeTestRule.onNodeWithTag("movies_home_list").performScrollToNode(hasTestTag("movies_home_recently_added_rail"))
         composeTestRule.onNodeWithTag("movies_home_recently_added_rail").assertIsDisplayed()
-
-        // Expand Filters panel in filtered mode
-        composeTestRule.runOnIdle { activeFilterQuery = "girl" }
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_filters_toggle"))
-        composeTestRule.onNodeWithTag("movies_filters_toggle").performClick()
-        composeTestRule.onNodeWithTag("movies_expanded_filters_panel").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("movies_home_year_2024").performClick()
-        assertEquals("2024", selectedYear)
-        composeTestRule.onNodeWithTag("movies_home_runtime_quick").performClick()
-        assertEquals(com.laterbox.app.movies.domain.model.RuntimeBucket.QUICK, selectedRuntime)
     }
 
     @Test

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,9 +87,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlin.math.abs
-
-private val YEAR_FILTER_OPTIONS = listOf("All", "2025", "2024", "2020s", "2010s", "2000s", "Classic")
-private val PRIORITY_GENRE_ORDER = listOf("Anime", "Action", "Adventure", "Biography")
 
 @Composable
 fun MoviesScreen(
@@ -160,26 +158,15 @@ fun MoviesScreen(
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val effectiveBottomPadding = maxOf(bottomPaddingDp.dp, LaterboxTheme.bottomChromePadding + 16.dp)
-    val focusManager = LocalFocusManager.current
     val moviesContext = androidx.compose.ui.platform.LocalContext.current
 
-    val activeListState = if (uiState.isFilteredMode) filteredListState else homeListState
-
-    var isFilterRowVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(scrollToTopSignal, uiState.isFilteredMode) {
+    LaunchedEffect(scrollToTopSignal) {
         scrollToTopSignal.collect {
-            isFilterRowVisible = true
-            activeListState.animateScrollToItem(0)
+            homeListState.animateScrollToItem(0)
         }
     }
-    var showExpandedFilters by remember { mutableStateOf(false) }
-    var isGenresExpanded by rememberSaveable { mutableStateOf(false) }
-    var isRegionsExpanded by rememberSaveable { mutableStateOf(false) }
     var collectionPickerTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
     var shareSheetTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
-    var pendingRemoveViewed by remember { mutableStateOf<MovieTitleSummary?>(null) }
-    var prevIndex by remember(uiState.isFilteredMode) { mutableIntStateOf(0) }
-    var prevOffset by remember(uiState.isFilteredMode) { mutableIntStateOf(0) }
 
     shareSheetTarget?.let { target ->
         com.laterbox.app.media.share.LaterboxTitleShareBottomSheet(
@@ -209,68 +196,6 @@ fun MoviesScreen(
             },
             onDismiss = { collectionPickerTarget = null }
         )
-    }
-
-    pendingRemoveViewed?.let { target ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { pendingRemoveViewed = null },
-            containerColor = colors.surfaceElevated,
-            title = {
-                Text(
-                    text = "Remove from Viewed",
-                    style = typography.titleLarge,
-                    color = colors.textPrimary
-                )
-            },
-            text = {
-                Text(
-                    text = "Remove \"${target.title}\" from your Recently Viewed list? Your watch history, progress, and watchlist will not be affected.",
-                    style = typography.bodySecondary,
-                    color = colors.textSecondary
-                )
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        onRemoveRecentlyViewed(target)
-                        pendingRemoveViewed = null
-                    },
-                    modifier = Modifier.testTag("movies_home_confirm_remove_viewed")
-                ) {
-                    Text("Remove", color = colors.statusDanger)
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = { pendingRemoveViewed = null },
-                    modifier = Modifier.testTag("movies_home_cancel_remove_viewed")
-                ) {
-                    Text("Cancel", color = colors.textSecondary)
-                }
-            }
-        )
-    }
-
-    LaunchedEffect(activeListState) {
-        snapshotFlow {
-            activeListState.firstVisibleItemIndex to activeListState.firstVisibleItemScrollOffset
-        }.collect { (index, offset) ->
-            when {
-                index == 0 && offset < 24 -> {
-                    isFilterRowVisible = true
-                }
-                index > prevIndex || (index == prevIndex && offset > prevOffset + 18) -> {
-                    isFilterRowVisible = false
-                }
-                index < prevIndex || (index == prevIndex && offset < prevOffset - 18) -> {
-                    isFilterRowVisible = true
-                }
-            }
-            if (index != prevIndex || abs(offset - prevOffset) > 18) {
-                prevIndex = index
-                prevOffset = offset
-            }
-        }
     }
 
     Box(
@@ -443,510 +368,7 @@ fun MoviesScreen(
                         val offlineLookup = remember(uiState.offlineMatches) {
                             OfflineMediaLookup.from(uiState.offlineMatches)
                         }
-                        if (uiState.isFilteredMode) {
-                        val orderedGenres = remember(feed?.genres) {
-                            val raw = feed?.genres.orEmpty()
-                                .map { it.trim() }
-                                .filter {
-                                    it.isNotBlank() &&
-                                        !it.equals("All", ignoreCase = true) &&
-                                        !it.equals("Western", ignoreCase = true)
-                                }
-                                .distinctBy { it.lowercase() }
-                            val priority = PRIORITY_GENRE_ORDER.mapNotNull { target ->
-                                raw.firstOrNull { it.equals(target, ignoreCase = true) }
-                            }
-                            val remaining = raw.filter { candidate ->
-                                PRIORITY_GENRE_ORDER.none { it.equals(candidate, ignoreCase = true) }
-                            }
-                            priority + remaining
-                        }
-                        val regionFilterItems = remember(uiState.availableCountries) {
-                            val shortcuts = MoviesDiscoveryShortcut.entries.map { shortcut ->
-                                RegionFilterItem.Shortcut(shortcut)
-                            }
-                            val countries = uiState.availableCountries
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() && !it.equals("All", ignoreCase = true) }
-                                .distinctBy { it.lowercase() }
-                                .filter { country ->
-                                    MoviesDiscoveryShortcut.entries.none { it.label.equals(country, ignoreCase = true) }
-                                }
-                                .map { country -> RegionFilterItem.Country(country) }
-                            shortcuts + countries
-                        }
-
-                        // Single consolidated horizontal filter row that collapses on scroll down and reveals on scroll up
-                        val expandedFilterCount = remember(
-                            uiState.selectedLanguage,
-                            uiState.selectedYear,
-                            uiState.selectedRuntimeBucket
-                        ) {
-                            listOf(
-                                uiState.selectedLanguage != "All",
-                                uiState.selectedYear != "All",
-                                uiState.selectedRuntimeBucket != RuntimeBucket.ALL
-                            ).count { it }
-                        }
-                        AnimatedVisibility(
-                            visible = isFilterRowVisible,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column {
-                                LazyRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 2.dp, bottom = 8.dp)
-                                        .testTag("movies_home_filters_row"),
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (uiState.isFilteredMode) {
-                                        item(key = "filter_reset") {
-                                            TextButton(
-                                                onClick = {
-                                                    runCatching { focusManager.clearFocus(force = true) }
-                                                    onResetFilters()
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                modifier = Modifier.testTag("movies_home_reset_filters")
-                                            ) {
-                                                Text(
-                                                    text = "Reset",
-                                                    style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = colors.accentPrimary
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    item(key = "filters_toggle") {
-                                        FilterChipPill(
-                                            label = if (expandedFilterCount > 0) "Filters ($expandedFilterCount)" else "Filters",
-                                            selected = showExpandedFilters || expandedFilterCount > 0,
-                                            onClick = { showExpandedFilters = !showExpandedFilters },
-                                            modifier = Modifier.testTag("movies_filters_toggle")
-                                        )
-                                    }
-
-                                    // Group 1: Toggleable Content Type (All Movies / TV Series / Short Dramas)
-                                    item(key = "kind_movie") {
-                                        val isSelected = uiState.selectedKind == MediaKind.MOVIE
-                                        FilterChipPill(
-                                            label = "All Movies",
-                                            selected = isSelected,
-                                            onClick = {
-                                                onSelectKind(if (isSelected) null else MediaKind.MOVIE)
-                                            },
-                                            modifier = Modifier.testTag("movies_home_kind_movie")
-                                        )
-                                    }
-                                    item(key = "kind_tv") {
-                                        val isSelected = uiState.selectedKind == MediaKind.TV_SERIES
-                                        FilterChipPill(
-                                            label = "TV Series",
-                                            selected = isSelected,
-                                            onClick = {
-                                                onSelectKind(if (isSelected) null else MediaKind.TV_SERIES)
-                                            },
-                                            modifier = Modifier.testTag("movies_home_kind_tv")
-                                        )
-                                    }
-                                    item(key = "kind_short_drama") {
-                                        val isSelected = uiState.selectedKind == MediaKind.SHORT_DRAMA
-                                        FilterChipPill(
-                                            label = "Short Dramas",
-                                            selected = isSelected,
-                                            onClick = {
-                                                onSelectKind(if (isSelected) null else MediaKind.SHORT_DRAMA)
-                                            },
-                                            modifier = Modifier.testTag("movies_home_kind_short_drama")
-                                        )
-                                    }
-
-                                    item(key = "kind_sort_divider") {
-                                        FilterRowVerticalDivider()
-                                    }
-
-                                    // Group 2: Popularity / Recency Sort (Popular, Top Rated, Newest)
-                                    items(CatalogueSort.entries, key = { "sort_${it.wireValue}" }, contentType = { "filter_pill" }) { sort ->
-                                        FilterChipPill(
-                                            label = sort.label,
-                                            selected = uiState.selectedSort == sort,
-                                            onClick = { onSelectSort(sort) },
-                                            modifier = Modifier.testTag("movies_home_sort_${sort.wireValue}")
-                                        )
-                                    }
-
-                                    // Group 3: Actual Genres (max 3 visible initially + minimal arrow expand/collapse)
-                                    if (orderedGenres.isNotEmpty()) {
-                                        item(key = "sort_genre_divider") {
-                                            FilterRowVerticalDivider()
-                                        }
-                                        val visibleGenres = if (isGenresExpanded) orderedGenres else orderedGenres.take(3)
-                                        items(visibleGenres, key = { "genre_$it" }, contentType = { "filter_pill" }) { genre ->
-                                            FilterChipPill(
-                                                label = genre,
-                                                selected = uiState.selectedGenre == genre,
-                                                onClick = { onSelectGenre(genre) },
-                                                modifier = Modifier.testTag("movies_home_genre_${genre.lowercase().replace(' ', '_')}")
-                                            )
-                                        }
-                                        if (orderedGenres.size > 3) {
-                                            item(key = "genres_expand_toggle") {
-                                                FilterExpandArrowChip(
-                                                    expanded = isGenresExpanded,
-                                                    onClick = { isGenresExpanded = !isGenresExpanded },
-                                                    contentDescription = if (isGenresExpanded) "Collapse genres" else "Expand genres",
-                                                    modifier = Modifier.testTag("movies_home_genres_expand_toggle")
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // Group 4: Regional / Industry (Hollywood, Bollywood, Western, K-Drama + countries; max 3 visible + expand arrow)
-                                    if (regionFilterItems.isNotEmpty()) {
-                                        item(key = "genre_region_divider") {
-                                            FilterRowVerticalDivider()
-                                        }
-                                        val visibleRegions = if (isRegionsExpanded) regionFilterItems else regionFilterItems.take(3)
-                                        items(visibleRegions, key = { it.key }, contentType = { "filter_pill" }) { regionItem ->
-                                            when (regionItem) {
-                                                is RegionFilterItem.Shortcut -> {
-                                                    FilterChipPill(
-                                                        label = regionItem.shortcut.label,
-                                                        selected = uiState.activeShortcut == regionItem.shortcut,
-                                                        onClick = { onSelectShortcut(regionItem.shortcut) },
-                                                        modifier = Modifier.testTag("movies_home_shortcut_${regionItem.shortcut.id}")
-                                                    )
-                                                }
-                                                is RegionFilterItem.Country -> {
-                                                    FilterChipPill(
-                                                        label = regionItem.country,
-                                                        selected = uiState.selectedCountry == regionItem.country,
-                                                        onClick = { onSelectCountry(regionItem.country) },
-                                                        modifier = Modifier.testTag("movies_home_country_${regionItem.country.lowercase().replace(' ', '_')}")
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        if (regionFilterItems.size > 3) {
-                                            item(key = "regions_expand_toggle") {
-                                                FilterExpandArrowChip(
-                                                    expanded = isRegionsExpanded,
-                                                    onClick = { isRegionsExpanded = !isRegionsExpanded },
-                                                    contentDescription = if (isRegionsExpanded) "Collapse regions" else "Expand regions",
-                                                    modifier = Modifier.testTag("movies_home_regions_expand_toggle")
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                AnimatedVisibility(visible = showExpandedFilters) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = colors.surfacePrimary,
-                                        border = BorderStroke(0.75.dp, colors.borderSubtle),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                                            .testTag("movies_expanded_filters_panel")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            // Year / Era row
-                                            LazyRow(
-                                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                item(key = "year_label") {
-                                                    Text(
-                                                        text = "Year",
-                                                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = colors.textSecondary,
-                                                        modifier = Modifier.padding(end = 4.dp)
-                                                    )
-                                                }
-                                                items(YEAR_FILTER_OPTIONS, key = { "year_$it" }, contentType = { "filter_pill" }) { yr ->
-                                                    FilterChipPill(
-                                                        label = yr,
-                                                        selected = uiState.selectedYear == yr,
-                                                        onClick = { onSelectYear(yr) },
-                                                        modifier = Modifier.testTag("movies_home_year_${yr.lowercase()}")
-                                                    )
-                                                }
-                                            }
-
-                                            // Runtime row
-                                            LazyRow(
-                                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                item(key = "runtime_label") {
-                                                    Text(
-                                                        text = "Length",
-                                                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = colors.textSecondary,
-                                                        modifier = Modifier.padding(end = 4.dp)
-                                                    )
-                                                }
-                                                items(RuntimeBucket.entries, key = { "rt_${it.name}" }, contentType = { "filter_pill" }) { bucket ->
-                                                    FilterChipPill(
-                                                        label = bucket.label,
-                                                        selected = uiState.selectedRuntimeBucket == bucket,
-                                                        onClick = { onSelectRuntimeBucket(bucket) },
-                                                        modifier = Modifier.testTag("movies_home_runtime_${bucket.name.lowercase()}")
-                                                    )
-                                                }
-                                            }
-
-                                            // Language row (only when languages exist in catalogue)
-                                            if (uiState.availableLanguages.size > 1) {
-                                                LazyRow(
-                                                    contentPadding = PaddingValues(horizontal = 12.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    item(key = "lang_label") {
-                                                        Text(
-                                                            text = "Language",
-                                                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                                            color = colors.textSecondary,
-                                                            modifier = Modifier.padding(end = 4.dp)
-                                                        )
-                                                    }
-                                                    items(uiState.availableLanguages, key = { "lang_$it" }, contentType = { "filter_pill" }) { lang ->
-                                                        FilterChipPill(
-                                                            label = lang,
-                                                            selected = uiState.selectedLanguage == lang,
-                                                            onClick = { onSelectLanguage(lang) },
-                                                            modifier = Modifier.testTag("movies_home_lang_${lang.lowercase().replace(' ', '_')}")
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        }
-
-                        if (uiState.isFilteredMode) {
-                            // Inline Filtered Results
-                            LazyColumn(
-                                state = filteredListState,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("movies_home_filtered_list"),
-                                contentPadding = PaddingValues(top = 6.dp, bottom = effectiveBottomPadding),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                item(key = "filtered_header") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val heading = if (uiState.activeSearchQuery.isNotBlank()) {
-                                            "Results for \"${uiState.activeSearchQuery}\""
-                                        } else {
-                                            buildList {
-                                                val shortcut = uiState.activeShortcut
-                                                if (shortcut != null) {
-                                                    add(shortcut.label)
-                                                } else {
-                                                    add(uiState.selectedKind?.label ?: "All Titles")
-                                                    if (uiState.selectedGenre != "All") add(uiState.selectedGenre)
-                                                    if (uiState.selectedCountry != "All") add(uiState.selectedCountry)
-                                                    if (uiState.selectedYear != "All") add(uiState.selectedYear)
-                                                    if (uiState.selectedLanguage != "All") add(uiState.selectedLanguage)
-                                                    if (uiState.selectedRuntimeBucket != RuntimeBucket.ALL) {
-                                                        add(uiState.selectedRuntimeBucket.label)
-                                                    }
-                                                }
-                                                add(uiState.selectedSort.label)
-                                            }.joinToString(" · ")
-                                        }
-                                        Text(
-                                            text = heading,
-                                            style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(
-                                            onClick = {
-                                                onOpenCatalogue(
-                                                    uiState.selectedKind,
-                                                    uiState.selectedGenre.takeUnless { it == "All" }
-                                                )
-                                            }
-                                        ) {
-                                            Text(
-                                                text = "Full View",
-                                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                                color = colors.accentPrimary
-                                            )
-                                        }
-                                    }
-                                }
-
-                                when {
-                                    uiState.isLoadingFiltered && uiState.filteredItems.isEmpty() -> {
-                                        item(key = "filtered_loading") {
-                                            com.laterbox.app.ui.components.MediaCatalogueSkeletonGrid(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("movies_filtered_loading_skeleton")
-                                            )
-                                        }
-                                    }
-                                    (uiState.filteredError != null ||
-                                        uiState.movieBoxAvailability.status == com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE) &&
-                                        uiState.filteredItems.isEmpty() -> {
-                                        val effectiveFilteredError = uiState.filteredError
-                                            ?: uiState.movieBoxAvailability.message
-                                            ?: "Catalogue service is temporarily unavailable."
-                                        item(key = "filtered_error") {
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = colors.surfacePrimary,
-                                                border = BorderStroke(1.dp, colors.borderSubtle),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(16.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = effectiveFilteredError,
-                                                        style = typography.bodySecondary,
-                                                        color = colors.textSecondary
-                                                    )
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        Button(
-                                                            onClick = onRefresh,
-                                                            colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
-                                                            modifier = Modifier.testTag("movies_filtered_retry_button")
-                                                        ) {
-                                                            Text("Retry")
-                                                        }
-                                                        OutlinedButton(onClick = onResetFilters) {
-                                                            Text("Reset", color = colors.textPrimary)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    uiState.filteredItems.isEmpty() -> {
-                                        item(key = "filtered_empty") {
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = colors.surfacePrimary,
-                                                border = BorderStroke(0.75.dp, colors.borderSubtle),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(20.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "No matching titles found",
-                                                        style = typography.titleLarge,
-                                                        color = colors.textPrimary
-                                                    )
-                                                    Text(
-                                                        text = "Try a different filter or reset your selection.",
-                                                        style = typography.bodySecondary,
-                                                        color = colors.textSecondary
-                                                    )
-                                                    OutlinedButton(onClick = onResetFilters) {
-                                                        Text("Reset Filters", color = colors.textPrimary)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    else -> {
-                                        val rows = uiState.filteredItems.chunked(3)
-                                        items(rows, key = { row -> row.first().compositeId }, contentType = { "catalogue_row" }) { rowItems ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                rowItems.forEach { item ->
-                                                    val offlineAvail = offlineLookup.availabilityForTitle(item)
-                                                    MoviePosterCard(
-                                                        item = item,
-                                                        onClick = { onOpenDetail(item.providerId, item.id) },
-                                                        modifier = Modifier.weight(1f),
-                                                        offlineAvailability = offlineAvail,
-                                                        isInWatchlist = item.compositeId in watchlistIds,
-                                                        onToggleWatchlist = onToggleWatchlist,
-                                                        onAddToCollection = { collectionPickerTarget = it },
-                                                        isWatched = uiState.isTitleCompleted(item),
-                                                                    onMarkWatched = onMarkWatched,
-                                                                    onMarkUnwatched = onMarkUnwatched,
-                                                        onHideTitle = onHideTitle,
-                                                        onShareTitle = { shareSheetTarget = it },
-                                                        titleReaction = uiState.reactionFor(item),
-                                                        onSetTitleReaction = onSetTitleReaction
-                                                    )
-                                                }
-                                                repeat(3 - rowItems.size) {
-                                                    Spacer(modifier = Modifier.weight(1f))
-                                                }
-                                            }
-                                        }
-
-                                        if (uiState.filteredHasMore) {
-                                            item(key = "filtered_load_more") {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(vertical = 8.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    if (uiState.isLoadingMoreFiltered) {
-                                                        CircularProgressIndicator(
-                                                            modifier = Modifier.size(24.dp),
-                                                            color = colors.accentPrimary
-                                                        )
-                                                    } else {
-                                                        OutlinedButton(
-                                                            onClick = onLoadMoreFiltered,
-                                                            border = BorderStroke(1.dp, colors.borderSubtle)
-                                                        ) {
-                                                            Text("Load More", color = colors.textPrimary)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            // Curated Discovery Feed (renders progressively per section)
+                        // Curated Discovery Feed (renders progressively per section)
                             val visibleTopRated by remember(catalogueState.topRatedRail, uiState.hiddenMediaKeys) {
                                 derivedStateOf {
                                     catalogueState.topRatedRail.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
@@ -1136,6 +558,65 @@ fun MoviesScreen(
                                                     )
                                                 }
                                             }
+                                            item(key = "discover_browse_shortcuts") {
+                                                LazyRow(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("movies_discover_browse_shortcuts"),
+                                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    item(key = "shortcut_movies") {
+                                                        FilterChipPill(
+                                                            label = "Movies",
+                                                            selected = false,
+                                                            onClick = { onOpenCatalogueWithSort(MediaKind.MOVIE, null, CatalogueSort.POPULAR, null) },
+                                                            modifier = Modifier.testTag("discover_shortcut_movies")
+                                                        )
+                                                    }
+                                                    item(key = "shortcut_series") {
+                                                        FilterChipPill(
+                                                            label = "TV Series",
+                                                            selected = false,
+                                                            onClick = { onOpenCatalogueWithSort(MediaKind.TV_SERIES, null, CatalogueSort.POPULAR, null) },
+                                                            modifier = Modifier.testTag("discover_shortcut_series")
+                                                        )
+                                                    }
+                                                    item(key = "shortcut_short_dramas") {
+                                                        FilterChipPill(
+                                                            label = "Short Dramas",
+                                                            selected = false,
+                                                            onClick = { onOpenCatalogueWithSort(MediaKind.SHORT_DRAMA, null, CatalogueSort.POPULAR, null) },
+                                                            modifier = Modifier.testTag("discover_shortcut_short_dramas")
+                                                        )
+                                                    }
+                                                    item(key = "shortcut_top_rated") {
+                                                        FilterChipPill(
+                                                            label = "Top Rated",
+                                                            selected = false,
+                                                            onClick = { onOpenCatalogueWithSort(null, null, CatalogueSort.TOP_RATED, null) },
+                                                            modifier = Modifier.testTag("discover_shortcut_top_rated")
+                                                        )
+                                                    }
+                                                    item(key = "shortcut_anime") {
+                                                        FilterChipPill(
+                                                            label = "Anime",
+                                                            selected = false,
+                                                            onClick = { onOpenCatalogueWithSort(null, "Anime", CatalogueSort.POPULAR, null) },
+                                                            modifier = Modifier.testTag("discover_shortcut_anime")
+                                                        )
+                                                    }
+                                                    item(key = "shortcut_kdrama") {
+                                                        FilterChipPill(
+                                                            label = "K-Drama",
+                                                            selected = false,
+                                                            onClick = { onOpenCatalogueWithSort(MediaKind.TV_SERIES, "Drama", CatalogueSort.POPULAR, "Korea") },
+                                                            modifier = Modifier.testTag("discover_shortcut_kdrama")
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
 
                                         com.laterbox.app.remoteconfig.MoviesHomeSlotKind.CONTENT_RAIL -> when (slot.railId) {
@@ -1250,20 +731,11 @@ fun MoviesScreen(
                                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                                         modifier = Modifier.testTag("movies_home_for_you_rail")
                                                     ) {
-                                                        Row(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .padding(horizontal = 16.dp),
-                                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Text(
-                                                                text = "Picked For You",
-                                                                style = typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                                                                color = colors.textPrimary,
-                                                                modifier = Modifier.weight(1f)
-                                                            )
-                                                        }
+                                                        SectionHeaderRow(
+                                                            title = "Picked For You",
+                                                            subtitle = "Tailored to your viewing history",
+                                                            onSeeAll = null
+                                                        )
                                                         LazyRow(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1294,8 +766,7 @@ fun MoviesScreen(
                                                                     onHideTitle = onHideTitle,
                                                                     onShareTitle = { shareSheetTarget = it },
                                                                     titleReaction = uiState.reactionFor(item),
-                                                                    onSetTitleReaction = onSetTitleReaction,
-                                                                    modifier = Modifier.width(126.dp)
+                                                                    onSetTitleReaction = onSetTitleReaction
                                                                 )
                                                             }
                                                         }
@@ -1793,7 +1264,6 @@ fun MoviesScreen(
                                     }
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -1944,16 +1414,6 @@ private fun MoviesContinueWatchingSection(
 }
 
 @Composable
-private fun FilterRowVerticalDivider() {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(18.dp)
-            .background(LaterboxTheme.colors.borderSubtle)
-    )
-}
-
-@Composable
 private fun FilterChipPill(
     label: String,
     selected: Boolean,
@@ -1963,25 +1423,30 @@ private fun FilterChipPill(
     val colors = LaterboxTheme.colors
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(19.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(19.dp),
         color = if (selected) colors.accentPrimary else colors.surfacePrimary,
         border = BorderStroke(
             0.75.dp,
             if (selected) colors.accentPrimary else colors.borderSubtle
         )
     ) {
-        Text(
-            text = label,
-            style = LaterboxTheme.typography.uiLabel.copy(
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-            ),
-            color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = label,
+                style = LaterboxTheme.typography.uiLabel.copy(
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (selected) colors.onAccentPrimary else colors.textPrimary,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -2005,7 +1470,7 @@ private fun SectionHeaderRow(
                 text = title,
                 style = typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
@@ -2026,48 +1491,6 @@ private fun SectionHeaderRow(
                     color = colors.accentPrimary
                 )
             }
-        }
-    }
-}
-
-private sealed interface RegionFilterItem {
-    val key: String
-
-    data class Shortcut(val shortcut: MoviesDiscoveryShortcut) : RegionFilterItem {
-        override val key: String = "region_shortcut_${shortcut.id}"
-    }
-
-    data class Country(val country: String) : RegionFilterItem {
-        override val key: String = "region_country_${country.lowercase()}"
-    }
-}
-
-@Composable
-private fun FilterExpandArrowChip(
-    expanded: Boolean,
-    onClick: () -> Unit,
-    contentDescription: String,
-    modifier: Modifier = Modifier
-) {
-    val colors = LaterboxTheme.colors
-    Surface(
-        modifier = modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        shape = CircleShape,
-        color = colors.surfacePrimary,
-        border = BorderStroke(0.75.dp, colors.borderSubtle)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                painter = painterResource(LaterboxIcons.ChevronRight),
-                contentDescription = contentDescription,
-                tint = colors.textSecondary,
-                modifier = Modifier
-                    .size(14.dp)
-                    .rotate(if (expanded) 180f else 0f)
-            )
         }
     }
 }

@@ -2699,20 +2699,27 @@ class MoviesHomeViewModel(
                 )
                 val completedKeys = resolvedCompletedKeysForExclusion
 
-                val followedSeriesKeys = (
-                    historySnapshot.filter { it.kind == MediaKind.TV_SERIES || it.kind == MediaKind.SHORT_DRAMA }
-                        .flatMap { listOfNotNull(it.canonicalId, it.compositeId) } +
-                        watchlistSnapshot.filter { it.kind == MediaKind.TV_SERIES || it.kind == MediaKind.SHORT_DRAMA }
-                            .flatMap { listOfNotNull(it.canonicalId, it.stableMediaKey, it.compositeId) }
-                    ).toSet()
+                val currentYear = java.time.LocalDate.now().year
+                val watchedEpisodicHistory = historySnapshot.filter {
+                    !it.isTrailer && (it.kind == MediaKind.TV_SERIES || it.kind == MediaKind.SHORT_DRAMA)
+                }
+                val followedSeriesKeys = watchedEpisodicHistory
+                    .flatMap { listOfNotNull(it.canonicalId, it.compositeId) }
+                    .toSet()
 
                 val newEpisodesRail = candidatePool
                     .asSequence()
                     .filter { item ->
-                        (item.kind == MediaKind.TV_SERIES || item.kind == MediaKind.SHORT_DRAMA) &&
-                            item.stableMediaKey !in hidden &&
-                            item.compositeId !in hidden &&
-                            (item.stableMediaKey in followedSeriesKeys || item.compositeId in followedSeriesKeys || item.canonicalId in followedSeriesKeys)
+                        val isEpisodic = item.kind == MediaKind.TV_SERIES || item.kind == MediaKind.SHORT_DRAMA
+                        val isFollowed = item.stableMediaKey in followedSeriesKeys ||
+                            item.compositeId in followedSeriesKeys ||
+                            item.canonicalId in followedSeriesKeys
+                        val isNotHidden = item.stableMediaKey !in hidden && item.compositeId !in hidden
+                        val isNotCompleted = item.stableMediaKey !in completedKeys &&
+                            item.compositeId !in completedKeys &&
+                            (item.canonicalId.isNullOrBlank() || item.canonicalId !in completedKeys)
+                        val isRecentRelease = (item.releaseYear ?: 0) >= currentYear - 1
+                        isEpisodic && isFollowed && isNotHidden && isNotCompleted && isRecentRelease
                     }
                     .distinctBy { it.stableMediaKey }
                     .take(12)

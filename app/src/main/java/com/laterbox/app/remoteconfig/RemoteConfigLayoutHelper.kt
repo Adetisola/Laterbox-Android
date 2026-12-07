@@ -59,9 +59,9 @@ object RemoteConfigLayoutHelper {
     private val defaultMoviesOrder: List<Pair<String, MoviesHomeSlotKind>> = listOf(
         "hero_carousel" to MoviesHomeSlotKind.HERO_CAROUSEL,
         "continue_watching" to MoviesHomeSlotKind.CONTENT_RAIL,
-        "watchlist" to MoviesHomeSlotKind.CONTENT_RAIL,
         "recently_viewed" to MoviesHomeSlotKind.CONTENT_RAIL,
         "because_you_watched" to MoviesHomeSlotKind.CONTENT_RAIL,
+        "watchlist" to MoviesHomeSlotKind.CONTENT_RAIL,
         "recently_added" to MoviesHomeSlotKind.CONTENT_RAIL,
         "top_rated" to MoviesHomeSlotKind.CONTENT_RAIL,
         "discovery_sections" to MoviesHomeSlotKind.CONTENT_RAIL,

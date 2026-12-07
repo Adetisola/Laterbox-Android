@@ -145,84 +145,23 @@ class MoviesLandingNavigationAndFiltersTest {
                     onOpenPlayer = { _, _, _, _ -> },
                     onToggleWatchlist = {},
                     onToggleSampleFixtures = {},
-                    onSelectKind = { newKind ->
+                    onOpenCatalogueWithSort = { k, _, _, _ ->
                         filterCallbackCount++
-                        kind = newKind
-                        selectedKindState = newKind
-                    },
-                    onSelectSort = { filterCallbackCount++ },
-                    onSelectGenre = { filterCallbackCount++ },
-                    onSelectShortcut = { filterCallbackCount++ },
-                    onSelectCountry = { filterCallbackCount++ }
+                        kind = k
+                        selectedKindState = k
+                    }
                 )
             }
         }
 
-        // Group 1 toggleable All Movies / TV Series
-        composeTestRule.onNodeWithTag("movies_home_kind_all").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("movies_home_kind_movie").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("movies_home_filters_row").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("movies_discover_browse_shortcuts").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("discover_shortcut_movies").assertIsDisplayed().performClick()
         assertEquals(MediaKind.MOVIE, selectedKindState)
-        composeTestRule.onNodeWithTag("movies_home_kind_movie").performClick()
-        assertEquals(null, selectedKindState)
-        filterCallbackCount = 0
-
-        // Order check: Group 1 -> Group 2 -> Group 3 -> Group 4 (all fit across 1280dp initially)
-        val movieLeft = composeTestRule.onNodeWithTag("movies_home_kind_movie").getBoundsInRoot().left
-        val tvLeft = composeTestRule.onNodeWithTag("movies_home_kind_tv").getBoundsInRoot().left
-        val shortLeft = composeTestRule.onNodeWithTag("movies_home_kind_short_drama").getBoundsInRoot().left
-        val popularLeft = composeTestRule.onNodeWithTag("movies_home_sort_popular").getBoundsInRoot().left
-        val newestLeft = composeTestRule.onNodeWithTag("movies_home_sort_newest").getBoundsInRoot().left
-        val animeLeft = composeTestRule.onNodeWithTag("movies_home_genre_anime").getBoundsInRoot().left
-        val actionLeft = composeTestRule.onNodeWithTag("movies_home_genre_action").getBoundsInRoot().left
-        val adventureLeft = composeTestRule.onNodeWithTag("movies_home_genre_adventure").getBoundsInRoot().left
-        val hollywoodLeft = composeTestRule.onNodeWithTag("movies_home_shortcut_hollywood").getBoundsInRoot().left
-        val westernLeft = composeTestRule.onNodeWithTag("movies_home_shortcut_western").getBoundsInRoot().left
-
-        assertTrue(movieLeft < tvLeft)
-        assertTrue(tvLeft < shortLeft)
-        assertTrue(shortLeft < popularLeft)
-        assertTrue(popularLeft < newestLeft)
-        assertTrue(newestLeft < animeLeft)
-        assertTrue(animeLeft < actionLeft && actionLeft < adventureLeft)
-        assertTrue(adventureLeft < hollywoodLeft && hollywoodLeft < westernLeft)
-
-        // Group 3: <= 3 visible initially, Western excluded
-        composeTestRule.onNodeWithTag("movies_home_genre_biography").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("movies_home_genre_comedy").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("movies_home_genre_western").assertDoesNotExist()
-
-        // Expand Group 3 without triggering any filter callback
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_genres_expand_toggle"))
-        composeTestRule.onNodeWithTag("movies_home_genres_expand_toggle").performClick()
-        assertEquals(0, filterCallbackCount)
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_genre_comedy"))
-        composeTestRule.onNodeWithTag("movies_home_genre_biography").assertExists()
-        composeTestRule.onNodeWithTag("movies_home_genre_comedy").assertExists()
-        composeTestRule.onNodeWithTag("movies_home_genre_western").assertDoesNotExist()
-
-        // Collapse Group 3
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_genres_expand_toggle"))
-        composeTestRule.onNodeWithTag("movies_home_genres_expand_toggle").performClick()
-        assertEquals(0, filterCallbackCount)
-        composeTestRule.onNodeWithTag("movies_home_genre_comedy").assertDoesNotExist()
-
-        // Group 4: First 3 regional shortcuts visible initially (Hollywood, Bollywood, Western); K-Drama + Korea collapsed
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_regions_expand_toggle"))
-        composeTestRule.onNodeWithTag("movies_home_shortcut_k_drama").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("movies_home_country_korea").assertDoesNotExist()
-
-        // Expand Group 4 without triggering filter callback
-        composeTestRule.onNodeWithTag("movies_home_regions_expand_toggle").performClick()
-        assertEquals(0, filterCallbackCount)
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_country_korea"))
-        composeTestRule.onNodeWithTag("movies_home_shortcut_k_drama").assertExists()
-        composeTestRule.onNodeWithTag("movies_home_country_korea").assertExists()
-
-        // Collapse Group 4
-        composeTestRule.onNodeWithTag("movies_home_filters_row").performScrollToNode(hasTestTag("movies_home_regions_expand_toggle"))
-        composeTestRule.onNodeWithTag("movies_home_regions_expand_toggle").performClick()
-        assertEquals(0, filterCallbackCount)
-        composeTestRule.onNodeWithTag("movies_home_shortcut_k_drama").assertDoesNotExist()
+        assertEquals(1, filterCallbackCount)
+        composeTestRule.onNodeWithTag("discover_shortcut_series").assertIsDisplayed().performClick()
+        assertEquals(MediaKind.TV_SERIES, selectedKindState)
+        assertEquals(2, filterCallbackCount)
     }
 
     @Test
@@ -299,10 +238,10 @@ class MoviesLandingNavigationAndFiltersTest {
         composeTestRule.onNodeWithTag("movies_home_newest_rail").assertDoesNotExist()
 
         assertTrue(heroTop < continueTop)
-        assertTrue(continueTop < watchlistTop)
-        assertTrue(watchlistTop < bywTop)
+        assertTrue(continueTop < bywTop)
         assertTrue(bywTop < surpriseTop)
-        assertTrue(surpriseTop < recentlyAddedTop)
+        assertTrue(surpriseTop < watchlistTop)
+        assertTrue(watchlistTop < recentlyAddedTop)
         assertTrue(recentlyAddedTop < topRatedTop)
 
         // Tap Watchlist "See all"

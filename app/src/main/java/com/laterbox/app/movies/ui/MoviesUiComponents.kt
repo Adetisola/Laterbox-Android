@@ -280,34 +280,36 @@ fun MoviePosterCard(
 
             // Contextual menu (top-right)
             if (hasContextualActions) {
-                Row(
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (hasContextualActions) {
-                        Box {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.65f),
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .clickable { menuExpanded = true }
-                                    .testTag(menuButtonTestTag)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        painter = painterResource(LaterboxIcons.MoreVertical),
-                                        contentDescription = "Title actions",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clickable { menuExpanded = true }
+                            .testTag(menuButtonTestTag),
+                        contentAlignment = Alignment.TopEnd
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .padding(6.dp)
+                                .size(24.dp)
+                                .clip(CircleShape)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(LaterboxIcons.MoreVertical),
+                                    contentDescription = "Title actions",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
-                            if (menuExpanded) {
+                        }
+                    }
+                    if (menuExpanded) {
                                 DropdownMenu(
                                     expanded = menuExpanded,
                                     onDismissRequest = { menuExpanded = false },
@@ -470,8 +472,6 @@ fun MoviePosterCard(
                                     }
                                 }
                             }
-                        }
-                    }
                 }
             }
 
@@ -770,24 +770,30 @@ fun ContinueWatchingCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(6.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.65f),
+                        Box(
                             modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
+                                .size(44.dp)
                                 .clickable { menuExpanded = true }
-                                .testTag("continue_watching_actions_${item.titleId}")
+                                .testTag("continue_watching_actions_${item.titleId}"),
+                            contentAlignment = Alignment.TopEnd
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    painter = painterResource(LaterboxIcons.MoreVertical),
-                                    contentDescription = "Continue watching options",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .padding(6.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(LaterboxIcons.MoreVertical),
+                                        contentDescription = "Continue watching options",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
                         if (menuExpanded) {
@@ -885,7 +891,8 @@ fun ContinueWatchingCard(
                         .height(3.dp)
                         .align(Alignment.BottomCenter),
                     color = colors.accentPrimary,
-                    trackColor = Color.White.copy(alpha = 0.25f)
+                    trackColor = if (colors.isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.16f),
+                    drawStopIndicator = {}
                 )
             }
             Row(
@@ -1465,8 +1472,8 @@ fun MoviesHeroCarousel(
                                             contentColor = colors.onAccentPrimary
                                         ),
                                         shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(36.dp)
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = 42.dp)
                                     ) {
                                         Icon(
                                             painter = painterResource(
@@ -1478,7 +1485,7 @@ fun MoviesHeroCarousel(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = if (item.isPlayableHint) "Watch now" else "Open details",
-                                            style = typography.buttonLabel.copy(fontSize = 12.sp)
+                                            style = typography.buttonLabel.copy(fontSize = 13.sp)
                                         )
                                     }
                                     OutlinedButton(
@@ -1486,18 +1493,42 @@ fun MoviesHeroCarousel(
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                         shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(36.dp)
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.heightIn(min = 42.dp)
                                     ) {
                                         Text(
                                             text = "Details",
-                                            style = typography.buttonLabel.copy(fontSize = 12.sp)
+                                            style = typography.buttonLabel.copy(fontSize = 13.sp)
                                         )
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+        if (isMulti) {
+            val activeIdx = virtualIndexToBannerIndex(pagerState.currentPage, totalCount)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .testTag("movies_hero_page_indicators"),
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(totalCount) { idx ->
+                    val isCurrent = idx == activeIdx
+                    Box(
+                        modifier = Modifier
+                            .height(5.dp)
+                            .width(if (isCurrent) 16.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isCurrent) colors.accentPrimary else colors.textTertiary.copy(alpha = 0.35f)
+                            )
+                    )
                 }
             }
         }
@@ -2761,18 +2792,23 @@ fun MoviesSearchSuggestionsDropdown(
                     ) {
                         uniqueRecent.forEach { recent ->
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 color = colors.surfaceSecondary,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .heightIn(min = 36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
                                     .clickable { onSubmitQuery(recent) }
                             ) {
-                                Text(
-                                    text = recent,
-                                    style = typography.caption,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = recent,
+                                        style = typography.caption.copy(fontSize = 11.sp),
+                                        color = colors.textPrimary
+                                    )
+                                }
                             }
                         }
                     }
@@ -2917,17 +2953,48 @@ fun MoviesSearchSuggestionsDropdown(
                             }
                         }
                         suggestions.isNotEmpty() -> {
-                            suggestions.forEachIndexed { idx, suggestion ->
+                            val libraryKeys = remember(librarySuggestions) {
+                                buildSet {
+                                    librarySuggestions.forEach { entry ->
+                                        add("${entry.summary.providerId.trim()}:${entry.summary.id.trim()}".lowercase(Locale.US))
+                                        add("${entry.summary.title.trim().lowercase(Locale.US)}:${entry.summary.releaseYear ?: ""}")
+                                    }
+                                }
+                            }
+                            val dedupedSuggestions = remember(suggestions, libraryKeys) {
+                                suggestions.filterNot { s ->
+                                    val idKey = "${s.providerId.trim()}:${s.id.trim()}".lowercase(Locale.US)
+                                    val titleKey = "${s.title.trim().lowercase(Locale.US)}:${s.releaseYear ?: ""}"
+                                    idKey in libraryKeys || titleKey in libraryKeys
+                                }
+                            }
+                            dedupedSuggestions.forEachIndexed { idx, suggestion ->
                                 val suggestionTagSuffix = if (suggestion.hasNavigableId) suggestion.id else "idx_$idx"
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { onSuggestionClick(suggestion) }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        .padding(horizontal = 14.dp, vertical = 9.dp)
                                         .testTag("$suggestionTagPrefix$suggestionTagSuffix"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 34.dp, height = 34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colors.surfaceSecondary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(
+                                                if (suggestion.hasNavigableId) LaterboxIcons.Movies else LaterboxIcons.Search
+                                            ),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp),
+                                            tint = colors.textTertiary
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = suggestion.title,
@@ -2959,7 +3026,7 @@ fun MoviesSearchSuggestionsDropdown(
                                         tint = colors.textTertiary
                                     )
                                 }
-                                if (idx < suggestions.lastIndex) {
+                                if (idx < dedupedSuggestions.lastIndex) {
                                     HorizontalDivider(thickness = 0.5.dp, color = colors.borderSubtle)
                                 }
                             }

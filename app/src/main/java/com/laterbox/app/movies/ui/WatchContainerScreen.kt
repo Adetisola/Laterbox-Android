@@ -59,6 +59,7 @@ fun WatchContainerScreen(
     onOpenViewingHistory: () -> Unit,
     // Discover callbacks
     onRefreshMovies: () -> Unit,
+    onOpenSearch: (() -> Unit)? = null,
     onOpenCatalogue: (kind: MediaKind?, genre: String?) -> Unit,
     onOpenCatalogueWithSort: (kind: MediaKind?, genre: String?, sort: CatalogueSort?, country: String?) -> Unit,
     onOpenDetail: (providerId: String, titleId: String) -> Unit,
@@ -187,8 +188,12 @@ fun WatchContainerScreen(
                         iconRes = LaterboxIcons.Search,
                         contentDescription = "Search movies and TV",
                         onClick = {
-                            val genreArg = moviesUiState.selectedGenre.takeUnless { it == "All" }
-                            onOpenCatalogue(moviesUiState.selectedKind, genreArg)
+                            if (onOpenSearch != null) {
+                                onOpenSearch()
+                            } else {
+                                val genreArg = moviesUiState.selectedGenre.takeUnless { it == "All" }
+                                onOpenCatalogue(moviesUiState.selectedKind, genreArg)
+                            }
                         },
                         modifier = Modifier.testTag("movies_search_button")
                     )
