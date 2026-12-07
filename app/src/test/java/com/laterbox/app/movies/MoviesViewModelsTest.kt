@@ -81,7 +81,7 @@ class MoviesViewModelsTest {
             val country: String?,
             val year: String?
         )
-        val catalogueCalls = mutableListOf<CatalogueCall>()
+        val catalogueCalls = java.util.concurrent.CopyOnWriteArrayList<CatalogueCall>()
 
         val sampleMovie = MovieTitleSummary(
             id = "his_girl_friday",
@@ -1237,7 +1237,11 @@ class MoviesViewModelsTest {
             }
 
             val vm = MoviesHomeViewModel(repo, prefs, colRepo)
-            vm.uiState.first { it.feed != null && !it.isLoading }
+            vm.uiState.first {
+                it.feed != null &&
+                    !it.isLoading &&
+                    it.homepageLayoutState == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED
+            }
 
             assertTrue(
                 "Expected [All, English, French] in ${vm.uiState.value.availableLanguages} (topRated=${vm.uiState.value.topRatedRail.size}, feed=${vm.uiState.value.feed?.featuredBanners?.size})",
