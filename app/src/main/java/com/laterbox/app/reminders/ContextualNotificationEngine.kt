@@ -504,8 +504,22 @@ class ContextualNotificationEngine(
             .filter { !it.canonicalId.isNullOrBlank() }
             .associateBy { it.canonicalId!! }
 
-        fun isMuted(canonicalId: String?, compositeId: String): Boolean =
-            (canonicalId != null && canonicalId in mutedKeys) || compositeId in mutedKeys
+        val hiddenKeys: Set<String> = runCatching {
+            val hiddenItems = moviesRepository?.observeHiddenHistory(500)?.first().orEmpty()
+            buildSet {
+                hiddenItems.forEach { h ->
+                    add(h.compositeId)
+                    add(h.stableMediaKey)
+                    h.canonicalId?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        }.getOrDefault(emptySet())
+
+        fun isMutedOrHidden(canonicalId: String?, compositeId: String, stableMediaKey: String? = null): Boolean =
+            (canonicalId != null && (canonicalId in mutedKeys || canonicalId in hiddenKeys)) ||
+                compositeId in mutedKeys ||
+                compositeId in hiddenKeys ||
+                (stableMediaKey != null && (stableMediaKey in mutedKeys || stableMediaKey in hiddenKeys))
 
         fun isDisliked(canonicalId: String?, compositeId: String): Boolean =
             (canonicalId != null && canonicalId in dislikedKeys) || compositeId in dislikedKeys
@@ -519,12 +533,12 @@ class ContextualNotificationEngine(
         // 1. Continue Watching / Next Episode Nudge
         val continueWatching = dao.observeContinueWatching(10).first()
         val cwOpenRate = prefs.categoryOpenRate(NotificationCategory.MOVIES_CONTINUE_WATCHING.name)
-        val scoredCw = continueWatching
+        val rankedCw = continueWatching
             .asSequence()
             .filter { entry ->
                 !entry.isTrailer &&
                     !entry.isHiddenTitle &&
-                    !isMuted(entry.canonicalId, entry.compositeId) &&
+                    !isMutedOrHidden(entry.canonicalId, entry.compositeId) &&
                     (nowMs - entry.lastWatchedAt) >= CONTINUE_WATCHING_STALE_MS
             }
             .map { entry ->
@@ -537,7 +551,7 @@ class ContextualNotificationEngine(
                 val rel = NotificationRelevanceEngine.score(
                     MovieNudgeSignals(
                         isCompleted = entry.isCompleted,
-                        isMutedOrHidden = entry.isHiddenTitle || isMuted(entry.canonicalId, entry.compositeId),
+                        isMutedOrHidden = entry.isHiddenTitle || isMutedOrHidden(entry.canonicalId, entry.compositeId),
                         isDisliked = isDisliked(entry.canonicalId, entry.compositeId),
                         progressFraction = progressFrac,
                         daysSinceLastActivity = ((nowMs - entry.lastWatchedAt).coerceAtLeast(0L)) / 86_400_000.0,
@@ -551,10 +565,10 @@ class ContextualNotificationEngine(
                 )
                 entry to rel
             }
+            .filter { it.second.eligible }
+            .sortedByDescending { it.second.score }
             .toList()
-        val bestEligibleCw = scoredCw.filter { it.second.eligible }.maxByOrNull { it.second.score }
-        if (bestEligibleCw != null) {
-            val (cwCandidate, cwRel) = bestEligibleCw
+        for ((cwCandidate, cwRel) in rankedCw) {
             val cwDecision = notificationGovernor.evaluate(
                 category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
                 prefs = prefs,
@@ -575,9 +589,16 @@ class ContextualNotificationEngine(
                     explanation = cwRel.reasons.joinToString(",").ifBlank { cwDecision.reason },
                     timestampMs = nowMs
                 )
+                break
             } else if (cwDecision is GovernorDecision.Allow) {
+                val isEpisodic = cwCandidate.kind == "tv_series" || cwCandidate.kind == "short_drama"
+                val kindLabel = when (cwCandidate.kind) {
+                    "tv_series" -> "TV Series"
+                    "short_drama" -> "Short Drama"
+                    else -> "Movie"
+                }
                 val fallbackTitle = "Continue \"${cwCandidate.title}\""
-                val episodeTag = if (cwCandidate.kind == "tv_series" &&
+                val episodeTag = if (isEpisodic &&
                     cwCandidate.seasonNumber != null &&
                     cwCandidate.episodeNumber != null
                 ) {
@@ -592,7 +613,7 @@ class ContextualNotificationEngine(
                     ((cwCandidate.positionMs * 100L) / cwCandidate.durationMs).coerceIn(0L, 100L)
                 } else null
                 val itemsSummary = buildString {
-                    append("Title: ${cwCandidate.title} (${if (cwCandidate.kind == "tv_series") "TV Series" else "Movie"})")
+                    append("Title: ${cwCandidate.title} ($kindLabel)")
                     if (episodeTag != null) append(", Episode: $episodeTag")
                     if (progressPct != null) append(", Progress: ${progressPct}%")
                 }
@@ -645,9 +666,7 @@ class ContextualNotificationEngine(
             }
         }
 
-        // 2. Verified New Season Alert (TVMaze only)
-        // NOTE: "Airing Soon" / next-episode reminders are blocked on upstream episode air dates;
-        // implementing them requires TVMaze `/shows/{id}/episodes` or TMDB `next_episode_to_air`.
+        // 2. Verified New Season & New Episode Alerts (active catalogue + TVMaze series)
         val seasonPrecheck = notificationGovernor.evaluate(
             category = NotificationCategory.MOVIES_NEW_SEASON,
             prefs = prefs,
@@ -669,6 +688,7 @@ class ContextualNotificationEngine(
             )
         } else if (moviesRepository != null && seasonPrecheck is GovernorDecision.Allow) {
             data class SeriesCandidate(
+                val providerId: String,
                 val titleId: String,
                 val compositeId: String,
                 val canonicalId: String?,
@@ -678,9 +698,10 @@ class ContextualNotificationEngine(
                 val watchlistAddedAtMs: Long?
             )
             val watchlistSeries = watchlistSnapshot
-                .filter { it.providerId == "tvmaze" && it.kind == "tv_series" }
+                .filter { it.kind == "tv_series" || it.kind == "short_drama" }
                 .map {
                     SeriesCandidate(
+                        providerId = it.providerId,
                         titleId = it.titleId,
                         compositeId = it.compositeId,
                         canonicalId = it.canonicalId,
@@ -691,10 +712,11 @@ class ContextualNotificationEngine(
                     )
                 }
             val historySeries = dao.getWatchHistorySnapshot(30)
-                .filter { it.providerId == "tvmaze" && it.kind == "tv_series" && !it.isTrailer && !it.isHiddenTitle }
+                .filter { (it.kind == "tv_series" || it.kind == "short_drama") && !it.isTrailer && !it.isHiddenTitle }
                 .map {
                     val wl = findWatchlistItem(it.canonicalId, it.compositeId)
                     SeriesCandidate(
+                        providerId = it.providerId,
                         titleId = it.titleId,
                         compositeId = it.compositeId,
                         canonicalId = it.canonicalId,
@@ -705,9 +727,9 @@ class ContextualNotificationEngine(
                     )
                 }
             val candidates = (historySeries + watchlistSeries)
-                .distinctBy { it.titleId }
-                .filter { !isMuted(it.canonicalId, it.compositeId) && !isDisliked(it.canonicalId, it.compositeId) }
-                .take(4)
+                .distinctBy { "${it.providerId}:${it.titleId}" }
+                .filter { !isMutedOrHidden(it.canonicalId, it.compositeId) && !isDisliked(it.canonicalId, it.compositeId) }
+                .take(6)
 
             val seasonOpenRate = prefs.categoryOpenRate(NotificationCategory.MOVIES_NEW_SEASON.name)
             for (candidate in candidates) {
@@ -715,18 +737,32 @@ class ContextualNotificationEngine(
                 if (seriesHistory.any { it.isHiddenTitle }) continue
                 val knownMaxSeason = seriesHistory.mapNotNull { it.seasonNumber }.maxOrNull() ?: 0
                 if (knownMaxSeason <= 0) continue
+                val knownMaxEpisodeInSeason = seriesHistory
+                    .filter { it.seasonNumber == knownMaxSeason }
+                    .mapNotNull { it.episodeNumber }
+                    .maxOrNull() ?: 0
 
-                val verifiedSeasons = moviesRepository.getSeasons("tvmaze", candidate.titleId)
+                val verifiedSeasons = moviesRepository.getSeasons(candidate.providerId, candidate.titleId)
                     .getOrNull()
                     .orEmpty()
                 val verifiedMaxSeason = verifiedSeasons.maxOfOrNull { it.seasonNumber } ?: 0
-                if (verifiedMaxSeason > knownMaxSeason) {
+                val currentSeasonSummary = verifiedSeasons.firstOrNull { it.seasonNumber == knownMaxSeason }
+                val verifiedSeasonEpisodeCount = currentSeasonSummary?.let {
+                    maxOf(it.episodeCount, it.availableEpisodes.maxOrNull() ?: 0)
+                } ?: 0
+
+                val hasNewSeason = verifiedMaxSeason > knownMaxSeason
+                val hasNewEpisode = !hasNewSeason &&
+                    knownMaxEpisodeInSeason > 0 &&
+                    verifiedSeasonEpisodeCount > knownMaxEpisodeInSeason &&
+                    seriesHistory.any { it.seasonNumber == knownMaxSeason && it.episodeNumber == knownMaxEpisodeInSeason && it.isCompleted }
+
+                if (hasNewSeason || hasNewEpisode) {
                     val latestHistoryMs = seriesHistory.maxOfOrNull { it.lastWatchedAt } ?: candidate.lastActivityAtMs
                     val seasonRel = NotificationRelevanceEngine.score(
                         MovieNudgeSignals(
-                            // Season 1 may be completed, which is why Season 2 is an unwatched new release.
                             isCompleted = false,
-                            isMutedOrHidden = isMuted(candidate.canonicalId, candidate.compositeId),
+                            isMutedOrHidden = isMutedOrHidden(candidate.canonicalId, candidate.compositeId),
                             isDisliked = isDisliked(candidate.canonicalId, candidate.compositeId),
                             progressFraction = 0.0,
                             daysSinceLastActivity = ((nowMs - latestHistoryMs).coerceAtLeast(0L)) / 86_400_000.0,
@@ -762,10 +798,24 @@ class ContextualNotificationEngine(
                         continue
                     }
 
-                    val fallbackTitle = "New season of ${candidate.title}"
-                    val fallbackBody = "Season $verifiedMaxSeason is now listed for ${candidate.title}."
+                    val nextEpisodeNum = knownMaxEpisodeInSeason + 1
+                    val fallbackTitle = if (hasNewSeason) {
+                        "New season of ${candidate.title}"
+                    } else {
+                        "New episode of ${candidate.title}"
+                    }
+                    val fallbackBody = if (hasNewSeason) {
+                        "Season $verifiedMaxSeason is now available for ${candidate.title}."
+                    } else {
+                        "S${knownMaxSeason}E${nextEpisodeNum} is now available to watch."
+                    }
+                    val itemsSummary = if (hasNewSeason) {
+                        "Series: ${candidate.title}, Verified new season: Season $verifiedMaxSeason (previously watched up to Season $knownMaxSeason)"
+                    } else {
+                        "Series: ${candidate.title}, New episode: S${knownMaxSeason}E${nextEpisodeNum} (up to episode $verifiedSeasonEpisodeCount available)"
+                    }
                     val (title, body, _) = generateContextualCopy(
-                        itemsSummary = "Series: ${candidate.title}, Verified new season: Season $verifiedMaxSeason (previously watched up to Season $knownMaxSeason)",
+                        itemsSummary = itemsSummary,
                         digestType = "MOVIES_NEW_SEASON",
                         pendingCount = 1,
                         topTopics = listOf("Movies & TV", candidate.title),
@@ -773,12 +823,16 @@ class ContextualNotificationEngine(
                         fallbackTitle = fallbackTitle,
                         fallbackBody = fallbackBody
                     )
-                    val dedupKey = "tvmaze_new_season:${candidate.titleId}:s${verifiedMaxSeason}"
+                    val dedupKey = if (hasNewSeason) {
+                        "${candidate.providerId}_new_season:${candidate.titleId}:s${verifiedMaxSeason}"
+                    } else {
+                        "${candidate.providerId}_new_episode:${candidate.titleId}:s${knownMaxSeason}e${nextEpisodeNum}"
+                    }
                     val posted = NotificationHelper.showMoviesSmartNudgeNotification(
                         context = appContext,
                         dedupKey = dedupKey,
                         notificationId = NotificationIds.moviesNewSeasonNotificationId(candidate.titleId),
-                        providerId = "tvmaze",
+                        providerId = candidate.providerId,
                         titleId = candidate.titleId,
                         title = title,
                         body = body,
@@ -819,11 +873,11 @@ class ContextualNotificationEngine(
         val touchedCompositeIds = historySnapshot.map { it.compositeId }.toSet()
         val touchedCanonicalIds = historySnapshot.mapNotNull { it.canonicalId }.toSet()
         val wlOpenRate = prefs.categoryOpenRate(NotificationCategory.MOVIES_WATCHLIST.name)
-        val scoredWl = watchlistSnapshot
+        val rankedWl = watchlistSnapshot
             .asSequence()
             .filter { item ->
                 (nowMs - item.addedAt) >= WATCHLIST_NUDGE_AGE_MS &&
-                    !isMuted(item.canonicalId, item.compositeId) &&
+                    !isMutedOrHidden(item.canonicalId, item.compositeId) &&
                     item.compositeId !in touchedCompositeIds &&
                     (item.canonicalId == null || item.canonicalId !in touchedCanonicalIds)
             }
@@ -832,7 +886,7 @@ class ContextualNotificationEngine(
                 val rel = NotificationRelevanceEngine.score(
                     MovieNudgeSignals(
                         isCompleted = false,
-                        isMutedOrHidden = isMuted(item.canonicalId, item.compositeId),
+                        isMutedOrHidden = isMutedOrHidden(item.canonicalId, item.compositeId),
                         isDisliked = isDisliked(item.canonicalId, item.compositeId),
                         progressFraction = 0.0,
                         daysSinceLastActivity = ageDays,
@@ -846,10 +900,10 @@ class ContextualNotificationEngine(
                 )
                 item to rel
             }
+            .filter { it.second.eligible }
+            .sortedByDescending { it.second.score }
             .toList()
-        val bestEligibleWl = scoredWl.filter { it.second.eligible }.maxByOrNull { it.second.score }
-        if (bestEligibleWl != null) {
-            val (wlCandidate, wlRel) = bestEligibleWl
+        for ((wlCandidate, wlRel) in rankedWl) {
             val watchlistDecision = notificationGovernor.evaluate(
                 category = NotificationCategory.MOVIES_WATCHLIST,
                 prefs = prefs,
@@ -870,6 +924,7 @@ class ContextualNotificationEngine(
                     explanation = wlRel.reasons.joinToString(",").ifBlank { watchlistDecision.reason },
                     timestampMs = nowMs
                 )
+                break
             } else if (watchlistDecision is GovernorDecision.Allow) {
                 val fallbackTitle = "From your watchlist: ${wlCandidate.title}"
                 val fallbackBody = "You saved \"${wlCandidate.title}\" to watch later in Movies & TV."
@@ -923,23 +978,45 @@ class ContextualNotificationEngine(
             }
         }
 
-        // 4. Relevant personalized discoveries & popular-title suggestions (from verified cached feed)
+        // 4. Relevant personalized discoveries & popular-title suggestions (ranked by user taste + rating)
         if (moviesRepository != null) {
+            val preferredGenres = buildMap<String, Int> {
+                watchlistSnapshot.forEach { wl ->
+                    wl.genresCsv?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotBlank() }?.forEach { g ->
+                        put(g, (get(g) ?: 0) + 2)
+                    }
+                }
+            }
+            val preferredKinds = buildMap<String, Int> {
+                historySnapshot.forEach { h -> put(h.kind, (get(h.kind) ?: 0) + 2) }
+                watchlistSnapshot.forEach { w -> put(w.kind, (get(w.kind) ?: 0) + 1) }
+            }
             val cachedFeed = runCatching { moviesRepository.getCachedHomeFeedWithinStaleCeiling() }.getOrNull()?.feed
-            val discoveryPool = buildList {
+            val rankedDiscoveryPool = buildList {
                 if (cachedFeed != null) {
                     addAll(cachedFeed.featuredBanners)
                     addAll(cachedFeed.sections.flatMap { it.items })
                 }
-            }.filter { item ->
-                val cid = item.canonicalId ?: "${item.providerId}:${item.id}"
-                !isMuted(item.canonicalId, cid) &&
-                    !isDisliked(item.canonicalId, cid) &&
-                    cid !in touchedCompositeIds &&
-                    (item.canonicalId == null || item.canonicalId !in touchedCanonicalIds)
             }
-            val discoveryCandidate = discoveryPool.firstOrNull()
-            if (discoveryCandidate != null) {
+                .distinctBy { it.stableMediaKey }
+                .filter { item ->
+                    val cid = item.canonicalId ?: "${item.providerId}:${item.id}"
+                    !isMutedOrHidden(item.canonicalId, cid, item.stableMediaKey) &&
+                        !isDisliked(item.canonicalId, cid) &&
+                        cid !in touchedCompositeIds &&
+                        item.compositeId !in touchedCompositeIds &&
+                        item.compositeId !in watchlistByComposite &&
+                        (item.canonicalId == null || (item.canonicalId !in touchedCanonicalIds && item.canonicalId !in watchlistByCanonical))
+                }
+                .sortedByDescending { item ->
+                    val genreScore = item.genres.sumOf { g -> preferredGenres[g.trim().lowercase()] ?: 0 } * 0.15
+                    val kindScore = (preferredKinds[item.kind.wireValue] ?: 0).coerceAtMost(5) * 0.04
+                    val ratingScore = ((item.rating ?: 6.5) / 10.0).coerceIn(0.0, 1.0) * 0.45
+                    val likedBonus = if (isLiked(item.canonicalId, item.compositeId)) 0.2 else 0.0
+                    genreScore + kindScore + ratingScore + likedBonus
+                }
+
+            if (rankedDiscoveryPool.isNotEmpty()) {
                 val discoveryDecision = notificationGovernor.evaluate(
                     category = NotificationCategory.MOVIES_DISCOVERY,
                     prefs = prefs,
@@ -950,59 +1027,73 @@ class ContextualNotificationEngine(
                     engagementProfile = engagementProfile
                 )
                 if (discoveryDecision is GovernorDecision.Allow) {
-                    val fallbackTitle = "Popular in Movies & TV: ${discoveryCandidate.title}"
-                    val fallbackBody = buildString {
-                        append("\"${discoveryCandidate.title}\"")
-                        discoveryCandidate.releaseYear?.let { append(" ($it)") }
-                        append(" is trending in Laterbox Movies & TV.")
-                    }
-                    val (title, body, _) = generateContextualCopy(
-                        itemsSummary = "Popular discovery: ${discoveryCandidate.title}" +
-                            (discoveryCandidate.releaseYear?.let { " ($it)" } ?: ""),
-                        digestType = "MOVIES_DISCOVERY",
-                        pendingCount = discoveryPool.size,
-                        topTopics = listOf("Movies & TV", discoveryCandidate.title),
-                        userName = prefs.userName,
-                        fallbackTitle = fallbackTitle,
-                        fallbackBody = fallbackBody
-                    )
-                    val compositeId = "${discoveryCandidate.providerId}:${discoveryCandidate.id}"
-                    val dedupKey = "movies_discovery:$compositeId:${nowMs / (7L * 86_400_000L)}"
-                    val posted = NotificationHelper.showMoviesSmartNudgeNotification(
-                        context = appContext,
-                        dedupKey = dedupKey,
-                        notificationId = NotificationIds.moviesDiscoveryNotificationId(compositeId),
-                        providerId = discoveryCandidate.providerId,
-                        titleId = discoveryCandidate.id,
-                        title = title,
-                        body = body,
-                        originTag = "MOVIES_DISCOVERY",
-                        posterUrl = discoveryCandidate.posterUrl,
-                        category = NotificationCategory.MOVIES_DISCOVERY
-                    )
-                    if (posted) {
-                        userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
-                        userPreferencesRepository.setLastAutomaticNotificationDomain("MOVIES_TV")
-                        notificationGovernor.recordTier3Posted(
-                            category = NotificationCategory.MOVIES_DISCOVERY,
-                            nowMs = nowMs,
-                            dedupToken = dedupKey
+                    for (discoveryCandidate in rankedDiscoveryPool.take(10)) {
+                        val hasPersonalizedMatch = discoveryCandidate.genres.any { g ->
+                            (preferredGenres[g.trim().lowercase()] ?: 0) > 0
+                        }
+                        val fallbackTitle = if (hasPersonalizedMatch) {
+                            "Picked for you: ${discoveryCandidate.title}"
+                        } else {
+                            "Popular in Movies & TV: ${discoveryCandidate.title}"
+                        }
+                        val fallbackBody = buildString {
+                            append("\"${discoveryCandidate.title}\"")
+                            discoveryCandidate.releaseYear?.let { append(" ($it)") }
+                            if (hasPersonalizedMatch) {
+                                append(" matches your recent interests in Laterbox.")
+                            } else {
+                                append(" is trending in Laterbox Movies & TV.")
+                            }
+                        }
+                        val (title, body, _) = generateContextualCopy(
+                            itemsSummary = "Discovery: ${discoveryCandidate.title}" +
+                                (discoveryCandidate.releaseYear?.let { " ($it)" } ?: "") +
+                                (discoveryCandidate.genres.take(2).takeIf { it.isNotEmpty() }?.joinToString(", ", " — ") ?: ""),
+                            digestType = "MOVIES_DISCOVERY",
+                            pendingCount = rankedDiscoveryPool.size,
+                            topTopics = listOf("Movies & TV", discoveryCandidate.title),
+                            userName = prefs.userName,
+                            fallbackTitle = fallbackTitle,
+                            fallbackBody = fallbackBody
                         )
-                        activityEventRepository.recordEvent(
-                            type = ActivityEventType.NOTIFICATION_POSTED,
+                        val compositeId = "${discoveryCandidate.providerId}:${discoveryCandidate.id}"
+                        val dedupKey = "movies_discovery:$compositeId:${nowMs / (7L * 86_400_000L)}"
+                        val posted = NotificationHelper.showMoviesSmartNudgeNotification(
+                            context = appContext,
+                            dedupKey = dedupKey,
+                            notificationId = NotificationIds.moviesDiscoveryNotificationId(compositeId),
+                            providerId = discoveryCandidate.providerId,
+                            titleId = discoveryCandidate.id,
                             title = title,
-                            detail = body
+                            body = body,
+                            originTag = "MOVIES_DISCOVERY",
+                            posterUrl = discoveryCandidate.posterUrl,
+                            category = NotificationCategory.MOVIES_DISCOVERY
                         )
-                        telemetryClient?.recordAsync(
-                            category = NotificationCategory.MOVIES_DISCOVERY,
-                            outcome = NotificationTelemetryOutcome.POSTED,
-                            relevanceScore = 0.72,
-                            fatigueScore = fatigue,
-                            localHour = currentHour,
-                            explanation = "popular_discovery",
-                            timestampMs = nowMs
-                        )
-                        return true
+                        if (posted) {
+                            userPreferencesRepository.recordMoviesNotificationPosted(nowMs)
+                            userPreferencesRepository.setLastAutomaticNotificationDomain("MOVIES_TV")
+                            notificationGovernor.recordTier3Posted(
+                                category = NotificationCategory.MOVIES_DISCOVERY,
+                                nowMs = nowMs,
+                                dedupToken = dedupKey
+                            )
+                            activityEventRepository.recordEvent(
+                                type = ActivityEventType.NOTIFICATION_POSTED,
+                                title = title,
+                                detail = body
+                            )
+                            telemetryClient?.recordAsync(
+                                category = NotificationCategory.MOVIES_DISCOVERY,
+                                outcome = NotificationTelemetryOutcome.POSTED,
+                                relevanceScore = 0.72,
+                                fatigueScore = fatigue,
+                                localHour = currentHour,
+                                explanation = if (hasPersonalizedMatch) "personalized_discovery" else "popular_discovery",
+                                timestampMs = nowMs
+                            )
+                            return true
+                        }
                     }
                 }
             }
