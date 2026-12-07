@@ -376,254 +376,88 @@ fun MoviesCatalogueScreen(
                     }
 
                     // Type
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        item(key = "cat_kind_lbl") {
-                            Text(
-                                text = "Type",
-                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textSecondary,
-                                modifier = Modifier.padding(end = 4.dp)
-                            )
-                        }
-                        items(
-                            listOf(
-                                null to "All",
-                                MediaKind.MOVIE to "Movies",
-                                MediaKind.TV_SERIES to "TV Series",
-                                MediaKind.SHORT_DRAMA to "Short Dramas"
-                            ),
-                            key = { (kind, _) -> "kind_${kind?.wireValue ?: "all"}" }
-                        ) { (kind, label) ->
-                            val selected = uiState.selectedKind == kind
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { onSelectKind(kind) }
-                                    .testTag("filter_kind_${kind?.wireValue ?: "all"}")
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = typography.uiLabel.copy(fontSize = 11.sp),
-                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
+                    CatalogueFilterRow(
+                        label = "Type",
+                        labelKey = "cat_kind_lbl",
+                        items = listOf(
+                            null to "All",
+                            MediaKind.MOVIE to "Movies",
+                            MediaKind.TV_SERIES to "TV Series",
+                            MediaKind.SHORT_DRAMA to "Short Dramas"
+                        ),
+                        itemKey = { (kind, _) -> "kind_${kind?.wireValue ?: "all"}" },
+                        itemLabel = { (_, label) -> label },
+                        isSelected = { (kind, _) -> uiState.selectedKind == kind },
+                        itemTestTag = { (kind, _) -> "filter_kind_${kind?.wireValue ?: "all"}" },
+                        onSelect = { (kind, _) -> onSelectKind(kind) }
+                    )
 
-                    // Sort
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        item(key = "cat_sort_lbl") {
-                            Text(
-                                text = "Sort",
-                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textSecondary,
-                                modifier = Modifier.padding(end = 4.dp)
-                            )
-                        }
-                        items(CatalogueSort.entries, key = { "sort_${it.name}" }) { sort ->
-                            val selected = uiState.sort == sort
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { onSelectSort(sort) }
-                                    .testTag("sort_${sort.wireValue}")
-                            ) {
-                                Text(
-                                    text = sort.label,
-                                    style = typography.uiLabel.copy(fontSize = 11.sp),
-                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
+                    CatalogueFilterRow(
+                        label = "Sort",
+                        labelKey = "cat_sort_lbl",
+                        items = CatalogueSort.entries,
+                        itemKey = { "sort_${it.name}" },
+                        itemLabel = { it.label },
+                        isSelected = { uiState.sort == it },
+                        itemTestTag = { "sort_${it.wireValue}" },
+                        onSelect = onSelectSort
+                    )
 
-                    // Genre
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        item(key = "cat_genre_lbl") {
-                            Text(
-                                text = "Genre",
-                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textSecondary,
-                                modifier = Modifier.padding(end = 4.dp)
-                            )
-                        }
-                        items(
-                            uiState.availableGenres.distinct().filterNot { it.equals("Fantasy", ignoreCase = true) },
-                            key = { "genre_$it" }
-                        ) { genre ->
-                            val selected = uiState.selectedGenre.equals(genre, ignoreCase = true)
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { onSelectGenre(genre) }
-                                    .testTag("genre_chip_$genre")
-                            ) {
-                                Text(
-                                    text = genre,
-                                    style = typography.uiLabel.copy(fontSize = 11.sp),
-                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
+                    CatalogueFilterRow(
+                        label = "Genre",
+                        labelKey = "cat_genre_lbl",
+                        items = uiState.availableGenres.distinct().filterNot { it.equals("Fantasy", ignoreCase = true) },
+                        itemKey = { "genre_$it" },
+                        itemLabel = { it },
+                        isSelected = { uiState.selectedGenre.equals(it, ignoreCase = true) },
+                        itemTestTag = { "genre_chip_$it" },
+                        onSelect = onSelectGenre
+                    )
 
-                    // Region
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        item(key = "cat_region_lbl") {
-                            Text(
-                                text = "Region",
-                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textSecondary,
-                                modifier = Modifier.padding(end = 4.dp)
-                            )
-                        }
-                        items(uiState.availableCountries, key = { "country_$it" }) { country ->
-                            val selected = uiState.selectedCountry.equals(country, ignoreCase = true)
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { onSelectCountry(country) }
-                                    .testTag("catalogue_country_${country.lowercase().replace(' ', '_')}")
-                            ) {
-                                Text(
-                                    text = if (country == "All") "All Regions" else country,
-                                    style = typography.uiLabel.copy(fontSize = 11.sp),
-                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
+                    CatalogueFilterRow(
+                        label = "Region",
+                        labelKey = "cat_region_lbl",
+                        items = uiState.availableCountries,
+                        itemKey = { "country_$it" },
+                        itemLabel = { if (it == "All") "All Regions" else it },
+                        isSelected = { uiState.selectedCountry.equals(it, ignoreCase = true) },
+                        itemTestTag = { "catalogue_country_${it.lowercase().replace(' ', '_')}" },
+                        onSelect = onSelectCountry
+                    )
 
-                    // Year
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        item(key = "cat_year_lbl") {
-                            Text(
-                                text = "Year",
-                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textSecondary,
-                                modifier = Modifier.padding(end = 4.dp)
-                            )
-                        }
-                        items(CATALOGUE_YEAR_OPTIONS, key = { "cat_yr_$it" }) { yr ->
-                            val selected = uiState.selectedYear == yr
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { onSelectYear(yr) }
-                                    .testTag("catalogue_year_${yr.lowercase()}")
-                            ) {
-                                Text(
-                                    text = yr,
-                                    style = typography.uiLabel.copy(fontSize = 11.sp),
-                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
+                    CatalogueFilterRow(
+                        label = "Year",
+                        labelKey = "cat_year_lbl",
+                        items = CATALOGUE_YEAR_OPTIONS,
+                        itemKey = { "cat_yr_$it" },
+                        itemLabel = { it },
+                        isSelected = { uiState.selectedYear == it },
+                        itemTestTag = { "catalogue_year_${it.lowercase()}" },
+                        onSelect = onSelectYear
+                    )
 
-                    // Length
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        item(key = "cat_rt_lbl") {
-                            Text(
-                                text = "Length",
-                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textSecondary,
-                                modifier = Modifier.padding(end = 4.dp)
-                            )
-                        }
-                        items(RuntimeBucket.entries, key = { "cat_rt_${it.name}" }) { bucket ->
-                            val selected = uiState.selectedRuntimeBucket == bucket
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { onSelectRuntimeBucket(bucket) }
-                                    .testTag("catalogue_runtime_${bucket.name.lowercase()}")
-                            ) {
-                                Text(
-                                    text = bucket.label,
-                                    style = typography.uiLabel.copy(fontSize = 11.sp),
-                                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
+                    CatalogueFilterRow(
+                        label = "Length",
+                        labelKey = "cat_rt_lbl",
+                        items = RuntimeBucket.entries,
+                        itemKey = { "cat_rt_${it.name}" },
+                        itemLabel = { it.label },
+                        isSelected = { uiState.selectedRuntimeBucket == it },
+                        itemTestTag = { "catalogue_runtime_${it.name.lowercase()}" },
+                        onSelect = onSelectRuntimeBucket
+                    )
 
-                    // Language
                     if (uiState.availableLanguages.size > 1) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            item(key = "cat_lang_lbl") {
-                                Text(
-                                    text = "Language",
-                                    style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.textSecondary,
-                                    modifier = Modifier.padding(end = 4.dp)
-                                )
-                            }
-                            items(uiState.availableLanguages, key = { "cat_lang_$it" }) { lang ->
-                                val selected = uiState.selectedLanguage == lang
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .clickable { onSelectLanguage(lang) }
-                                        .testTag("catalogue_lang_${lang.lowercase().replace(' ', '_')}")
-                                ) {
-                                    Text(
-                                        text = lang,
-                                        style = typography.uiLabel.copy(fontSize = 11.sp),
-                                        color = if (selected) colors.onAccentPrimary else colors.textPrimary,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                        }
+                        CatalogueFilterRow(
+                            label = "Language",
+                            labelKey = "cat_lang_lbl",
+                            items = uiState.availableLanguages,
+                            itemKey = { "cat_lang_$it" },
+                            itemLabel = { it },
+                            isSelected = { uiState.selectedLanguage == it },
+                            itemTestTag = { "catalogue_lang_${it.lowercase().replace(' ', '_')}" },
+                            onSelect = onSelectLanguage
+                        )
                     }
 
                     // Quick Collections / Shortcuts
@@ -961,6 +795,53 @@ fun MoviesCatalogueScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> CatalogueFilterRow(
+    label: String,
+    labelKey: String,
+    items: List<T>,
+    itemKey: (T) -> Any,
+    itemLabel: (T) -> String,
+    isSelected: (T) -> Boolean,
+    itemTestTag: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        item(key = labelKey) {
+            Text(
+                text = label,
+                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textSecondary,
+                modifier = Modifier.padding(end = 4.dp)
+            )
+        }
+        items(items, key = itemKey) { item ->
+            val selected = isSelected(item)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (selected) colors.accentPrimary else colors.surfaceSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onSelect(item) }
+                    .testTag(itemTestTag(item))
+            ) {
+                Text(
+                    text = itemLabel(item),
+                    style = typography.uiLabel.copy(fontSize = 11.sp),
+                    color = if (selected) colors.onAccentPrimary else colors.textPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
         }

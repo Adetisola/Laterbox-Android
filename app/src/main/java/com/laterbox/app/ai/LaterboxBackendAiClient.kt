@@ -115,14 +115,10 @@ class LaterboxBackendAiClient(
     private val authHeaderProvider: (suspend (forceRefresh: Boolean) -> Pair<String, String>?)? = null,
     private val extraHeadersProvider: (suspend (forceRefresh: Boolean) -> Map<String, String>)? = null,
 ) {
-    private suspend fun resolveAuthHeader(forceRefresh: Boolean): Pair<String, String>? {
-        if (authHeaderProvider != null) {
-            return authHeaderProvider.invoke(forceRefresh)?.takeIf { it.second.isNotBlank() }
-        }
-        return appCheckTokenProvider(forceRefresh)?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            com.laterbox.app.auth.LaterboxBackendAuthProvider.HEADER_APP_CHECK to it
-        }
-    }
+    private suspend fun resolveAuthHeader(forceRefresh: Boolean): Pair<String, String>? =
+        com.laterbox.app.auth.LaterboxBackendAuthProvider.resolveAuthHeader(
+            forceRefresh, authHeaderProvider, appCheckTokenProvider
+        )
 
     private suspend fun resolveExtraHeaders(forceRefresh: Boolean): Map<String, String> {
         return extraHeadersProvider?.invoke(forceRefresh).orEmpty()

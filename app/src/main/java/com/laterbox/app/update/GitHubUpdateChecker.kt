@@ -231,13 +231,9 @@ object GitHubUpdateChecker {
         forceRefresh: Boolean,
         authHeaderProvider: (suspend (Boolean) -> Pair<String, String>?)?,
         appCheckTokenProvider: (suspend (Boolean) -> String?)?
-    ): Pair<String, String>? {
-        authHeaderProvider?.invoke(forceRefresh)?.let { (name, value) ->
-            if (name.isNotBlank() && value.isNotBlank()) return name to value
-        }
-        val appCheckToken = appCheckTokenProvider?.invoke(forceRefresh)?.takeIf { it.isNotBlank() }
-        return appCheckToken?.let { com.laterbox.app.auth.LaterboxBackendAuthProvider.HEADER_APP_CHECK to it }
-    }
+    ): Pair<String, String>? = com.laterbox.app.auth.LaterboxBackendAuthProvider.resolveAuthHeader(
+        forceRefresh, authHeaderProvider, appCheckTokenProvider
+    )
 
     private suspend fun fetchDeltaManifest(
         manifestAsset: ReleaseAsset,

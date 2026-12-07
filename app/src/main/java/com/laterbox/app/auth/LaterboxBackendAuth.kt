@@ -191,6 +191,21 @@ class LaterboxBackendAuthProvider(
         const val HEADER_GUEST_AUTH = "X-Firebase-Auth"
         private const val TOKEN_FETCH_TIMEOUT_MS = 10_000L
 
+        suspend fun resolveAuthHeader(
+            forceRefresh: Boolean,
+            authHeaderProvider: (suspend (Boolean) -> Pair<String, String>?)?,
+            appCheckTokenProvider: (suspend (Boolean) -> String?)?,
+        ): Pair<String, String>? {
+            if (authHeaderProvider != null) {
+                return authHeaderProvider.invoke(forceRefresh)
+                    ?.takeIf { it.first.isNotBlank() && it.second.isNotBlank() }
+            }
+            return appCheckTokenProvider?.invoke(forceRefresh)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { HEADER_APP_CHECK to it }
+        }
+
         fun createFirebaseBacked(context: Context): LaterboxBackendAuthProvider {
             val appContext = context.applicationContext
             val guestSessionMutex = Mutex()

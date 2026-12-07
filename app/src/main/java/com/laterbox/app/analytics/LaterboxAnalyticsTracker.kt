@@ -265,14 +265,10 @@ class LaterboxAnalyticsTracker(
     private val batchFlushThreshold: Int = LaterboxAnalyticsSchema.DEFAULT_BATCH_FLUSH_THRESHOLD,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
-    private suspend fun resolveAuthHeader(forceRefresh: Boolean): Pair<String, String>? {
-        if (authHeaderProvider != null) {
-            return authHeaderProvider.invoke(forceRefresh)?.takeIf { it.second.isNotBlank() }
-        }
-        return appCheckTokenProvider(forceRefresh)?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            com.laterbox.app.auth.LaterboxBackendAuthProvider.HEADER_APP_CHECK to it
-        }
-    }
+    private suspend fun resolveAuthHeader(forceRefresh: Boolean): Pair<String, String>? =
+        com.laterbox.app.auth.LaterboxBackendAuthProvider.resolveAuthHeader(
+            forceRefresh, authHeaderProvider, appCheckTokenProvider
+        )
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueMutex = Mutex()
