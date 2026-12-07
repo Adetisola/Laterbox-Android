@@ -1135,6 +1135,34 @@ while running:
                 val maxBudgetMs = maxStageExtendedTimeoutMs.coerceAtLeast(baseBudgetMs)
                 var armedTimeoutReason = WarmFailureReason.DAEMON_INACTIVITY_TIMEOUT
 
+                fun buildMechanismFailure(
+                    reason: WarmFailureReason,
+                    detail: String,
+                    cause: Throwable? = null,
+                    nowMono: Long = monotonicNowMs(),
+                    progressStalled: Boolean = false
+                ) = WarmExecuteOutcome.MechanismFailure(
+                    reason = reason,
+                    detail = detail,
+                    elapsedMs = (nowMono - startedMono).coerceAtLeast(0L),
+                    warmHealthyAtStart = healthyAtStart,
+                    cause = cause,
+                    startupMs = startupMs,
+                    handshakeMs = handshakeMs,
+                    socketWaitMs = (nowMono - waitStartedMono).coerceAtLeast(0L),
+                    effectiveClients = clientsFromHb,
+                    jsChallengesSolved = jsChallengesFromHb,
+                    heartbeatCount = heartbeatCount,
+                    debugLogs = recentLogsFromHb,
+                    lastStage = lastStage,
+                    lastEvent = lastEvent,
+                    lastEventAgeMs = lastEventAgeMs,
+                    lastWarning = lastWarning,
+                    warningsCount = warningsCount,
+                    deadlineExtendedMs = deadlineExtendedMs,
+                    progressStalled = progressStalled
+                )
+
                 try {
                     val sock = Socket()
                     socket = sock
@@ -1210,49 +1238,19 @@ while running:
                             JSONObject(packetLine)
                         } catch (je: Throwable) {
                             invalidateSessionIfSame(session, excludeProcessId = processId)
-                            return@withContext WarmExecuteOutcome.MechanismFailure(
+                            return@withContext buildMechanismFailure(
                                 reason = WarmFailureReason.PROTOCOL_MISMATCH,
                                 detail = "Warm daemon returned invalid JSON packet",
-                                elapsedMs = (monotonicNowMs() - startedMono).coerceAtLeast(0L),
-                                warmHealthyAtStart = healthyAtStart,
-                                cause = je,
-                                startupMs = startupMs,
-                                handshakeMs = handshakeMs,
-                                socketWaitMs = (monotonicNowMs() - waitStartedMono).coerceAtLeast(0L),
-                                effectiveClients = clientsFromHb,
-                                jsChallengesSolved = jsChallengesFromHb,
-                                heartbeatCount = heartbeatCount,
-                                debugLogs = recentLogsFromHb,
-                                lastStage = lastStage,
-                                lastEvent = lastEvent,
-                                lastEventAgeMs = lastEventAgeMs,
-                                lastWarning = lastWarning,
-                                warningsCount = warningsCount,
-                                deadlineExtendedMs = deadlineExtendedMs
+                                cause = je
                             )
                         }
 
                         val pktId = packet.optString("id")
                         if (pktId.isNotBlank() && pktId != processId) {
                             invalidateSessionIfSame(session, excludeProcessId = processId)
-                            return@withContext WarmExecuteOutcome.MechanismFailure(
+                            return@withContext buildMechanismFailure(
                                 reason = WarmFailureReason.PROTOCOL_MISMATCH,
-                                detail = "Warm daemon returned mismatched response id (expected $processId, got $pktId)",
-                                elapsedMs = (monotonicNowMs() - startedMono).coerceAtLeast(0L),
-                                warmHealthyAtStart = healthyAtStart,
-                                startupMs = startupMs,
-                                handshakeMs = handshakeMs,
-                                socketWaitMs = (monotonicNowMs() - waitStartedMono).coerceAtLeast(0L),
-                                effectiveClients = clientsFromHb,
-                                jsChallengesSolved = jsChallengesFromHb,
-                                heartbeatCount = heartbeatCount,
-                                debugLogs = recentLogsFromHb,
-                                lastStage = lastStage,
-                                lastEvent = lastEvent,
-                                lastEventAgeMs = lastEventAgeMs,
-                                lastWarning = lastWarning,
-                                warningsCount = warningsCount,
-                                deadlineExtendedMs = deadlineExtendedMs
+                                detail = "Warm daemon returned mismatched response id (expected $processId, got $pktId)"
                             )
                         }
 
@@ -1463,52 +1461,20 @@ while running:
                     currentCoroutineContext().ensureActive()
                     invalidateSessionIfSame(session, excludeProcessId = processId)
                     sendDaemonCancelPacket(session.port, session.token, processId)
-                    val nowMono = monotonicNowMs()
-                    WarmExecuteOutcome.MechanismFailure(
+                    buildMechanismFailure(
                         reason = WarmFailureReason.PROGRESS_STALL_TIMEOUT,
                         detail = pse.message ?: "Warm daemon stalled without meaningful progress",
-                        elapsedMs = (nowMono - startedMono).coerceAtLeast(0L),
-                        warmHealthyAtStart = healthyAtStart,
                         cause = pse,
-                        startupMs = startupMs,
-                        handshakeMs = handshakeMs,
-                        socketWaitMs = (nowMono - waitStartedMono).coerceAtLeast(0L),
-                        effectiveClients = clientsFromHb,
-                        jsChallengesSolved = jsChallengesFromHb,
-                        heartbeatCount = heartbeatCount,
-                        debugLogs = recentLogsFromHb,
-                        lastStage = lastStage,
-                        lastEvent = lastEvent,
-                        lastEventAgeMs = lastEventAgeMs,
-                        lastWarning = lastWarning,
-                        warningsCount = warningsCount,
-                        deadlineExtendedMs = deadlineExtendedMs,
                         progressStalled = true
                     )
                 } catch (ode: OverallDeadlineTimeoutException) {
                     currentCoroutineContext().ensureActive()
                     invalidateSessionIfSame(session, excludeProcessId = processId)
                     sendDaemonCancelPacket(session.port, session.token, processId)
-                    val nowMono = monotonicNowMs()
-                    WarmExecuteOutcome.MechanismFailure(
+                    buildMechanismFailure(
                         reason = WarmFailureReason.OVERALL_DEADLINE_TIMEOUT,
                         detail = ode.message ?: "Warm daemon exceeded overall deadline (${baseBudgetMs + deadlineExtendedMs}ms)",
-                        elapsedMs = (nowMono - startedMono).coerceAtLeast(0L),
-                        warmHealthyAtStart = healthyAtStart,
-                        cause = ode,
-                        startupMs = startupMs,
-                        handshakeMs = handshakeMs,
-                        socketWaitMs = (nowMono - waitStartedMono).coerceAtLeast(0L),
-                        effectiveClients = clientsFromHb,
-                        jsChallengesSolved = jsChallengesFromHb,
-                        heartbeatCount = heartbeatCount,
-                        debugLogs = recentLogsFromHb,
-                        lastStage = lastStage,
-                        lastEvent = lastEvent,
-                        lastEventAgeMs = lastEventAgeMs,
-                        lastWarning = lastWarning,
-                        warningsCount = warningsCount,
-                        deadlineExtendedMs = deadlineExtendedMs
+                        cause = ode
                     )
                 } catch (te: SocketTimeoutException) {
                     currentCoroutineContext().ensureActive()
@@ -1535,127 +1501,44 @@ while running:
                         lastEvent?.takeIf { it.isNotBlank() }?.let { append(", lastEvent=$it") }
                         append(")")
                     }
-                    WarmExecuteOutcome.MechanismFailure(
-                        reason = reason,
-                        detail = detail,
-                        elapsedMs = (nowMono - startedMono).coerceAtLeast(0L),
-                        warmHealthyAtStart = healthyAtStart,
-                        cause = te,
-                        startupMs = startupMs,
-                        handshakeMs = handshakeMs,
-                        socketWaitMs = socketWait,
-                        effectiveClients = clientsFromHb,
-                        jsChallengesSolved = jsChallengesFromHb,
-                        heartbeatCount = heartbeatCount,
-                        debugLogs = recentLogsFromHb,
-                        lastStage = lastStage,
-                        lastEvent = lastEvent,
-                        lastEventAgeMs = lastEventAgeMs,
-                        lastWarning = lastWarning,
-                        warningsCount = warningsCount,
-                        deadlineExtendedMs = deadlineExtendedMs
-                    )
+                    buildMechanismFailure(reason = reason, detail = detail, cause = te, nowMono = nowMono)
                 } catch (eof: EOFException) {
                     if (cancelledRequestIds.contains(processId) || !currentCoroutineContext().isActive) {
                         throw CancellationException("Warm request $processId interrupted by cancellation", eof)
                     }
                     invalidateSessionIfSame(session, excludeProcessId = processId)
-                    val nowMono = monotonicNowMs()
-                    WarmExecuteOutcome.MechanismFailure(
+                    buildMechanismFailure(
                         reason = WarmFailureReason.PREMATURE_EOF,
                         detail = eof.message ?: "Warm daemon closed connection prematurely",
-                        elapsedMs = (nowMono - startedMono).coerceAtLeast(0L),
-                        warmHealthyAtStart = healthyAtStart,
-                        cause = eof,
-                        startupMs = startupMs,
-                        handshakeMs = handshakeMs,
-                        socketWaitMs = (nowMono - waitStartedMono).coerceAtLeast(0L),
-                        effectiveClients = clientsFromHb,
-                        jsChallengesSolved = jsChallengesFromHb,
-                        heartbeatCount = heartbeatCount,
-                        debugLogs = recentLogsFromHb,
-                        lastStage = lastStage,
-                        lastEvent = lastEvent,
-                        lastEventAgeMs = lastEventAgeMs,
-                        lastWarning = lastWarning,
-                        warningsCount = warningsCount,
-                        deadlineExtendedMs = deadlineExtendedMs
+                        cause = eof
                     )
                 } catch (ceConn: ConnectException) {
                     currentCoroutineContext().ensureActive()
                     invalidateSessionIfSame(session, excludeProcessId = processId)
-                    val nowMono = monotonicNowMs()
-                    WarmExecuteOutcome.MechanismFailure(
+                    buildMechanismFailure(
                         reason = WarmFailureReason.SOCKET_CONNECT_FAILED,
                         detail = ceConn.message ?: "Could not connect to warm daemon socket",
-                        elapsedMs = (nowMono - startedMono).coerceAtLeast(0L),
-                        warmHealthyAtStart = healthyAtStart,
-                        cause = ceConn,
-                        startupMs = startupMs,
-                        handshakeMs = handshakeMs,
-                        socketWaitMs = (nowMono - waitStartedMono).coerceAtLeast(0L),
-                        effectiveClients = clientsFromHb,
-                        jsChallengesSolved = jsChallengesFromHb,
-                        heartbeatCount = heartbeatCount,
-                        debugLogs = recentLogsFromHb,
-                        lastStage = lastStage,
-                        lastEvent = lastEvent,
-                        lastEventAgeMs = lastEventAgeMs,
-                        lastWarning = lastWarning,
-                        warningsCount = warningsCount,
-                        deadlineExtendedMs = deadlineExtendedMs
+                        cause = ceConn
                     )
                 } catch (se: SocketException) {
                     if (cancelledRequestIds.contains(processId) || !currentCoroutineContext().isActive) {
                         throw CancellationException("Warm request socket closed due to cancellation", se)
                     }
                     invalidateSessionIfSame(session, excludeProcessId = processId)
-                    val nowMono = monotonicNowMs()
-                    WarmExecuteOutcome.MechanismFailure(
+                    buildMechanismFailure(
                         reason = WarmFailureReason.PREMATURE_EOF,
                         detail = se.message ?: "Warm daemon socket error",
-                        elapsedMs = (nowMono - startedMono).coerceAtLeast(0L),
-                        warmHealthyAtStart = healthyAtStart,
-                        cause = se,
-                        startupMs = startupMs,
-                        handshakeMs = handshakeMs,
-                        socketWaitMs = (nowMono - waitStartedMono).coerceAtLeast(0L),
-                        effectiveClients = clientsFromHb,
-                        jsChallengesSolved = jsChallengesFromHb,
-                        heartbeatCount = heartbeatCount,
-                        debugLogs = recentLogsFromHb,
-                        lastStage = lastStage,
-                        lastEvent = lastEvent,
-                        lastEventAgeMs = lastEventAgeMs,
-                        lastWarning = lastWarning,
-                        warningsCount = warningsCount,
-                        deadlineExtendedMs = deadlineExtendedMs
+                        cause = se
                     )
                 } catch (t: Throwable) {
                     if (cancelledRequestIds.contains(processId) || !currentCoroutineContext().isActive) {
                         throw CancellationException("Warm request aborted due to cancellation", t)
                     }
                     invalidateSessionIfSame(session, excludeProcessId = processId)
-                    val nowMono = monotonicNowMs()
-                    WarmExecuteOutcome.MechanismFailure(
+                    buildMechanismFailure(
                         reason = WarmFailureReason.UNEXPECTED_ERROR,
                         detail = t.message ?: t.javaClass.simpleName,
-                        elapsedMs = (nowMono - startedMono).coerceAtLeast(0L),
-                        warmHealthyAtStart = healthyAtStart,
-                        cause = t,
-                        startupMs = startupMs,
-                        handshakeMs = handshakeMs,
-                        socketWaitMs = (nowMono - waitStartedMono).coerceAtLeast(0L),
-                        effectiveClients = clientsFromHb,
-                        jsChallengesSolved = jsChallengesFromHb,
-                        heartbeatCount = heartbeatCount,
-                        debugLogs = recentLogsFromHb,
-                        lastStage = lastStage,
-                        lastEvent = lastEvent,
-                        lastEventAgeMs = lastEventAgeMs,
-                        lastWarning = lastWarning,
-                        warningsCount = warningsCount,
-                        deadlineExtendedMs = deadlineExtendedMs
+                        cause = t
                     )
                 } finally {
                     cancelDisposable?.dispose()
