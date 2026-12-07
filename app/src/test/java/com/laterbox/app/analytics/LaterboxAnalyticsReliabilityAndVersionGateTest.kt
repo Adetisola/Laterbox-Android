@@ -170,7 +170,8 @@ class LaterboxAnalyticsReliabilityAndVersionGateTest {
         val d = System.currentTimeMillis() + 4_000L
         while (
             (!acceptedEvents.any { it.optString("eventId") == "good_event_12345" } ||
-                tracker.getPermanentDropCount() < 1) &&
+                tracker.getPermanentDropCount() < 1 ||
+                !prefs.getString("offline_event_queue_v1", null).isNullOrBlank()) &&
             System.currentTimeMillis() < d
         ) {
             kotlinx.coroutines.delay(25L)
