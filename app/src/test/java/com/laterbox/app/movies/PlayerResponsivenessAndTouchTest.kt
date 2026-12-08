@@ -165,8 +165,8 @@ class PlayerResponsivenessAndTouchTest {
             }
         }
 
-        // Long press directly on Play/Pause & Speed button -> must NOT trigger Hold-to-2x!
-        composeTestRule.onNodeWithTag("player_speed_button").performTouchInput {
+        // Long press directly on Play/Pause button -> must NOT trigger Hold-to-2x!
+        composeTestRule.onNodeWithTag("player_play_pause_button").performTouchInput {
             down(center)
             advanceEventTime(450L)
             up()
@@ -291,13 +291,15 @@ class PlayerResponsivenessAndTouchTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("player_play_pause_button").assertIsDisplayed()
 
-        // 2. Quality button opens quality picker and selection triggers onSelectSource
-        composeTestRule.onNodeWithTag("player_quality_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_quality_button").performTouchInput {
+        // 2. More button opens unified menu -> Quality item opens quality picker and selection triggers onSelectSource
+        composeTestRule.onNodeWithTag("player_more_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_more_button").performTouchInput {
             down(center)
             moveBy(Offset(2f, 2f))
             up()
         }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("player_more_quality_item").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("player_quality_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithText("360p · MP4").performTouchInput {

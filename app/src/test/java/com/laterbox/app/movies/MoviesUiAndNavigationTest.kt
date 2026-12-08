@@ -201,7 +201,7 @@ class MoviesUiAndNavigationTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("movies_notice_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("movies_notice_banner").assertDoesNotExist()
         composeTestRule.onNodeWithTag("movies_hero_pager").assertIsDisplayed()
         composeTestRule.onNodeWithTag("movies_home_list").performScrollToNode(hasText("Continue Watching"))
         composeTestRule.onNodeWithText("Continue Watching").assertIsDisplayed()
@@ -448,17 +448,17 @@ class MoviesUiAndNavigationTest {
 
         composeTestRule.onNodeWithTag("player_controls_overlay").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_back_button").assertIsDisplayed()
-        // In portrait, Subtitles / Audio / Quality live inside the overflow More menu
+        // Audio / Subtitles / Speed / Quality live inside the unified overflow More menu
         composeTestRule.onNodeWithTag("player_more_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_subtitles_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("player_quality_button").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("player_download_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_download_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("player_play_pause_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_replay_10_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_forward_10_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_seek_slider").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_speed_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_resize_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_speed_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("player_resize_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("player_rotation_lock_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("player_fullscreen_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_rotate_button", useUnmergedTree = true).assertIsDisplayed()
@@ -468,12 +468,14 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("player_unlock_button").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("player_lock_button").assertIsDisplayed()
 
-        // Test Speed Dialog
-        composeTestRule.onNodeWithTag("player_speed_button").performClick()
+        // Test Speed Dialog via unified More menu
+        composeTestRule.onNodeWithTag("player_more_button").performClick()
+        composeTestRule.onNodeWithTag("player_more_menu").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_more_speed_item").performClick()
         composeTestRule.onNodeWithTag("player_speed_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_speed_option_1.5").performClick()
 
-        // Test Subtitles Dialog via portrait More menu
+        // Test Subtitles Dialog via unified More menu
         composeTestRule.onNodeWithTag("player_more_button").performClick()
         composeTestRule.onNodeWithTag("player_more_menu").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_more_subtitles_item").performClick()
@@ -1944,10 +1946,16 @@ class MoviesUiAndNavigationTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("player_subtitles_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_audio_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_quality_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_more_button").assertDoesNotExist()
+        // Unified More menu is used in both portrait and landscape (no separate inline Audio/Subtitles/Quality pills)
+        composeTestRule.onNodeWithTag("player_subtitles_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("player_audio_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("player_quality_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("player_more_button").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("player_more_menu").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_more_audio_item").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_more_subtitles_item").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_more_speed_item").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_more_quality_item").assertIsDisplayed()
     }
 
     @Test
@@ -2358,10 +2366,11 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("retry_subtitles_asset_sub_ui").performClick()
         assertEquals("asset_sub_ui", retriedAssetId)
 
-        // Open LocalVideoPlayerScreen with offline subtitle tracks -> subtitles sheet exposes offline tracks
+        // Open LocalVideoPlayerScreen with offline subtitle tracks -> subtitles sheet exposes offline tracks via unified More menu
         composeTestRule.runOnIdle { showLocalPlayer = true }
         composeTestRule.onNodeWithTag("movie_player_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("player_subtitles_button").performClick()
+        composeTestRule.onNodeWithTag("player_more_button").performClick()
+        composeTestRule.onNodeWithTag("player_more_subtitles_item").performClick()
         composeTestRule.onNodeWithText("English (Offline)").assertIsDisplayed()
         composeTestRule.onNodeWithText("French (Offline)").assertIsDisplayed()
     }

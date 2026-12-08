@@ -253,7 +253,7 @@ class HomepageSessionPinningAndRailBoundsTest {
             assertNotNull(vm1.uiState.value.feed)
             assertEquals(pickedIds, vm1.uiState.value.personalizedForYouRail.map { it.item.id })
 
-            // Session 2 (cold restart completely offline): restores full pinned homepage directly from Room!
+            // Session 2 (cold restart completely offline): session-scoped feed does not silently repopulate stale Room snapshot
             store1.clear()
             val vm2 = registerVm(
                 store2,
@@ -266,14 +266,12 @@ class HomepageSessionPinningAndRailBoundsTest {
                 )
             )
             awaitCondition(executor) {
-                vm2.homepageLayoutState.value == HomepageLayoutState.COMPLETE_LAYOUT_PINNED &&
-                    vm2.uiState.value.feed != null
+                !vm2.uiState.value.isLoading && vm2.uiState.value.errorMessage != null
             }
-            assertEquals(pickedIds, vm2.uiState.value.personalizedForYouRail.map { it.item.id })
-            assertEquals(heroIds, vm2.uiState.value.rankedHeroBanners.map { it.id }.toSet())
+            assertEquals(null, vm2.uiState.value.feed)
             assertFalse(vm2.uiState.value.isLoading)
 
-            // Account scope change invalidates pinned layout & clears prior snapshot
+            // Account scope change keeps layout reset cleanly
             prefs.setSignedInAccount("user_new_42", "user42@example.com")
             awaitCondition(executor) {
                 vm2.uiState.value.feed == null ||

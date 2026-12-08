@@ -132,10 +132,10 @@ class HomeScreenTest {
                     sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
                 )
             ),
-            watchPicksHeading = "From Your Watchlist"
+            watchPicksHeading = "Your Watchlist"
         )
 
-        var openedWatch = false
+        var openedInbox = false
         composeTestRule.setContent {
             LaterboxTheme(fontScale = 1.5f) {
                 HomeScreen(
@@ -146,8 +146,8 @@ class HomeScreenTest {
                     onAssistantClick = {},
                     onNotificationHistoryClick = {},
                     onSettingsClick = {},
-                    onOpenInboxTab = {},
-                    onOpenWatchTab = { openedWatch = true },
+                    onOpenInboxTab = { openedInbox = true },
+                    onOpenWatchTab = {},
                     onOpenCollection = {},
                     onContinueWatchingClick = {},
                     onMoviePickClick = {},
@@ -162,11 +162,10 @@ class HomeScreenTest {
             }
         }
 
+        composeTestRule.onNodeWithTag("home_recent_inbox_carousel").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Open Inbox →").performClick()
+        assertTrue(openedInbox)
         composeTestRule.onNodeWithText("Continue Watching").assertIsDisplayed()
         composeTestRule.onNodeWithText("Severance").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Due & Upcoming").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Read Kotlin Structured Concurrency").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Watch →").performClick()
-        assertTrue(openedWatch)
     }
 }

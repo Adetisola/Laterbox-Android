@@ -360,17 +360,16 @@ class MoviesProgressiveLoadingIntegrationTest {
                 computeDispatcher = executor.asCoroutineDispatcher()
             )
 
-            // Cached Hero & Catalogue appear before /home resolves
-            val cachedState = vm.uiState.first { it.feed?.featuredBanners?.firstOrNull()?.id == "cached_hero" }
-            assertTrue(cachedState.isRefreshing)
-            assertFalse(cachedState.isHeroCarouselLoading)
-            assertFalse(cachedState.isCatalogueRowsLoading)
-            assertNull(cachedState.errorMessage)
+            // Fresh session does not silently pre-paint stale Room cache while /home is in flight
+            assertTrue(vm.uiState.value.isLoading)
+            assertNull(vm.uiState.value.feed)
 
-            // Live /home arrives -> updates feed seamlessly
+            // Live /home arrives -> populates feed cleanly
             liveGate.complete(Unit)
-            val liveState = vm.uiState.first { it.feed?.featuredBanners?.firstOrNull()?.id == "live_hero" && !it.isRefreshing }
+            val liveState = vm.uiState.first { it.feed?.featuredBanners?.firstOrNull()?.id == "live_hero" && !it.isRefreshing && !it.isLoading }
             assertFalse(liveState.isHeroCarouselLoading)
+            assertFalse(liveState.isCatalogueRowsLoading)
+            assertNull(liveState.errorMessage)
             assertEquals("Live Dispatch", liveState.feed?.sections?.firstOrNull()?.items?.firstOrNull()?.title)
         } finally {
             server.shutdown()

@@ -145,10 +145,10 @@ class MoviesLandingNavigationAndFiltersTest {
                     onOpenPlayer = { _, _, _, _ -> },
                     onToggleWatchlist = {},
                     onToggleSampleFixtures = {},
-                    onOpenCatalogueWithSort = { k, _, _, _ ->
+                    onSelectShortcut = { shortcut ->
                         filterCallbackCount++
-                        kind = k
-                        selectedKindState = k
+                        kind = shortcut.kind
+                        selectedKindState = shortcut.kind
                     }
                 )
             }
@@ -159,7 +159,7 @@ class MoviesLandingNavigationAndFiltersTest {
         composeTestRule.onNodeWithTag("discover_shortcut_movies").assertIsDisplayed().performClick()
         assertEquals(MediaKind.MOVIE, selectedKindState)
         assertEquals(1, filterCallbackCount)
-        composeTestRule.onNodeWithTag("discover_shortcut_series").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("discover_shortcut_tv_series").assertIsDisplayed().performClick()
         assertEquals(MediaKind.TV_SERIES, selectedKindState)
         assertEquals(2, filterCallbackCount)
     }

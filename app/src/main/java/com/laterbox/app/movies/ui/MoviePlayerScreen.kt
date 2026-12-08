@@ -739,6 +739,13 @@ private fun ActiveVideoPlayerContent(
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showDownloadDialog by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var aspectFeedbackText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(aspectFeedbackText) {
+        if (aspectFeedbackText != null) {
+            delay(1_100L)
+            aspectFeedbackText = null
+        }
+    }
     var playerErrorText by remember { mutableStateOf<String?>(null) }
 
     val latestSaveEpisodeProgress by rememberUpdatedState(onSaveProgressForEpisode)
@@ -1596,6 +1603,41 @@ private fun ActiveVideoPlayerContent(
                     }
                 }
             }
+            .pointerInput(playbackEpisodeKey, exoPlayer) {
+                // Coordinated two-finger pinch gesture: spread (pinch-out) -> Zoom, pinch-in -> Fit
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var initialSpan = 0f
+                    var appliedInGesture = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size >= 2 && !latestIsLocked) {
+                            val p0 = pressed[0].position
+                            val p1 = pressed[1].position
+                            val dx = p0.x - p1.x
+                            val dy = p0.y - p1.y
+                            val span = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                            if (initialSpan <= 0f) {
+                                initialSpan = span
+                            } else if (!appliedInGesture && initialSpan > 16f) {
+                                val ratio = span / initialSpan
+                                if (ratio >= 1.14f && resizeMode != AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    aspectFeedbackText = "Zoom"
+                                    appliedInGesture = true
+                                } else if (ratio <= 0.86f && resizeMode != AspectRatioFrameLayout.RESIZE_MODE_FIT) {
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    aspectFeedbackText = "Fit"
+                                    appliedInGesture = true
+                                }
+                            }
+                            pressed.forEach { it.consume() }
+                        }
+                    }
+                }
+            }
     ) {
         PlayerAmbientBackdrop(
             playerView = attachedPlayerView,
@@ -1749,100 +1791,6 @@ private fun ActiveVideoPlayerContent(
                             ?: availableDubs.firstOrNull { it.referenceId == activeTitleId }
                                 ?.language?.takeIf { it.isNotBlank() }?.uppercase(Locale.US)
 
-                        if (effectiveIsLandscape) {
-                            // Subtitles (CC) Control
-                            if (canShowSubtitles) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (selectedSubtitle != null) colors.accentPrimary else Color.White.copy(alpha = 0.16f),
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showSubtitleDialog = true }
-                                        .testTag("player_subtitles_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(LaterboxIcons.Subtitles),
-                                            contentDescription = "Subtitles",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = selectedSubtitle?.languageCode?.uppercase(Locale.US) ?: "CC",
-                                            style = typography.caption.copy(fontWeight = FontWeight.Bold),
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Audio Track / Dub Selector
-                            if (canShowAudio) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (hasManualAudioOverride || availableDubs.size > 1 || inStreamAudioTracks.size > 1) {
-                                        colors.accentPrimary.copy(alpha = 0.85f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.16f)
-                                    },
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showAudioDialog = true }
-                                        .testTag("player_audio_button")
-                                ) {
-                                    Text(
-                                        text = activeAudioBadge?.let { "Audio · $it" } ?: "Audio",
-                                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-
-                            // Quality Selector (Remote streams only)
-                            if (canShowQuality) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color.White.copy(alpha = 0.16f),
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showQualityDialog = true }
-                                        .testTag("player_quality_button")
-                                ) {
-                                    Text(
-                                        text = selectedSource.qualityLabel,
-                                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Download Stream Button (Remote streams only)
-                        if (!isLocalFile && resolution.sources.any { it.isAuthorised }) {
-                            IconButton(
-                                onClick = { showDownloadDialog = true },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("player_download_button")
-                            ) {
-                                Icon(
-                                    painter = painterResource(LaterboxIcons.Download),
-                                    contentDescription = "Download offline copy",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-
                         // Lock Controls Button (Playback controls lock, independent of rotation lock)
                         IconButton(
                             onClick = { isLocked = true },
@@ -1858,83 +1806,98 @@ private fun ActiveVideoPlayerContent(
                             )
                         }
 
-                        if (!effectiveIsLandscape && (canShowSubtitles || canShowAudio || canShowQuality)) {
-                            Box {
-                                IconButton(
-                                    onClick = { showMoreMenu = true },
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .testTag("player_more_button")
-                                ) {
-                                    Icon(
-                                        painter = painterResource(LaterboxIcons.MoreVertical),
-                                        contentDescription = "More player options",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
+                        // Unified More Menu across portrait & landscape (Audio, Subtitles, Speed, Quality for streams only)
+                        Box {
+                            IconButton(
+                                onClick = { showMoreMenu = true },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("player_more_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(LaterboxIcons.MoreVertical),
+                                    contentDescription = "More player options",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                                containerColor = colors.surfaceElevated,
+                                modifier = Modifier.testTag("player_more_menu")
+                            ) {
+                                if (canShowAudio) {
+                                    val audioSummary = activeAudioBadge?.let { "Audio ($it)" } ?: "Audio"
+                                    DropdownMenuItem(
+                                        text = { Text(audioSummary, color = colors.textPrimary) },
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(LaterboxIcons.Play),
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showAudioDialog = true
+                                        },
+                                        modifier = Modifier.testTag("player_more_audio_item")
                                     )
                                 }
-                                DropdownMenu(
-                                    expanded = showMoreMenu,
-                                    onDismissRequest = { showMoreMenu = false },
-                                    containerColor = colors.surfaceElevated,
-                                    modifier = Modifier.testTag("player_more_menu")
-                                ) {
-                                    if (canShowSubtitles) {
-                                        val subSummary = selectedSubtitle?.languageCode?.uppercase(Locale.US) ?: "Off"
-                                        DropdownMenuItem(
-                                            text = { Text("Subtitles ($subSummary)", color = colors.textPrimary) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    painter = painterResource(LaterboxIcons.Subtitles),
-                                                    contentDescription = null,
-                                                    tint = colors.textSecondary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            },
-                                            onClick = {
-                                                showMoreMenu = false
-                                                showSubtitleDialog = true
-                                            },
-                                            modifier = Modifier.testTag("player_more_subtitles_item")
+                                if (canShowSubtitles) {
+                                    val subSummary = selectedSubtitle?.languageCode?.uppercase(Locale.US) ?: "Off"
+                                    DropdownMenuItem(
+                                        text = { Text("Subtitles ($subSummary)", color = colors.textPrimary) },
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(LaterboxIcons.Subtitles),
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showSubtitleDialog = true
+                                        },
+                                        modifier = Modifier.testTag("player_more_subtitles_item")
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Speed (${selectedSpeed}x)", color = colors.textPrimary) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(LaterboxIcons.Speed),
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                    }
-                                    if (canShowAudio) {
-                                        val audioSummary = activeAudioBadge?.let { "Audio ($it)" } ?: "Audio"
-                                        DropdownMenuItem(
-                                            text = { Text(audioSummary, color = colors.textPrimary) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    painter = painterResource(LaterboxIcons.Play),
-                                                    contentDescription = null,
-                                                    tint = colors.textSecondary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            },
-                                            onClick = {
-                                                showMoreMenu = false
-                                                showAudioDialog = true
-                                            },
-                                            modifier = Modifier.testTag("player_more_audio_item")
-                                        )
-                                    }
-                                    if (canShowQuality) {
-                                        DropdownMenuItem(
-                                            text = { Text("Quality (${selectedSource.qualityLabel})", color = colors.textPrimary) },
-                                            leadingIcon = {
-                                                Icon(
-                                                    painter = painterResource(LaterboxIcons.Settings),
-                                                    contentDescription = null,
-                                                    tint = colors.textSecondary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            },
-                                            onClick = {
-                                                showMoreMenu = false
-                                                showQualityDialog = true
-                                            },
-                                            modifier = Modifier.testTag("player_more_quality_item")
-                                        )
-                                    }
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showSpeedDialog = true
+                                    },
+                                    modifier = Modifier.testTag("player_more_speed_item")
+                                )
+                                if (canShowQuality) {
+                                    DropdownMenuItem(
+                                        text = { Text("Quality (${selectedSource.qualityLabel})", color = colors.textPrimary) },
+                                        leadingIcon = {
+                                            Icon(
+                                                painter = painterResource(LaterboxIcons.Settings),
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showQualityDialog = true
+                                        },
+                                        modifier = Modifier.testTag("player_more_quality_item")
+                                    )
                                 }
                             }
                         }
@@ -2096,124 +2059,11 @@ private fun ActiveVideoPlayerContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(rememberScrollState()),
+                                modifier = Modifier.weight(1f),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Speed Selector Pill
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selectedSpeed != 1.0f) colors.accentPrimary else Color.White.copy(alpha = 0.14f),
-                                    modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { showSpeedDialog = true }
-                                        .testTag("player_speed_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(LaterboxIcons.Speed),
-                                            contentDescription = "Playback speed",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "${selectedSpeed}x",
-                                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.White,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                // Aspect / Resize Mode Pill
-                                val resizeLabel = when (resizeMode) {
-                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
-                                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
-                                    else -> "Fit"
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            resizeMode = when (resizeMode) {
-                                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                            }
-                                        }
-                                        .testTag("player_resize_button")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                    ) {
-                                        Text(
-                                            text = resizeLabel,
-                                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.White,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                if (nextEpisodeTarget == null && !effectiveIsLandscape) {
-                                    Text(
-                                        text = "Hold for 2×",
-                                        style = typography.caption,
-                                        color = Color.White.copy(alpha = 0.58f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(start = 2.dp)
-                                    )
-                                }
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (nextEpisodeTarget != null) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = colors.accentPrimary,
-                                        modifier = Modifier
-                                            .heightIn(min = 40.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                latestSaveEpisodeProgress(
-                                                    exoPlayer.currentPosition,
-                                                    exoPlayer.duration.coerceAtLeast(0L),
-                                                    playbackEpisodeKey
-                                                )
-                                                onNextEpisode()
-                                            }
-                                            .testTag("player_next_episode_button")
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = "Next S${nextEpisodeTarget.first}·E${nextEpisodeTarget.second}",
-                                                style = typography.caption.copy(fontWeight = FontWeight.Bold),
-                                                color = colors.onAccentPrimary,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Ambient Mode Toggle Pill (icon-only in narrow portrait, icon+label in landscape)
+                                // Ambient Mode Toggle moved to left of bottom bar
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (ambientModeEnabled) colors.accentPrimary else Color.White.copy(alpha = 0.16f),
@@ -2256,8 +2106,44 @@ private fun ActiveVideoPlayerContent(
                                         }
                                     }
                                 }
+                            }
 
-                                // Icon-Only Fullscreen / Rotate Button (switches between Landscape and Portrait)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (nextEpisodeTarget != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = colors.accentPrimary,
+                                        modifier = Modifier
+                                            .heightIn(min = 40.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                latestSaveEpisodeProgress(
+                                                    exoPlayer.currentPosition,
+                                                    exoPlayer.duration.coerceAtLeast(0L),
+                                                    playbackEpisodeKey
+                                                )
+                                                onNextEpisode()
+                                            }
+                                            .testTag("player_next_episode_button")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Next S${nextEpisodeTarget.first}·E${nextEpisodeTarget.second}",
+                                                style = typography.caption.copy(fontWeight = FontWeight.Bold),
+                                                color = colors.onAccentPrimary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Icon-Only Fullscreen / Rotate Button (positioned right beside Next Episode)
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (forcedLandscape != null) colors.accentPrimary else Color.White.copy(alpha = 0.16f),
@@ -2290,34 +2176,33 @@ private fun ActiveVideoPlayerContent(
             }
         }
 
-        // Left Brightness Gesture HUD
+        // Unified Top-Center Translucent Feedback Overlay Slot
+        val topCenterHudModifier = Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 18.dp)
+
         PlayerBrightnessHud(
             visible = showBrightnessHud && playerErrorText == null,
             brightnessFraction = brightnessFraction,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 22.dp)
+            modifier = topCenterHudModifier
         )
 
-        // Right Volume / Boost Gesture HUD (0–100% normal vs 100–200% boost zone)
         PlayerVolumeBoostHud(
             visible = showVolumeHud && playerErrorText == null,
             volumePercent = currentVolumePercent,
             isBoostSupported = audioBoostController.isBoostSupported,
             fallbackNotice = audioBoostController.lastFallbackReason,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 22.dp)
+            modifier = topCenterHudModifier
         )
 
-        // Horizontal Scrubbing HUD with Dynamic Sensitivity
         PlayerScrubHudSlot(
             visible = isHorizontalScrubbing && playerErrorText == null,
             scrubTargetMs = scrubTargetMs,
             scrubDeltaMs = scrubDeltaMs,
             clockState = clockState,
             sensitivityTier = scrubSensitivityTier,
-            modifier = Modifier.align(Alignment.Center)
+            modifier = topCenterHudModifier
         )
 
         // Center buffering spinner when controls are hidden or locked (controls-open buffering renders unified inside Play/Pause)
@@ -2341,22 +2226,21 @@ private fun ActiveVideoPlayerContent(
             }
         }
 
-        // Tap-and-Hold 2× speed indicator pill
         PlayerHold2xSpeedBadge(
             visible = isHolding2x,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 18.dp)
+            modifier = topCenterHudModifier
         )
 
-        // Double-Tap Seek Feedback Badge
         PlayerSeekFeedbackBadge(
             visible = seekFeedbackText != null && !isHorizontalScrubbing,
             text = seekFeedbackText.orEmpty(),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(bottom = if (showControls && !isLocked) 120.dp else 0.dp)
+            modifier = topCenterHudModifier
+        )
+
+        com.laterbox.app.movies.ui.player.PlayerAspectModeFeedbackBadge(
+            visible = aspectFeedbackText != null && !isHorizontalScrubbing && !isHolding2x,
+            label = aspectFeedbackText.orEmpty(),
+            modifier = topCenterHudModifier
         )
 
         // Metadata & timestamp-gated Skip Intro / Skip Recap / Skip Credits floating pills

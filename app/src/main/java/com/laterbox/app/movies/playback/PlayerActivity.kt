@@ -115,6 +115,7 @@ class PlayerActivity : ComponentActivity() {
                 lightSystemBars = false
             ) {
                 CompositionLocalProvider(LocalIsInPictureInPictureMode provides isInPip) {
+                    androidx.compose.runtime.key(target) {
                     when (val activeTarget = target) {
                         is PlaybackSessionTarget.MovieStream -> {
                             val moviePlayerViewModel: MoviePlayerViewModel = viewModel(
@@ -284,6 +285,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                         null -> Unit
                     }
+                    }
                 }
             }
         }
@@ -292,7 +294,14 @@ class PlayerActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        resolveTargetFromIntent(intent)?.let { resolved ->
+        val resolved = resolveTargetFromIntent(intent) ?: return
+        val current = launchTargetState.value
+        if (resolved != current) {
+            // Single active playback session: persist progress and cleanly release previous
+            // ExoPlayer / audio session before handing off to the new title or episode.
+            LaterboxPlaybackBridge.setInPictureInPicture(false)
+            LaterboxPlaybackBridge.persistCurrentProgress()
+            LaterboxPlaybackBridge.stopAndDetach(applicationContext)
             launchTargetState.value = resolved
         }
     }
@@ -457,7 +466,7 @@ class PlayerActivity : ComponentActivity() {
             seasonNumber: Int? = null,
             episodeNumber: Int? = null
         ): Intent = Intent(context, PlayerActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
             putExtra(EXTRA_MODE, MODE_STREAM)
             putExtra(EXTRA_PROVIDER_ID, providerId)
             putExtra(EXTRA_TITLE_ID, titleId)
@@ -469,14 +478,14 @@ class PlayerActivity : ComponentActivity() {
             context: Context,
             assetId: String
         ): Intent = Intent(context, PlayerActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
             putExtra(EXTRA_MODE, MODE_LOCAL_VIDEO)
             putExtra(EXTRA_LOCAL_ASSET_ID, assetId)
         }
 
         fun createReopenIntent(context: Context): Intent =
             Intent(context, PlayerActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                 putExtra(EXTRA_MODE, MODE_REOPEN)
             }
     }

@@ -129,7 +129,7 @@ class SettingsCollectionsAndReminderUiTest {
 
         // Account & Cloud Sync card sits at the top of Settings; Appearance & Profile follows cleanly without subtitles
         composeTestRule.onNodeWithTag("settings_account_sync_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Appearance & Profile").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Appearance").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Theme, reader font, and greeting.").assertDoesNotExist()
         composeTestRule.onNodeWithText("Schedules, notifications, and assistant.").assertDoesNotExist()
         composeTestRule.onNodeWithText("Backups, storage, and cache cleanup.").assertDoesNotExist()

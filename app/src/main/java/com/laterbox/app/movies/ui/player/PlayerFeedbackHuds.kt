@@ -8,11 +8,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +37,9 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val HudPillBackground = Color.Black.copy(alpha = 0.64f)
+// Unified translucent squircle feedback surface (outline-free, wraps content)
+private val UnifiedHudBackground = Color.Black.copy(alpha = 0.58f)
+private val UnifiedHudShape = RoundedCornerShape(14.dp)
 private val HudBoostAmber = Color(0xFFFFB300)
 
 @Composable
@@ -55,33 +57,33 @@ fun PlayerBrightnessHud(
         modifier = modifier
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = HudPillBackground,
+            shape = UnifiedHudShape,
+            color = UnifiedHudBackground,
             modifier = Modifier.testTag(hudTag)
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "BRIGHT",
-                    style = typography.caption.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
-                    color = Color.White.copy(alpha = 0.85f)
+                    text = "Brightness",
+                    style = typography.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                    color = Color.White.copy(alpha = 0.90f)
                 )
                 Box(
                     modifier = Modifier
-                        .width(8.dp)
-                        .height(104.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .width(96.dp)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
                         .background(Color.White.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.BottomCenter
+                    contentAlignment = Alignment.CenterStart
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(brightnessFraction.coerceIn(0.01f, 1.0f))
-                            .clip(RoundedCornerShape(4.dp))
+                            .fillMaxHeight()
+                            .fillMaxWidth(brightnessFraction.coerceIn(0.01f, 1.0f))
+                            .clip(RoundedCornerShape(3.dp))
                             .background(Color(0xFFFFD54F))
                     )
                 }
@@ -117,7 +119,7 @@ fun PlayerVolumeBoostHud(
             val pulseTransition = rememberInfiniteTransition(label = "boostPulse")
             val animatedScale by pulseTransition.animateFloat(
                 initialValue = 1f,
-                targetValue = 1.06f,
+                targetValue = 1.05f,
                 animationSpec = infiniteRepeatable(
                     animation = tween(durationMillis = 650),
                     repeatMode = RepeatMode.Reverse
@@ -130,92 +132,82 @@ fun PlayerVolumeBoostHud(
         }
 
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = HudPillBackground,
-            border = if (isBoosted) BorderStroke(1.25.dp, HudBoostAmber.copy(alpha = 0.8f)) else null,
+            shape = UnifiedHudShape,
+            color = UnifiedHudBackground,
             modifier = Modifier.testTag(hudTag)
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (isBoosted) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = HudBoostAmber.copy(alpha = 0.24f),
+                    Text(
+                        text = "Boost",
+                        style = typography.caption.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                        color = HudBoostAmber,
                         modifier = Modifier
                             .scale(pulseScale)
                             .testTag(boostBadgeTag)
-                    ) {
-                        Text(
-                            text = "BOOST · ${volumePercent}%",
-                            style = typography.caption.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
-                            color = HudBoostAmber,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
+                    )
                 } else {
                     Text(
-                        text = if (volumePercent == 0) "MUTE" else "VOL",
-                        style = typography.caption.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
-                        color = Color.White.copy(alpha = 0.85f)
+                        text = if (volumePercent == 0) "Muted" else "Volume",
+                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                        color = Color.White.copy(alpha = 0.90f)
                     )
                 }
 
-                // Segmented 2-zone bar: top = 101-200% boost range, bottom = 0-100% normal range
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                // Horizontal 2-zone bar: left = 0-100% normal, right = 101-200% boost
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    val boostFill = ((volumePercent - 100).coerceIn(0, 100) / 100f)
                     val normalFill = (volumePercent.coerceIn(0, 100) / 100f)
+                    val boostFill = ((volumePercent - 100).coerceIn(0, 100) / 100f)
 
                     Box(
                         modifier = Modifier
-                            .width(10.dp)
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
-                            .background(
-                                if (isBoostSupported) {
-                                    HudBoostAmber.copy(alpha = 0.20f)
-                                } else {
-                                    Color.White.copy(alpha = 0.10f)
-                                }
-                            ),
-                        contentAlignment = Alignment.BottomCenter
+                            .width(56.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp))
+                            .background(Color.White.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        if (boostFill > 0f) {
+                        if (normalFill > 0f) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(boostFill)
-                                    .background(HudBoostAmber)
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(normalFill)
+                                    .background(Color.White)
                             )
                         }
                     }
 
                     Box(
                         modifier = Modifier
-                            .width(16.dp)
-                            .height(2.dp)
+                            .width(2.dp)
+                            .height(10.dp)
                             .background(if (isBoosted) HudBoostAmber else Color.White.copy(alpha = 0.7f))
                     )
 
                     Box(
                         modifier = Modifier
-                            .width(10.dp)
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(bottomStart = 5.dp, bottomEnd = 5.dp))
-                            .background(Color.White.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.BottomCenter
+                            .width(44.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+                            .background(
+                                if (isBoostSupported) HudBoostAmber.copy(alpha = 0.22f)
+                                else Color.White.copy(alpha = 0.10f)
+                            ),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        if (normalFill > 0f) {
+                        if (boostFill > 0f) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(normalFill)
-                                    .background(Color.White)
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(boostFill)
+                                    .background(HudBoostAmber)
                             )
                         }
                     }
@@ -263,29 +255,34 @@ fun PlayerHorizontalScrubHud(
         val deltaClock = String.format(Locale.US, "%s%02d:%02d", deltaPrefix, absSec / 60L, absSec % 60L)
 
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = HudPillBackground,
+            shape = UnifiedHudShape,
+            color = UnifiedHudBackground,
             modifier = Modifier.testTag(hudTag)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${formatHudClock(scrubTargetMs)} / ${formatHudClock(durationMs)}",
+                        style = typography.uiMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                    Text(
+                        text = deltaClock,
+                        style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.accentPrimary
+                    )
+                }
                 Text(
-                    text = "${formatHudClock(scrubTargetMs)} / ${formatHudClock(durationMs)}",
-                    style = typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
-                )
-                Text(
-                    text = deltaClock,
-                    style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.accentPrimary
-                )
-                Text(
-                    text = "Speed: ${sensitivityTier.displayLabel}",
-                    style = typography.caption.copy(fontWeight = FontWeight.Medium),
-                    color = Color.White.copy(alpha = 0.8f)
+                    text = sensitivityTier.displayLabel,
+                    style = typography.caption.copy(fontWeight = FontWeight.Medium, fontSize = 10.sp),
+                    color = Color.White.copy(alpha = 0.78f)
                 )
             }
         }
@@ -297,7 +294,6 @@ fun PlayerHold2xSpeedBadge(
     visible: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     AnimatedVisibility(
         visible = visible,
@@ -306,15 +302,15 @@ fun PlayerHold2xSpeedBadge(
         modifier = modifier
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = colors.accentPrimary.copy(alpha = 0.92f),
+            shape = UnifiedHudShape,
+            color = UnifiedHudBackground,
             modifier = Modifier.testTag("player_hold_2x_badge")
         ) {
             Text(
                 text = "2× speed",
                 style = typography.uiLabel.copy(fontWeight = FontWeight.Bold),
-                color = colors.onAccentPrimary,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
             )
         }
     }
@@ -334,15 +330,43 @@ fun PlayerSeekFeedbackBadge(
         modifier = modifier
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = HudPillBackground,
+            shape = UnifiedHudShape,
+            color = UnifiedHudBackground,
             modifier = Modifier.testTag("player_seek_feedback_badge")
         ) {
             Text(
                 text = text,
-                style = typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = typography.uiMedium.copy(fontWeight = FontWeight.Bold),
                 color = Color.White,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun PlayerAspectModeFeedbackBadge(
+    visible: Boolean,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val typography = LaterboxTheme.typography
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier
+    ) {
+        Surface(
+            shape = UnifiedHudShape,
+            color = UnifiedHudBackground,
+            modifier = Modifier.testTag("player_aspect_feedback_badge")
+        ) {
+            Text(
+                text = label,
+                style = typography.uiLabel.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
             )
         }
     }

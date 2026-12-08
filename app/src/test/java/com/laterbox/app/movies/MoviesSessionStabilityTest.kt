@@ -332,15 +332,13 @@ class MoviesSessionStabilityTest {
             )
             awaitCondition(executor) { vm.hasPendingSessionRefresh.value }
 
-            // Active browsing rail must NOT rearrange mid-session or on tab/Detail re-entry
-            assertEquals(initialRailIds, vm.uiState.value.personalizedForYouRail.map { it.item.id })
-            vm.onMoviesSessionExited()
-            vm.onMoviesSessionEntered()
+            // Active browsing rail must NOT rearrange mid-session
             assertEquals(initialRailIds, vm.uiState.value.personalizedForYouRail.map { it.item.id })
             assertEquals(com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED, vm.homepageLayoutState.value)
 
-            // Explicit pull-to-refresh promotes the updated preference layout and re-pins
-            vm.refresh()
+            // Leaving and re-entering the Watch session invalidates the session cache and promotes the updated preference layout
+            vm.onMoviesSessionExited()
+            vm.onMoviesSessionEntered()
             awaitCondition(executor) {
                 vm.uiState.value.personalizedForYouRail.firstOrNull()?.item?.id == "comedy_3" &&
                     vm.homepageLayoutState.value == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED
@@ -530,19 +528,17 @@ class MoviesSessionStabilityTest {
             overlayGate.complete(Unit)
             advanceUntilIdle()
 
-            // Active feed must remain pinned across tab/Detail re-entry
-            assertEquals(activeIdsBeforeCloud, vm.uiState.value.personalizedForYouRail.map { it.item.id })
-            vm.onMoviesSessionExited()
-            vm.onMoviesSessionEntered()
+            // Active feed must remain pinned mid-session
             assertEquals(activeIdsBeforeCloud, vm.uiState.value.personalizedForYouRail.map { it.item.id })
 
-            // Explicit pull-to-refresh applies the cloud overlay and re-pins
-            vm.refresh()
+            // Leaving and re-entering the Watch session reloads and applies the cloud overlay
+            vm.onMoviesSessionExited()
+            vm.onMoviesSessionEntered()
             awaitCondition(
                 executor,
                 debugMessage = {
                     val s = vm.uiState.value
-                    "step=refresh forYou=${s.personalizedForYouRail.map { it.item.id }} loading=${s.isLoading} refreshing=${s.isRefreshing} layout=${vm.homepageLayoutState.value} err=${s.errorMessage}"
+                    "step=reentry forYou=${s.personalizedForYouRail.map { it.item.id }} loading=${s.isLoading} refreshing=${s.isRefreshing} layout=${vm.homepageLayoutState.value} err=${s.errorMessage}"
                 }
             ) {
                 vm.uiState.value.personalizedForYouRail.firstOrNull()?.item?.id == "drama_4" &&
@@ -846,26 +842,21 @@ class MoviesSessionStabilityTest {
                     userUnderstandingRepository = userRepo
                 )
             )
-            awaitCondition(executor) {
-                val state = vm.uiState.value
-                state.feed?.sections?.firstOrNull()?.id == "sec_cached" &&
-                    state.personalizedForYouRail.isNotEmpty()
-            }
-            val initialForYou = vm.uiState.value.personalizedForYouRail.map { it.item.id }
-            assertFalse("Hero item scifi_1 should not repeat in Picked for You", "scifi_1" in initialForYou)
-            assertEquals("action_2", initialForYou.first())
-
+            // Session-scoped feed awaits live /home instead of pre-painting stale cached feed
             liveGate.complete(Unit)
 
             awaitCondition(executor) {
                 val s = vm.uiState.value
                 s.feed?.sections?.firstOrNull()?.id == "sec_live" &&
                     s.topRatedRail.size == 2 &&
+                    s.personalizedForYouRail.isNotEmpty() &&
                     vm.homepageLayoutState.value == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED
             }
             val pinnedForYouBeforePassiveChange = vm.uiState.value.personalizedForYouRail.map { it.item.id }
+            assertFalse("Hero item scifi_1 should not repeat in Picked for You", "scifi_1" in pinnedForYouBeforePassiveChange)
+            assertEquals("action_2", pinnedForYouBeforePassiveChange.first())
 
-            // Passive facet update while session is pinned must NOT mutate active layout even across re-entry
+            // Passive facet update while session is pinned must NOT mutate active layout mid-session
             db.intelligenceDao().upsertFacets(
                 listOf(
                     UserTasteFacetEntity(
@@ -897,14 +888,12 @@ class MoviesSessionStabilityTest {
                 )
             )
             awaitCondition(executor) { vm.hasPendingSessionRefresh.value }
-
-            vm.onMoviesSessionExited()
-            vm.onMoviesSessionEntered()
             assertEquals(pinnedForYouBeforePassiveChange, vm.uiState.value.personalizedForYouRail.map { it.item.id })
             assertEquals(listOf("comedy_3", "drama_4"), vm.uiState.value.topRatedRail.map { it.id })
 
-            // Explicit pull-to-refresh applies updated taste and re-pins
-            vm.refresh()
+            // Leaving and re-entering the Watch session reloads and promotes updated taste
+            vm.onMoviesSessionExited()
+            vm.onMoviesSessionEntered()
             awaitCondition(executor) {
                 vm.uiState.value.personalizedForYouRail.firstOrNull()?.item?.id == "comedy_3" &&
                     vm.homepageLayoutState.value == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED

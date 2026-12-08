@@ -184,19 +184,12 @@ class MoviesFeedPerformanceTest {
                 }
             )["test_vm", MoviesHomeViewModel::class.java]
 
-            // Wait until stale cached feed is painted (before liveGate completes)
-            val cachedState = vm.uiState.first { it.feed?.featuredBanners?.firstOrNull()?.id == "cached_1" }
-            assertTrue("Expected computeDispatcher usage for cached discovery", countingDispatcher.dispatchCount.get() >= 1)
-            assertTrue(countingDispatcher.threadsUsed.any { it.contains("MoviesDiscoveryWorker") })
-            assertTrue(cachedState.isRefreshing)
-
-            val dispatchesAfterCache = countingDispatcher.dispatchCount.get()
+            // Session-scoped feed stays loading until live /home resolves (does not silently pre-paint stale cache)
+            assertTrue(vm.uiState.value.isLoading)
             liveGate.complete(liveFeed)
-            val liveState = vm.uiState.first { it.feed?.featuredBanners?.firstOrNull()?.id == "fresh_2" && !it.isRefreshing }
-            assertTrue(
-                "Expected computeDispatcher usage for live discovery",
-                countingDispatcher.dispatchCount.get() > dispatchesAfterCache
-            )
+            val liveState = vm.uiState.first { it.feed?.featuredBanners?.firstOrNull()?.id == "fresh_2" && !it.isRefreshing && !it.isLoading }
+            assertTrue("Expected computeDispatcher usage for live discovery", countingDispatcher.dispatchCount.get() >= 1)
+            assertTrue(countingDispatcher.threadsUsed.any { it.contains("MoviesDiscoveryWorker") })
             assertTrue(
                 "Expected Korean in ${liveState.availableLanguages}, feed=${liveState.feed?.featuredBanners?.map { it.id to it.language }}",
                 "Korean" in liveState.availableLanguages
