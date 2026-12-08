@@ -47,14 +47,13 @@ fun LikedTitlesScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
-            .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("liked_titles_screen")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = spacing.sm, vertical = spacing.sm),
+                .padding(horizontal = spacing.base, vertical = spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

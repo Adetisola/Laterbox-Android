@@ -47,39 +47,50 @@ fun Modifier.laterboxBackdropSource(hazeState: HazeState?): Modifier {
     return this.haze(state = hazeState)
 }
 
+object LaterboxChromeBlurTokens {
+    val BlurRadius: Dp = 18.dp
+    const val NoiseFactor: Float = 0.03f
+    val DarkTintBase: Color = Color(0xFF141414)
+    val LightTintBase: Color = Color(0xFFF8F7F3)
+    const val DarkActiveTintAlpha: Float = 0.60f
+    const val LightActiveTintAlpha: Float = 0.64f
+    const val DarkFallbackAlpha: Float = 0.90f
+    const val LightFallbackAlpha: Float = 0.92f
+}
+
 /**
  * Applies genuine translucent frosted backdrop blur behind app chrome (top headers and bottom dock)
- * matching the Laterbox public website's floating navigation header (`SiteHeader.tsx` + `globals.css`):
- * - Blur radius: `12.dp` (equivalent to CSS `backdrop-blur-md`).
- * - Dark tint: `rgba(20, 20, 20, 0.76)` (`#141414` @ 76% alpha).
- * - Light tint: `rgba(248, 247, 243, 0.80)` (`#F8F7F3` @ 80% alpha).
+ * inspired by the Laterbox public website's floating navigation header (`SiteHeader.tsx` + `globals.css`),
+ * calibrated for Android's hardware `RenderEffect` Gaussian blur so scrolling artwork and text
+ * visibly diffuse behind the chrome while keeping foreground text, logos, and icons crisp:
+ * - Blur radius: `18.dp` (calibrated for Android RenderEffect to match CSS `backdrop-blur-md` diffusion).
+ * - Dark tint: `#141414` @ 60% alpha.
+ * - Light tint: `#F8F7F3` @ 64% alpha.
  *
- * Only the backdrop behind the surface is diffused; text, logos, and icons remain razor-sharp.
- * On Android 12+ (API 31+) uses native hardware `RenderEffect` via Haze constrained strictly to
- * the chrome bounds. On API < 31 or non-hardware test environments, gracefully falls back to a
- * clean translucent scrim preserving legibility.
+ * Only the backdrop behind the surface is diffused; foreground chrome content is never blurred.
+ * On API < 31 or non-hardware test environments, gracefully falls back to a clean translucent scrim.
  */
 fun Modifier.laterboxFrostedChrome(
     hazeState: HazeState?,
     baseColor: Color,
     isDark: Boolean,
-    blurRadius: Dp = 12.dp,
-    noiseFactor: Float = 0.04f
+    blurRadius: Dp = LaterboxChromeBlurTokens.BlurRadius,
+    noiseFactor: Float = LaterboxChromeBlurTokens.NoiseFactor
 ): Modifier {
-    val websiteTintBase = if (isDark) Color(0xFF141414) else Color(0xFFF8F7F3)
-    val activeTintAlpha = if (isDark) 0.76f else 0.80f
-    val fallbackAlpha = if (isDark) 0.90f else 0.92f
+    val tintBase = if (isDark) LaterboxChromeBlurTokens.DarkTintBase else LaterboxChromeBlurTokens.LightTintBase
+    val activeTintAlpha = if (isDark) LaterboxChromeBlurTokens.DarkActiveTintAlpha else LaterboxChromeBlurTokens.LightActiveTintAlpha
+    val fallbackAlpha = if (isDark) LaterboxChromeBlurTokens.DarkFallbackAlpha else LaterboxChromeBlurTokens.LightFallbackAlpha
     return if (hazeState != null && supportsNativeBackdropBlur()) {
         this.hazeChild(
             state = hazeState,
             style = HazeStyle(
                 backgroundColor = baseColor,
-                tints = listOf(HazeTint(websiteTintBase.copy(alpha = activeTintAlpha))),
+                tints = listOf(HazeTint(tintBase.copy(alpha = activeTintAlpha))),
                 blurRadius = blurRadius,
                 noiseFactor = noiseFactor
             )
         )
     } else {
-        this.background(websiteTintBase.copy(alpha = fallbackAlpha))
+        this.background(tintBase.copy(alpha = fallbackAlpha))
     }
 }

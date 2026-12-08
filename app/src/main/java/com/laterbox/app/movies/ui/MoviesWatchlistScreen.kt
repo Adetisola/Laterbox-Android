@@ -137,9 +137,6 @@ fun MoviesWatchlistScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
-            .let { mod ->
-                if (showHeader) mod.statusBarsPadding().navigationBarsPadding() else mod
-            }
             .testTag("movies_watchlist_screen")
     ) {
         if (showHeader) {

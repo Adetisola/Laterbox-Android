@@ -168,15 +168,19 @@ fun HomeScreen(
             .background(colors.backgroundPrimary)
             .testTag("home_screen")
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .laterboxBackdropSource(topBarHazeState)
-                .padding(top = topBarHeightDp)
+        ) {
+        Column(
+            modifier = Modifier.fillMaxSize()
         ) {
 
-        // Search & Immediate Save Strip
-        Row(
+        if (uiState.isLoading || uiState.isFirstRunEmpty) {
+            Spacer(modifier = Modifier.height(topBarHeightDp))
+            // Search & Immediate Save Strip
+            Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = spacing.base, vertical = spacing.xs),
@@ -263,6 +267,7 @@ fun HomeScreen(
         }
 
         HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.45f), thickness = spacing.hairline)
+        }
 
         when {
             uiState.isLoading -> {
@@ -335,11 +340,103 @@ fun HomeScreen(
                         .fillMaxSize()
                         .testTag("home_feed_list"),
                     contentPadding = PaddingValues(
-                        top = spacing.sm,
+                        top = topBarHeightDp + spacing.xs,
                         bottom = bottomChromePadding + 16.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(spacing.md)
                 ) {
+                    item(key = "home_search_strip", contentType = "home_search_strip") {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = spacing.base, vertical = spacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(LaterboxShapeTokens.InputField)
+                                        .background(colors.surfacePrimary)
+                                        .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
+                                        .padding(horizontal = spacing.md),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = LaterboxIcons.Search),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = colors.textSecondary
+                                        )
+                                        Spacer(modifier = Modifier.width(spacing.sm))
+
+                                        val searchController = rememberSyncedTextFieldController(uiState.searchQuery)
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            if (searchController.text.isEmpty()) {
+                                                Text(
+                                                    text = "Search links, shows, reminders…",
+                                                    style = typography.bodySecondary,
+                                                    color = colors.textSecondary.copy(alpha = 0.72f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = searchController.text,
+                                                onValueChange = { next ->
+                                                    searchController.onLocalTextChange(next, onSearchQueryChange)
+                                                },
+                                                singleLine = true,
+                                                textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
+                                                cursorBrush = SolidColor(colors.accentPrimary),
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                                keyboardActions = KeyboardActions(onSearch = {
+                                                    keyboardController?.hide()
+                                                }),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("home_search_input")
+                                            )
+                                        }
+
+                                        if (searchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(LaterboxShapeTokens.IconButton)
+                                                    .clickable(
+                                                        role = Role.Button,
+                                                        onClickLabel = "Clear search",
+                                                        onClick = { searchController.clearLocal(onClearSearch) }
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(id = LaterboxIcons.Close),
+                                                    contentDescription = "Clear search",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = colors.textSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                LaterboxQuickSaveButton(
+                                    onClick = onAddLinkClick,
+                                    compact = false,
+                                    modifier = Modifier.testTag("home_quick_save_button")
+                                )
+                            }
+                            HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.45f), thickness = spacing.hairline)
+                        }
+                    }
                     // 1. Recent Inbox (horizontal carousel, up to 10 recent items)
                     if (uiState.recentInbox.isNotEmpty()) {
                         item(key = "home_section_inbox", contentType = "home_inbox_carousel") {
@@ -497,6 +594,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
         }
 

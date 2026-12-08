@@ -705,21 +705,6 @@ fun LaterboxApp(
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
-                    val topLevelRoutes = remember {
-                        setOf(
-                            LaterboxDestination.Home.route,
-                            LaterboxDestination.Inbox.route,
-                            LaterboxDestination.Profile.route,
-                            LaterboxDestination.Collections.route,
-                            LaterboxDestination.Movies.route,
-                            LaterboxDestination.Downloads.route,
-                            LaterboxDestination.MoviesWatchlist.route,
-                            LaterboxDestination.Archive.route,
-                            LaterboxDestination.NotificationHistory.route,
-                            LaterboxDestination.Chat.route
-                        )
-                    }
-
                     androidx.compose.runtime.CompositionLocalProvider(
                         com.laterbox.app.ui.components.LocalLaterboxHazeState provides null
                     ) {
@@ -730,56 +715,16 @@ fun LaterboxApp(
                             .fillMaxSize()
                             .laterboxBackdropSource(chromeHazeState),
                         enterTransition = {
-                            if (reducedMotion) {
-                                fadeIn(animationSpec = LaterboxMotion.tweenSpec(0, reducedMotion = true))
-                            } else if (initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes) {
-                                fadeIn(animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationMedium, LaterboxMotion.decelerateEasing))
-                            } else {
-                                slideIntoContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                                    animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationMedium, LaterboxMotion.emphasizedDecelerate),
-                                    initialOffset = { fullWidth -> fullWidth / 6 }
-                                ) + fadeIn(animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationMedium, LaterboxMotion.decelerateEasing))
-                            }
+                            with(LaterboxNavigationTransitions) { enterTransition(reducedMotion) }
                         },
                         exitTransition = {
-                            if (reducedMotion) {
-                                fadeOut(animationSpec = LaterboxMotion.tweenSpec(0, reducedMotion = true))
-                            } else if (initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes) {
-                                fadeOut(animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationShort, LaterboxMotion.standardEasing))
-                            } else {
-                                slideOutOfContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                                    animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationMedium, LaterboxMotion.emphasizedAccelerate),
-                                    targetOffset = { fullWidth -> -fullWidth / 6 }
-                                ) + fadeOut(animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationShort, LaterboxMotion.standardEasing))
-                            }
+                            with(LaterboxNavigationTransitions) { exitTransition(reducedMotion) }
                         },
                         popEnterTransition = {
-                            if (reducedMotion) {
-                                fadeIn(animationSpec = LaterboxMotion.tweenSpec(0, reducedMotion = true))
-                            } else if (initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes) {
-                                fadeIn(animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationMedium, LaterboxMotion.decelerateEasing))
-                            } else {
-                                slideIntoContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.End,
-                                    animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationMedium, LaterboxMotion.emphasizedDecelerate),
-                                    initialOffset = { fullWidth -> -fullWidth / 6 }
-                                ) + fadeIn(animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationMedium, LaterboxMotion.decelerateEasing))
-                            }
+                            with(LaterboxNavigationTransitions) { popEnterTransition(reducedMotion) }
                         },
                         popExitTransition = {
-                            if (reducedMotion) {
-                                fadeOut(animationSpec = LaterboxMotion.tweenSpec(0, reducedMotion = true))
-                            } else if (initialState.destination.route in topLevelRoutes && targetState.destination.route in topLevelRoutes) {
-                                fadeOut(animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationShort, LaterboxMotion.standardEasing))
-                            } else {
-                                slideOutOfContainer(
-                                    towards = AnimatedContentTransitionScope.SlideDirection.End,
-                                    animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationMedium, LaterboxMotion.emphasizedAccelerate),
-                                    targetOffset = { fullWidth -> fullWidth / 6 }
-                                ) + fadeOut(animationSpec = LaterboxMotion.tweenSpec(LaterboxMotion.durationShort, LaterboxMotion.standardEasing))
-                            }
+                            with(LaterboxNavigationTransitions) { popExitTransition(reducedMotion) }
                         }
                     ) {
                         // Home Screen (Calm Resume-First Launchpad)
