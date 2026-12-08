@@ -1227,6 +1227,7 @@ private fun ActiveVideoPlayerContent(
                 }
             }
         }
+        val capturedSessionGeneration = LaterboxPlaybackBridge.activeSessionGeneration
         exoPlayer.addListener(listener)
         LaterboxPlaybackBridge.attachPlayer(
             context = appContext,
@@ -1243,10 +1244,13 @@ private fun ActiveVideoPlayerContent(
             latestSaveEpisodeProgress(pos, dur, snapshotEpisodeKey)
             audioBoostController.release()
             exoPlayer.removeListener(listener)
-            // Detach PlayerView before conditionally releasing ExoPlayer (keep alive if Mini-Player retained it)
+            // Detach PlayerView before conditionally releasing ExoPlayer.
+            // Keep shared player alive if retained for Mini-Player OR superseded by an in-place
+            // media replacement (e.g. PiP Title A -> Title B).
             attachedPlayerView?.player = null
             attachedPlayerView = null
-            if (!LaterboxPlaybackBridge.isRetainedForMiniPlayer) {
+            val isStillSessionOwner = LaterboxPlaybackBridge.activeSessionGeneration == capturedSessionGeneration
+            if (!LaterboxPlaybackBridge.isRetainedForMiniPlayer && isStillSessionOwner) {
                 LaterboxPlaybackBridge.releasePlayer(appContext, exoPlayer)
             }
         }

@@ -58,6 +58,7 @@ class PlayerActivity : ComponentActivity() {
     private val pipActionReceiver = LaterboxPipActionReceiver(activityProvider = { this })
     private var isPipReceiverRegistered = false
     private val pipLifecycleTracker = LaterboxPipLifecycleTracker()
+    private var ownedSessionGeneration: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +83,7 @@ class PlayerActivity : ComponentActivity() {
             finish()
             return
         }
+        ownedSessionGeneration = LaterboxPlaybackBridge.beginPlaybackSession(initialTarget)
         launchTargetState.value = initialTarget
 
         enableEdgeToEdge(
@@ -278,7 +280,10 @@ class PlayerActivity : ComponentActivity() {
                                         }
                                     },
                                     onSwitchLocalAsset = { nextAssetId ->
-                                        launchTargetState.value = PlaybackSessionTarget.LocalVideo(nextAssetId)
+                                        val nextTarget = PlaybackSessionTarget.LocalVideo(nextAssetId)
+                                        pipLifecycleTracker.onMediaReplaced()
+                                        ownedSessionGeneration = LaterboxPlaybackBridge.prepareMediaReplacement(nextTarget)
+                                        launchTargetState.value = nextTarget
                                     }
                                 )
                             }
@@ -297,12 +302,20 @@ class PlayerActivity : ComponentActivity() {
         val resolved = resolveTargetFromIntent(intent) ?: return
         val current = launchTargetState.value
         if (resolved != current) {
-            // Single active playback session: persist progress and cleanly release previous
-            // ExoPlayer / audio session before handing off to the new title or episode.
-            LaterboxPlaybackBridge.setInPictureInPicture(false)
-            LaterboxPlaybackBridge.persistCurrentProgress()
-            LaterboxPlaybackBridge.stopAndDetach(applicationContext)
+            // Single active playback session: reset PiP dismissal state so expanding from PiP
+            // to fullscreen does not misclassify the PiP exit as dismissal, and swap media in-place
+            // on the single shared player owner under a fresh generation token.
+            pipLifecycleTracker.onMediaReplaced()
+            isInPictureInPictureModeState.value = false
+            ownedSessionGeneration = LaterboxPlaybackBridge.prepareMediaReplacement(resolved)
             launchTargetState.value = resolved
+        } else {
+            // Reopening the same active title from PiP or mini-player -> ensure PiP tracker knows
+            // we are returning to fullscreen.
+            if (isInPictureInPictureModeState.value) {
+                pipLifecycleTracker.onMediaReplaced()
+            }
+            LaterboxPlaybackBridge.exitMiniPlayerToFullscreen()
         }
     }
 
@@ -389,7 +402,7 @@ class PlayerActivity : ComponentActivity() {
         LaterboxPipController.disableAutoEnterPip(this)
         LaterboxPlaybackBridge.setInPictureInPicture(false)
         LaterboxPlaybackBridge.persistCurrentProgress()
-        LaterboxPlaybackBridge.stopAndDetach(applicationContext)
+        LaterboxPlaybackBridge.stopAndDetachIfGenerationMatches(applicationContext, ownedSessionGeneration)
         if (!isFinishing) {
             finish()
         }
@@ -404,7 +417,7 @@ class PlayerActivity : ComponentActivity() {
             LaterboxPlaybackBridge.setInPictureInPicture(false)
         }
         if (isFinishing && !isChangingConfigurations && !LaterboxPlaybackBridge.isRetainedForMiniPlayer) {
-            LaterboxPlaybackBridge.stopAndDetach(applicationContext)
+            LaterboxPlaybackBridge.stopAndDetachIfGenerationMatches(applicationContext, ownedSessionGeneration)
         }
         super.onDestroy()
     }

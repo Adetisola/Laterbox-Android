@@ -2237,8 +2237,13 @@ class MoviesRepositoryImpl(
     }
 
     override fun observeContinueWatching(limit: Int): Flow<List<WatchHistoryItem>> =
-        moviesDao.observeContinueWatching(limit)
-            .map { entities -> entities.map { it.toDomain() } }
+        moviesDao.observeContinueWatching((limit * 3).coerceAtLeast(limit))
+            .map { entities ->
+                entities
+                    .map { it.toDomain() }
+                    .distinctBy { it.stableMediaKey }
+                    .take(limit)
+            }
             .distinctUntilChanged()
             .flowOn(defaultDispatcher)
 

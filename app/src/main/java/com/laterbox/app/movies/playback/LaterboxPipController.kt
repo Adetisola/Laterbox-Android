@@ -99,6 +99,18 @@ class LaterboxPipLifecycleTracker {
         isActivityStopped = false
     }
 
+    /**
+     * Resets PiP dismissal tracking when an active PiP session is replaced in-place by new media
+     * (e.g. Title A in PiP -> user taps Title B, expanding the single PlayerActivity to fullscreen).
+     * Prevents the resulting PiP-exit callback from misclassifying expansion as PiP dismissal.
+     */
+    fun onMediaReplaced() {
+        isInPip = false
+        wasInPipSession = false
+        returnedToFullscreenSincePipExit = true
+        isActivityStopped = false
+    }
+
     fun evaluateOnPipModeChanged(
         nowInPip: Boolean,
         isChangingConfigurations: Boolean,

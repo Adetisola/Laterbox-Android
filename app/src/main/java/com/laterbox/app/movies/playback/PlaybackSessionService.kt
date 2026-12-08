@@ -89,6 +89,11 @@ object LaterboxPlaybackBridge {
     private const val TAG = "LaterboxPlaybackBridge"
     private val lock = Any()
     private val releasedPlayers: MutableSet<Player> = Collections.newSetFromMap(IdentityHashMap())
+    private val sessionGenerationCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+    @Volatile
+    var activeSessionGeneration: Long = 0L
+        private set
 
     @Volatile
     var activePlayer: Player? = null
@@ -130,6 +135,76 @@ object LaterboxPlaybackBridge {
         synchronized(lock) {
             isInPictureInPicture = inPip
         }
+    }
+
+    /**
+     * Claims single-owner playback leadership for [target] and returns a monotonic generation token.
+     * Any stale lifecycle callback carrying an older generation token is ignored.
+     */
+    fun beginPlaybackSession(target: PlaybackSessionTarget): Long {
+        synchronized(lock) {
+            val gen = sessionGenerationCounter.incrementAndGet()
+            activeSessionGeneration = gen
+            activeTarget = target
+            activeEpisodeKey = target.episodeKey
+            isRetainedForMiniPlayer = false
+            return gen
+        }
+    }
+
+    /**
+     * Replaces the currently playing media in-place on the single shared player owner
+     * (e.g., Title A in PiP -> Title B tapped from the app) without spawning a second ExoPlayer
+     * or tearing down the active MediaSession prematurely.
+     */
+    fun prepareMediaReplacement(newTarget: PlaybackSessionTarget): Long {
+        persistCurrentProgress()
+        val playerToReset: Player?
+        val gen: Long
+        synchronized(lock) {
+            gen = sessionGenerationCounter.incrementAndGet()
+            activeSessionGeneration = gen
+            playerToReset = sharedVideoPlayer?.takeIf { !releasedPlayers.contains(it) }
+                ?: activePlayer?.takeIf { !releasedPlayers.contains(it) }
+            activePreparedKey = null
+            cachedUiStateTargetKey = null
+            cachedUiStateValue = null
+            activeTarget = newTarget
+            activeEpisodeKey = newTarget.episodeKey
+            activeTitle = null
+            activeSubtitle = null
+            activeArtworkUrl = null
+            progressSaver = null
+            isRetainedForMiniPlayer = false
+            isInPictureInPicture = false
+            hasPipBlockingModal = false
+            isPlayerLocked = false
+            _miniPlayerState.value = null
+        }
+        if (playerToReset != null) {
+            runCatching {
+                playerToReset.stop()
+                playerToReset.clearMediaItems()
+            }.onFailure { err ->
+                Log.w(TAG, "Failed resetting shared player during media replacement: ${err.message}")
+            }
+        }
+        return gen
+    }
+
+    /**
+     * Stops and detaches playback only if [expectedGeneration] still matches the active session
+     * owner. Prevents stale PiP dismissal or Activity onDestroy callbacks from killing replacement media.
+     */
+    fun stopAndDetachIfGenerationMatches(context: Context, expectedGeneration: Long): Boolean {
+        synchronized(lock) {
+            if (expectedGeneration != activeSessionGeneration) {
+                Log.d(TAG, "Ignoring stale stopAndDetach for generation $expectedGeneration (active=$activeSessionGeneration)")
+                return false
+            }
+        }
+        stopAndDetach(context)
+        return true
     }
 
     @Volatile
