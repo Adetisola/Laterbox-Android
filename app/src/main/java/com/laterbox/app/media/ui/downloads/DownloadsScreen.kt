@@ -96,7 +96,8 @@ fun DownloadsScreen(
     onSubtitleStyleChange: (com.laterbox.app.data.preferences.SubtitleStyleConfig) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     scrollToTopSignal: Flow<Unit> = emptyFlow(),
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    topChromePadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -109,6 +110,7 @@ fun DownloadsScreen(
         onOpenLinkDetail = onOpenLinkDetail,
         onMenuClick = onMenuClick,
         showHeader = showHeader,
+        topChromePadding = topChromePadding,
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onCategorySelected = viewModel::onCategorySelected,
         onTabSelected = viewModel::onTabSelected,
@@ -270,6 +272,7 @@ internal fun DownloadsScreenContent(
     listState: LazyListState = rememberLazyListState(),
     scrollToTopSignal: Flow<Unit> = emptyFlow(),
     showHeader: Boolean = true,
+    topChromePadding: androidx.compose.ui.unit.Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -417,7 +420,11 @@ internal fun DownloadsScreenContent(
             .fillMaxSize()
             .background(colors.backgroundPrimary)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = if (showHeader) 0.dp else topChromePadding)
+        ) {
             val summaryLine = buildString {
                 if (activeQueueCount > 0) {
                     append("$activeQueueCount active · ")
@@ -429,7 +436,8 @@ internal fun DownloadsScreenContent(
             }
             if (showHeader) {
                 com.laterbox.app.ui.components.LaterboxBrandedTopBar(
-                    translucent = true
+                    translucent = true,
+                    hazeState = null
                 ) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -758,8 +766,9 @@ internal fun DownloadsScreenContent(
                             }
                         }
 
+                        val uniqueQueueTasks = uiState.queueTasks.distinctBy { it.id }
                         items(
-                            items = uiState.queueTasks,
+                            items = uniqueQueueTasks,
                             key = { "q_${it.id}" },
                             contentType = { "queue_task" }
                         ) { task ->
@@ -874,11 +883,13 @@ internal fun DownloadsScreenContent(
                     }
 
                     // 4. Library Asset & Series Group Cards
-                    val effectiveEntries = if (uiState.libraryEntries.isNotEmpty() || uiState.assets.isEmpty()) {
-                        uiState.libraryEntries
-                    } else {
-                        DownloadedSeriesGrouper.group(uiState.assets)
-                    }
+                    val effectiveEntries = (
+                        if (uiState.libraryEntries.isNotEmpty() || uiState.assets.isEmpty()) {
+                            uiState.libraryEntries
+                        } else {
+                            DownloadedSeriesGrouper.group(uiState.assets)
+                        }
+                    ).distinctBy { it.entryKey }
                     if (effectiveEntries.isEmpty()) {
                         item(key = "empty_filter_state", contentType = "empty_state") {
                             EmptyStateView(

@@ -181,7 +181,9 @@ fun InboxScreen(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     LifecycleResumeEffect(Unit) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clipboard = runCatching {
+            context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        }.getOrNull()
         onCheckClipboard(clipboard)
         onPauseOrDispose {}
     }
@@ -772,7 +774,7 @@ fun InboxScreen(
 
                     else -> {
                         val groupedLinks = remember(uiState.links) {
-                            DateGrouper.groupLinks(uiState.links)
+                            DateGrouper.groupLinks(uiState.links.distinctBy { it.id })
                         }
 
                         val density = LocalDensity.current

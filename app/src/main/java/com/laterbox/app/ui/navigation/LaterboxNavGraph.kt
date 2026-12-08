@@ -715,6 +715,9 @@ fun LaterboxApp(
                         )
                     }
 
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.laterbox.app.ui.components.LocalLaterboxHazeState provides null
+                    ) {
                     NavHost(
                         navController = navController,
                         startDestination = LaterboxDestination.Home.route,
@@ -1443,54 +1446,24 @@ fun LaterboxApp(
 
                         // First-class Downloads destination shared by Watch and Inbox contextual shortcuts
                         composable(LaterboxDestination.Downloads.route) {
-                            Column(
+                            val downloadsTopBarHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+                            val downloadsDensity = LocalDensity.current
+                            var downloadsTopBarHeightPx by remember { mutableIntStateOf(0) }
+                            val downloadsTopBarHeightDp = if (downloadsTopBarHeightPx > 0) {
+                                with(downloadsDensity) { downloadsTopBarHeightPx.toDp() }
+                            } else {
+                                60.dp
+                            }
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(colors.backgroundPrimary)
                             ) {
-                                com.laterbox.app.ui.components.LaterboxBrandedTopBar(
-                                    translucent = true,
-                                    actions = {
-                                        com.laterbox.app.ui.components.LaterboxIconButton(
-                                            iconRes = LaterboxIcons.Search,
-                                            contentDescription = "Search movies and TV",
-                                            onClick = {
-                                                navController.navigate(
-                                                    LaterboxDestination.MoviesCatalogue.createRoute(
-                                                        focusSearch = true
-                                                    )
-                                                )
-                                            },
-                                            modifier = Modifier.testTag("downloads_search_button")
-                                        )
-                                        com.laterbox.app.ui.components.LaterboxIconButton(
-                                            iconRes = LaterboxIcons.Bell,
-                                            contentDescription = if (homeUiState.unreadNotificationCount > 0) {
-                                                "Notifications, ${homeUiState.unreadNotificationCount} unread"
-                                            } else {
-                                                "Notifications"
-                                            },
-                                            onClick = {
-                                                navController.navigate(LaterboxDestination.NotificationHistory.route)
-                                            },
-                                            badge = if (homeUiState.unreadNotificationCount > 0) {
-                                                {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .padding(4.dp)
-                                                            .size(8.dp)
-                                                            .clip(CircleShape)
-                                                            .background(colors.accentPrimary)
-                                                    )
-                                                }
-                                            } else {
-                                                null
-                                            },
-                                            modifier = Modifier.testTag("top_bar_notifications_button")
-                                        )
-                                    }
-                                )
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .laterboxBackdropSource(downloadsTopBarHazeState)
+                                ) {
                                     com.laterbox.app.media.ui.downloads.DownloadsScreen(
                                         viewModel = downloadsViewModel,
                                         onSettingsClick = { navController.navigate(LaterboxDestination.Settings.route) },
@@ -1543,10 +1516,57 @@ fun LaterboxApp(
                                         },
                                         onSubtitleStyleChange = settingsViewModel::setSubtitleStyleConfig,
                                         listState = downloadsListState,
-                                        scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Downloads.route),
-                                        showHeader = false
+                                        scrollToTopSignal = scrollToTopByRoute[LaterboxDestination.Downloads.route] ?: kotlinx.coroutines.flow.emptyFlow(),
+                                        showHeader = false,
+                                        topChromePadding = downloadsTopBarHeightDp
                                     )
                                 }
+                                com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+                                    translucent = true,
+                                    hazeState = downloadsTopBarHazeState,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .onSizeChanged { downloadsTopBarHeightPx = it.height },
+                                    actions = {
+                                        com.laterbox.app.ui.components.LaterboxIconButton(
+                                            iconRes = LaterboxIcons.Search,
+                                            contentDescription = "Search movies and TV",
+                                            onClick = {
+                                                navController.navigate(
+                                                    LaterboxDestination.MoviesCatalogue.createRoute(
+                                                        focusSearch = true
+                                                    )
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("downloads_search_button")
+                                        )
+                                        com.laterbox.app.ui.components.LaterboxIconButton(
+                                            iconRes = LaterboxIcons.Bell,
+                                            contentDescription = if (homeUiState.unreadNotificationCount > 0) {
+                                                "Notifications, ${homeUiState.unreadNotificationCount} unread"
+                                            } else {
+                                                "Notifications"
+                                            },
+                                            onClick = {
+                                                navController.navigate(LaterboxDestination.NotificationHistory.route)
+                                            },
+                                            badge = if (homeUiState.unreadNotificationCount > 0) {
+                                                {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(4.dp)
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(colors.accentPrimary)
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            modifier = Modifier.testTag("top_bar_notifications_button")
+                                        )
+                                    }
+                                )
                             }
                         }
 
@@ -2596,6 +2616,7 @@ fun LaterboxApp(
                                 onMenuClick = openMenuHandler
                             )
                         }
+                    }
                     }
 
                     // Persistent Bottom Chrome: Multi-Surface Floating Notice + In-App Mini-Player + Docked 4-Tab Navigation Bar

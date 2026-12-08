@@ -111,7 +111,7 @@ fun LaterboxPrimaryTopBar(
     showAssistant: Boolean = true,
     modifier: Modifier = Modifier,
     translucent: Boolean = true,
-    hazeState: dev.chrisbanes.haze.HazeState? = LocalLaterboxHazeState.current,
+    hazeState: dev.chrisbanes.haze.HazeState? = null,
     extraLeadingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
@@ -258,7 +258,7 @@ fun LaterboxPrimaryTopBar(
 fun LaterboxBrandedTopBar(
     modifier: Modifier = Modifier,
     translucent: Boolean = true,
-    hazeState: dev.chrisbanes.haze.HazeState? = LocalLaterboxHazeState.current,
+    hazeState: dev.chrisbanes.haze.HazeState? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
