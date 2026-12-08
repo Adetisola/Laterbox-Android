@@ -1,0 +1,699 @@
+package com.laterbox.app.ui.profile
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
+import com.laterbox.app.auth.AccountSessionState
+import com.laterbox.app.ui.components.LaterboxBrandedTopBar
+import com.laterbox.app.ui.components.LaterboxIconButton
+import com.laterbox.app.ui.components.LaterboxIcons
+import com.laterbox.app.ui.theme.LaterboxTheme
+import com.laterbox.app.ui.theme.LocalLaterboxBottomChromePadding
+import java.util.Calendar
+
+@Composable
+fun ProfileScreen(
+    uiState: ProfileUiState,
+    accountState: AccountSessionState,
+    unreadNotificationsCount: Int,
+    onNotificationsClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    onCreateAccountClick: () -> Unit,
+    onSignInClick: () -> Unit,
+    onSignOutClick: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenHistoryEntry: (ProfileHistoryEntry) -> Unit,
+    onOpenLikedTitles: () -> Unit,
+    onOpenWatchlist: () -> Unit,
+    onOpenCollections: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onOpenTermsOfService: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    val bottomChromePadding = LocalLaterboxBottomChromePadding.current
+    val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundPrimary)
+            .testTag("profile_screen")
+    ) {
+        LaterboxBrandedTopBar(
+            translucent = true,
+            actions = {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Bell,
+                    contentDescription = if (unreadNotificationsCount > 0) {
+                        "Notifications, $unreadNotificationsCount unread"
+                    } else {
+                        "Notifications"
+                    },
+                    onClick = onNotificationsClick,
+                    badge = if (unreadNotificationsCount > 0) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accentPrimary)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.testTag("profile_notifications_button")
+                )
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Settings,
+                    contentDescription = "Settings",
+                    onClick = onSettingsClick,
+                    modifier = Modifier.testTag("profile_settings_button")
+                )
+            }
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .weight(1f),
+            contentPadding = PaddingValues(
+                top = spacing.md,
+                bottom = bottomChromePadding + spacing.xl
+            ),
+            verticalArrangement = Arrangement.spacedBy(spacing.lg)
+        ) {
+            item(key = "profile_account_overview") {
+                ProfileAccountOverviewSection(
+                    accountState = accountState,
+                    onCreateAccountClick = onCreateAccountClick,
+                    onSignInClick = onSignInClick,
+                    onSignOutClick = onSignOutClick,
+                    modifier = Modifier.padding(horizontal = spacing.base)
+                )
+            }
+
+            item(key = "profile_history_section") {
+                ProfileHistorySection(
+                    entries = uiState.recentHistory,
+                    onOpenAll = onOpenHistory,
+                    onEntryClick = onOpenHistoryEntry
+                )
+            }
+
+            item(key = "profile_library_section") {
+                ProfileLibrarySection(
+                    likedCount = uiState.likedTitles.size,
+                    likedPreviewUrl = uiState.likedTitles.firstOrNull()?.posterUrl
+                        ?: uiState.likedTitles.firstOrNull()?.backdropUrl,
+                    watchlistCount = uiState.watchlist.size,
+                    watchlistPreviewUrl = uiState.watchlist.firstOrNull()?.posterUrl
+                        ?: uiState.watchlist.firstOrNull()?.backdropUrl,
+                    collectionsCount = uiState.collections.size,
+                    onOpenLikedTitles = onOpenLikedTitles,
+                    onOpenWatchlist = onOpenWatchlist,
+                    onOpenCollections = onOpenCollections,
+                    modifier = Modifier.padding(horizontal = spacing.base)
+                )
+            }
+
+            item(key = "profile_legal_footer") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.base, vertical = spacing.sm)
+                        .testTag("profile_legal_footer"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(
+                        thickness = spacing.hairline,
+                        color = colors.borderSubtle
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Privacy Policy",
+                            style = typography.metaText.copy(fontWeight = FontWeight.Medium),
+                            color = colors.textSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button, onClick = onOpenPrivacyPolicy)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("profile_privacy_policy_link")
+                        )
+                        Text(
+                            text = "·",
+                            style = typography.metaText,
+                            color = colors.textTertiary
+                        )
+                        Text(
+                            text = "Terms of Service",
+                            style = typography.metaText.copy(fontWeight = FontWeight.Medium),
+                            color = colors.textSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button, onClick = onOpenTermsOfService)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("profile_terms_of_service_link")
+                        )
+                    }
+                    Text(
+                        text = "© $currentYear Laterbox",
+                        style = typography.caption,
+                        color = colors.textTertiary,
+                        modifier = Modifier.testTag("profile_copyright_text")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileAccountOverviewSection(
+    accountState: AccountSessionState,
+    onCreateAccountClick: () -> Unit,
+    onSignInClick: () -> Unit,
+    onSignOutClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("profile_account_overview"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceSecondary)
+                    .border(1.dp, colors.borderSubtle, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (accountState.isSignedIn && !accountState.photoUrl.isNullOrBlank()) {
+                    SubcomposeAsyncImage(
+                        model = accountState.photoUrl,
+                        contentDescription = "Profile photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape),
+                        error = {
+                            ProfileAvatarFallback(accountState = accountState)
+                        }
+                    )
+                } else {
+                    ProfileAvatarFallback(accountState = accountState)
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (accountState.isSignedIn) {
+                    val primaryName = accountState.displayName.ifBlank {
+                        accountState.email.substringBefore('@').ifBlank { "Laterbox Account" }
+                    }
+                    Text(
+                        text = primaryName,
+                        style = typography.titleLarge.copy(fontSize = 20.sp),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (accountState.email.isNotBlank()) {
+                        Text(
+                            text = accountState.email,
+                            style = typography.metaText,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Guest profile",
+                        style = typography.titleLarge.copy(fontSize = 20.sp),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Sign in to sync your watchlist, history, and collections.",
+                        style = typography.metaText,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (accountState.isSignedIn) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                    text = "Sign Out",
+                    onClick = onSignOutClick,
+                    modifier = Modifier.testTag("profile_sign_out_button")
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                    text = "Create Account",
+                    onClick = onCreateAccountClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("profile_create_account_button")
+                )
+                com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                    text = "Sign In",
+                    onClick = onSignInClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("profile_sign_in_button")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileAvatarFallback(accountState: AccountSessionState) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val initial = accountState.displayName.firstOrNull()?.uppercaseChar()
+        ?: accountState.email.firstOrNull()?.uppercaseChar()
+    if (accountState.isSignedIn && initial != null) {
+        Text(
+            text = initial.toString(),
+            style = typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
+            color = colors.accentPrimary
+        )
+    } else {
+        Icon(
+            painter = painterResource(id = LaterboxIcons.User),
+            contentDescription = null,
+            modifier = Modifier.size(28.dp),
+            tint = colors.textSecondary
+        )
+    }
+}
+
+@Composable
+private fun ProfileHistorySection(
+    entries: List<ProfileHistoryEntry>,
+    onOpenAll: () -> Unit,
+    onEntryClick: (ProfileHistoryEntry) -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("profile_history_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.base),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "History",
+                style = typography.titleLarge.copy(fontSize = 18.sp),
+                color = colors.textPrimary
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colors.surfaceSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button, onClick = onOpenAll)
+                    .testTag("profile_history_view_all_button")
+            ) {
+                Text(
+                    text = "View All",
+                    style = typography.uiLabel.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                    color = colors.textPrimary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        if (entries.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.surfaceSecondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.base)
+            ) {
+                Text(
+                    text = "Titles you watch will appear here.",
+                    style = typography.bodySecondary,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)
+                )
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = spacing.base),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(entries, key = { it.key }) { entry ->
+                    ProfileHistoryCarouselCard(
+                        entry = entry,
+                        onClick = { onEntryClick(entry) }
+                    )
+                }
+                item(key = "profile_history_trailing_view_all") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.surfaceSecondary,
+                        modifier = Modifier
+                            .width(116.dp)
+                            .height(100.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClick = onOpenAll)
+                            .testTag("profile_history_trailing_view_all")
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                painter = painterResource(id = LaterboxIcons.ChevronRight),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = colors.accentPrimary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "View All",
+                                style = typography.uiLabel.copy(fontSize = 12.sp),
+                                color = colors.textPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileHistoryCarouselCard(
+    entry: ProfileHistoryEntry,
+    onClick: () -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+
+    Column(
+        modifier = Modifier
+            .width(178.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag("profile_history_card_${entry.key}"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(100.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.surfaceSecondary)
+        ) {
+            if (!entry.artworkUrl.isNullOrBlank()) {
+                SubcomposeAsyncImage(
+                    model = entry.artworkUrl,
+                    contentDescription = entry.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    painter = painterResource(id = LaterboxIcons.Movies),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .align(Alignment.Center),
+                    tint = colors.textTertiary
+                )
+            }
+
+            if (!entry.episodeBadge.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = entry.episodeBadge,
+                        style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                }
+            }
+
+            if (entry.progressFraction > 0.02f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.Black.copy(alpha = 0.35f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(entry.progressFraction)
+                            .height(3.dp)
+                            .background(colors.accentPrimary)
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = entry.title,
+            style = typography.uiMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ProfileLibrarySection(
+    likedCount: Int,
+    likedPreviewUrl: String?,
+    watchlistCount: Int,
+    watchlistPreviewUrl: String?,
+    collectionsCount: Int,
+    onOpenLikedTitles: () -> Unit,
+    onOpenWatchlist: () -> Unit,
+    onOpenCollections: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("profile_library_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Library",
+            style = typography.titleLarge.copy(fontSize = 18.sp),
+            color = colors.textPrimary
+        )
+
+        ProfileLibraryRow(
+            title = "Liked titles",
+            countLabel = if (likedCount == 0) "No liked titles yet" else "$likedCount title${if (likedCount == 1) "" else "s"}",
+            previewUrl = likedPreviewUrl,
+            fallbackIconRes = LaterboxIcons.ThumbsUp,
+            testTag = "profile_library_liked_row",
+            onClick = onOpenLikedTitles
+        )
+        ProfileLibraryRow(
+            title = "Watchlist",
+            countLabel = if (watchlistCount == 0) "No saved titles yet" else "$watchlistCount title${if (watchlistCount == 1) "" else "s"}",
+            previewUrl = watchlistPreviewUrl,
+            fallbackIconRes = LaterboxIcons.Bookmark,
+            testTag = "profile_library_watchlist_row",
+            onClick = onOpenWatchlist
+        )
+        ProfileLibraryRow(
+            title = "Collections",
+            countLabel = if (collectionsCount == 0) "No collections yet" else "$collectionsCount collection${if (collectionsCount == 1) "" else "s"}",
+            previewUrl = null,
+            fallbackIconRes = LaterboxIcons.Folder,
+            testTag = "profile_library_collections_row",
+            onClick = onOpenCollections
+        )
+    }
+}
+
+@Composable
+private fun ProfileLibraryRow(
+    title: String,
+    countLabel: String,
+    previewUrl: String?,
+    @DrawableRes fallbackIconRes: Int,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfacePrimary)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(68.dp)
+                .aspectRatio(16f / 10f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.surfaceSecondary),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!previewUrl.isNullOrBlank()) {
+                SubcomposeAsyncImage(
+                    model = previewUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    error = {
+                        Icon(
+                            painter = painterResource(id = fallbackIconRes),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = colors.accentPrimary
+                        )
+                    }
+                )
+            } else {
+                Icon(
+                    painter = painterResource(id = fallbackIconRes),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.accentPrimary
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = typography.uiMedium.copy(fontSize = 15.sp),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = countLabel,
+                style = typography.metaText,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Icon(
+            painter = painterResource(id = LaterboxIcons.ChevronRight),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = colors.textTertiary
+        )
+    }
+}

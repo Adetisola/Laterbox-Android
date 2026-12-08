@@ -23,13 +23,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -121,8 +129,11 @@ fun LaterboxIconButton(
 }
 
 /**
- * High-emphasis primary action button using Laterbox editorial accent,
- * 48dp minimum touch height, and 12dp corner radius.
+ * Paper Primary tactile CTA button aligned with the Laterbox website's `.btn-paper-primary`:
+ * - Warm 3-stop accent gradient with subtle top-to-bottom tonal depth.
+ * - Squircle 12dp corners, fine rim border, upper specular highlight, lower inset depth shadow.
+ * - Soft accent-tinted outer shadow/glow and spring-rebound press compression (0.955x).
+ * - Preserves 48dp minimum touch target, reduced-motion compliance, loading and disabled states.
  */
 @Composable
 fun LaterboxPrimaryButton(
@@ -137,20 +148,115 @@ fun LaterboxPrimaryButton(
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+    val reducedMotion = rememberReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isInteractive = enabled && !isLoading
 
-    val primaryColor = if (isDestructive) colors.statusDanger else colors.accentPrimary
-    val containerColor = if (enabled && !isLoading) primaryColor else primaryColor.copy(alpha = 0.45f)
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && isInteractive && !reducedMotion) {
+            LaterboxMotion.pressScale
+        } else {
+            1f
+        },
+        animationSpec = if (isPressed) {
+            LaterboxMotion.tweenSpec(
+                durationMillis = 95,
+                easing = LaterboxMotion.decelerateEasing,
+                reducedMotion = reducedMotion
+            )
+        } else {
+            LaterboxMotion.reboundSpringSpec(reducedMotion = reducedMotion)
+        },
+        label = "paper_primary_scale"
+    )
+    val rimOverlayAlpha by animateFloatAsState(
+        targetValue = if (isPressed && isInteractive) 1f else 0f,
+        animationSpec = LaterboxMotion.tweenSpec(
+            durationMillis = 120,
+            reducedMotion = reducedMotion
+        ),
+        label = "paper_primary_rim"
+    )
+
+    val baseAccent = if (isDestructive) colors.statusDanger else colors.accentPrimary
+    val bottomAccent = if (isDestructive) {
+        lerp(colors.statusDanger, Color.Black, 0.10f)
+    } else {
+        colors.accentHover
+    }
+    val topAccent = lerp(baseAccent, Color.White, 0.08f)
+    val rimBorderColor = lerp(bottomAccent, Color.Black, 0.15f)
     val contentColor = colors.onAccentPrimary
+
+    val shape = LaterboxShapeTokens.Button
+    val gradientBrush = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.0f to if (isInteractive) topAccent else topAccent.copy(alpha = 0.45f),
+            0.55f to if (isInteractive) baseAccent else baseAccent.copy(alpha = 0.45f),
+            1.0f to if (isInteractive) bottomAccent else bottomAccent.copy(alpha = 0.45f)
+        )
+    )
+    val pressRimOverlay = Brush.verticalGradient(
+        colorStops = arrayOf(
+            0.0f to Color.White.copy(alpha = if (colors.isDark) 0.20f else 0.24f),
+            0.55f to Color.White.copy(alpha = 0.02f),
+            1.0f to Color.Transparent
+        )
+    )
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (isInteractive) {
+                    Modifier.shadow(
+                        elevation = if (isPressed) 3.dp else 8.dp,
+                        shape = shape,
+                        ambientColor = baseAccent.copy(alpha = 0.42f),
+                        spotColor = baseAccent.copy(alpha = 0.52f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .heightIn(min = spacing.minTouchTarget)
-            .clip(LaterboxShapeTokens.Button)
-            .background(containerColor)
+            .clip(shape)
+            .background(gradientBrush)
+            .border(
+                width = 1.dp,
+                color = if (isInteractive) rimBorderColor else rimBorderColor.copy(alpha = 0.35f),
+                shape = shape
+            )
+            .drawWithContent {
+                drawContent()
+                if (isInteractive) {
+                    val strokePx = 1.dp.toPx()
+                    val insetX = 10.dp.toPx().coerceAtMost(size.width / 4f)
+                    drawLine(
+                        color = colors.specularCta,
+                        start = Offset(insetX, strokePx * 1.1f),
+                        end = Offset(size.width - insetX, strokePx * 1.1f),
+                        strokeWidth = strokePx
+                    )
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.16f),
+                        start = Offset(insetX, size.height - strokePx * 1.1f),
+                        end = Offset(size.width - insetX, size.height - strokePx * 1.1f),
+                        strokeWidth = strokePx
+                    )
+                    if (rimOverlayAlpha > 0.01f) {
+                        drawRect(brush = pressRimOverlay, alpha = rimOverlayAlpha)
+                    }
+                }
+            }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(),
-                enabled = enabled && !isLoading,
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White),
+                enabled = isInteractive,
                 role = Role.Button,
                 onClick = onClick
             )
@@ -188,7 +294,9 @@ fun LaterboxPrimaryButton(
 }
 
 /**
- * Outlined secondary button with tactile border and minimum 48dp touch bounds.
+ * Paper Secondary tactile button aligned with the Laterbox website's `.btn-paper-secondary`:
+ * - Subtle vertical gradient from elevated to primary surface.
+ * - Gentle top specular highlight, refined border, soft layered shadow, and spring rebound.
  */
 @Composable
 fun LaterboxSecondaryButton(
@@ -201,19 +309,102 @@ fun LaterboxSecondaryButton(
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+    val reducedMotion = rememberReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled && !reducedMotion) {
+            LaterboxMotion.pressScale
+        } else {
+            1f
+        },
+        animationSpec = if (isPressed) {
+            LaterboxMotion.tweenSpec(
+                durationMillis = 95,
+                easing = LaterboxMotion.decelerateEasing,
+                reducedMotion = reducedMotion
+            )
+        } else {
+            LaterboxMotion.reboundSpringSpec(reducedMotion = reducedMotion)
+        },
+        label = "paper_secondary_scale"
+    )
+    val rimOverlayAlpha by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 1f else 0f,
+        animationSpec = LaterboxMotion.tweenSpec(
+            durationMillis = 120,
+            reducedMotion = reducedMotion
+        ),
+        label = "paper_secondary_rim"
+    )
 
     val textColor = if (enabled) colors.textPrimary else colors.textTertiary
-    val borderColor = if (enabled) colors.borderSubtle else colors.borderSubtle.copy(alpha = 0.4f)
-    val bgColor = colors.surfaceSecondary
+    val borderColor = when {
+        !enabled -> colors.borderSubtle.copy(alpha = 0.4f)
+        isPressed -> lerp(colors.borderStrong, colors.accentPrimary, 0.38f)
+        else -> colors.borderSubtle
+    }
+    val shape = LaterboxShapeTokens.Button
+    val bgBrush = Brush.verticalGradient(
+        colors = listOf(colors.surfaceElevated, colors.surfacePrimary)
+    )
+    val pressRimOverlay = if (colors.isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0x21FFF8F0),
+                colors.accentPrimary.copy(alpha = 0.08f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                colors.accentPrimary.copy(alpha = 0.06f),
+                colors.accentContainer.copy(alpha = 0.55f)
+            )
+        )
+    }
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (enabled) {
+                    Modifier.shadow(
+                        elevation = if (isPressed) 1.dp else 3.dp,
+                        shape = shape,
+                        ambientColor = Color.Black.copy(alpha = if (colors.isDark) 0.35f else 0.10f),
+                        spotColor = Color.Black.copy(alpha = if (colors.isDark) 0.45f else 0.14f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .heightIn(min = spacing.minTouchTarget)
-            .clip(LaterboxShapeTokens.Button)
-            .background(bgColor)
-            .border(BorderStroke(spacing.hairline, borderColor), LaterboxShapeTokens.Button)
+            .clip(shape)
+            .background(bgBrush)
+            .border(BorderStroke(1.dp, borderColor), shape)
+            .drawWithContent {
+                drawContent()
+                if (enabled) {
+                    val strokePx = 1.dp.toPx()
+                    val insetX = 10.dp.toPx().coerceAtMost(size.width / 4f)
+                    drawLine(
+                        color = colors.specularTop,
+                        start = Offset(insetX, strokePx * 1.1f),
+                        end = Offset(size.width - insetX, strokePx * 1.1f),
+                        strokeWidth = strokePx
+                    )
+                    if (rimOverlayAlpha > 0.01f) {
+                        drawRect(brush = pressRimOverlay, alpha = rimOverlayAlpha)
+                    }
+                }
+            }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = ripple(),
                 enabled = enabled,
                 role = Role.Button,
@@ -245,7 +436,7 @@ fun LaterboxSecondaryButton(
 }
 
 /**
- * Text button for low-emphasis actions with 48dp touch bounds.
+ * Paper Quiet text button for low-emphasis actions with 48dp touch bounds and subtle press feedback.
  */
 @Composable
 fun LaterboxTextButton(
@@ -258,6 +449,15 @@ fun LaterboxTextButton(
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+    val reducedMotion = rememberReducedMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled && !reducedMotion) 0.96f else 1f,
+        animationSpec = LaterboxMotion.reboundSpringSpec(reducedMotion = reducedMotion),
+        label = "paper_quiet_scale"
+    )
 
     val effectiveColor = when {
         !enabled -> colors.textTertiary
@@ -267,10 +467,14 @@ fun LaterboxTextButton(
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .sizeIn(minWidth = spacing.minTouchTarget, minHeight = spacing.minTouchTarget)
-            .clip(LaterboxShapeTokens.Button)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = ripple(),
                 enabled = enabled,
                 role = Role.Button,
@@ -285,6 +489,22 @@ fun LaterboxTextButton(
             color = effectiveColor
         )
     }
+}
+
+/**
+ * Subtle 1dp top specular hairline inspired by the Laterbox website's `.surface-folio` / `.surface-elevated`
+ * cards for elevated cards and modal sheets without adding heavy chrome.
+ */
+fun Modifier.laterboxPaperTopSpecularRim(specularColor: Color): Modifier = this.drawWithContent {
+    drawContent()
+    val strokePx = 1.dp.toPx()
+    val insetX = 12.dp.toPx().coerceAtMost(size.width / 4f)
+    drawLine(
+        color = specularColor,
+        start = Offset(insetX, strokePx),
+        end = Offset(size.width - insetX, strokePx),
+        strokeWidth = strokePx
+    )
 }
 
 /**

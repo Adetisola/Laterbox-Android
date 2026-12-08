@@ -106,7 +106,7 @@ class CollectionsWorkspaceAndAssistantTest {
                             )
                         }
                         LaterboxDockedBottomBar(
-                            currentDestination = DockedNavDestination.COLLECTIONS,
+                            currentDestination = DockedNavDestination.PROFILE,
                             onDestinationSelected = {}
                         )
                     }

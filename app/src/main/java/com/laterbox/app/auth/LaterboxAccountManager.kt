@@ -25,6 +25,8 @@ data class AccountSessionState(
     val isSignedIn: Boolean = false,
     val uid: String = "",
     val email: String = "",
+    val displayName: String = "",
+    val photoUrl: String? = null,
     val isLoading: Boolean = false,
     val lastSyncAtMs: Long = 0L,
     val statusMessage: String? = null,
@@ -37,7 +39,9 @@ data class AccountSessionState(
 data class FirebaseAccountUser(
     val uid: String,
     val email: String,
-    val isAnonymous: Boolean
+    val isAnonymous: Boolean,
+    val displayName: String = "",
+    val photoUrl: String? = null
 )
 
 /**
@@ -59,13 +63,18 @@ class DefaultFirebaseAccountGateway : FirebaseAccountGateway {
 
     private fun auth(): FirebaseAuth? = runCatching { FirebaseAuth.getInstance() }.getOrNull()
 
+    private fun com.google.firebase.auth.FirebaseUser.toAccountUser(): FirebaseAccountUser =
+        FirebaseAccountUser(
+            uid = uid,
+            email = email.orEmpty(),
+            isAnonymous = isAnonymous,
+            displayName = displayName.orEmpty(),
+            photoUrl = photoUrl?.toString()?.takeIf { it.isNotBlank() }
+        )
+
     override fun currentUser(): FirebaseAccountUser? {
         val user = auth()?.currentUser ?: return null
-        return FirebaseAccountUser(
-            uid = user.uid,
-            email = user.email.orEmpty(),
-            isAnonymous = user.isAnonymous
-        )
+        return user.toAccountUser()
     }
 
     override suspend fun currentAnonymousToken(forceRefresh: Boolean): String? {
@@ -84,7 +93,7 @@ class DefaultFirebaseAccountGateway : FirebaseAccountGateway {
         val firebaseAuth = auth() ?: throw IllegalStateException("Firebase Auth unavailable")
         val result = awaitTask(firebaseAuth.signInWithEmailAndPassword(email.trim(), password))
         val user = result.user ?: throw IllegalStateException("Sign-in succeeded without user")
-        return FirebaseAccountUser(user.uid, user.email.orEmpty(), user.isAnonymous)
+        return user.toAccountUser()
     }
 
     override suspend fun createAccountOrLinkGuest(email: String, password: String): Pair<FirebaseAccountUser, String?> {
@@ -99,16 +108,16 @@ class DefaultFirebaseAccountGateway : FirebaseAccountGateway {
             if (linked.isSuccess) {
                 val user = linked.getOrThrow().user
                     ?: throw IllegalStateException("Account link succeeded without user")
-                return FirebaseAccountUser(user.uid, user.email.orEmpty(), user.isAnonymous) to guestToken
+                return user.toAccountUser() to guestToken
             }
             // Fall through to standard account creation if link fails (e.g. email already in use or unlinked)
             val created = awaitTask(firebaseAuth.createUserWithEmailAndPassword(cleanEmail, password))
             val user = created.user ?: throw IllegalStateException("Account creation succeeded without user")
-            return FirebaseAccountUser(user.uid, user.email.orEmpty(), user.isAnonymous) to guestToken
+            return user.toAccountUser() to guestToken
         }
         val created = awaitTask(firebaseAuth.createUserWithEmailAndPassword(cleanEmail, password))
         val user = created.user ?: throw IllegalStateException("Account creation succeeded without user")
-        return FirebaseAccountUser(user.uid, user.email.orEmpty(), user.isAnonymous) to null
+        return user.toAccountUser() to null
     }
 
     override suspend fun signInWithGoogleIdToken(idToken: String): FirebaseAccountUser {
@@ -116,7 +125,7 @@ class DefaultFirebaseAccountGateway : FirebaseAccountGateway {
         val cred = GoogleAuthProvider.getCredential(idToken, null)
         val result = awaitTask(firebaseAuth.signInWithCredential(cred))
         val user = result.user ?: throw IllegalStateException("Google sign-in succeeded without user")
-        return FirebaseAccountUser(user.uid, user.email.orEmpty(), user.isAnonymous)
+        return user.toAccountUser()
     }
 
     override suspend fun sendPasswordResetEmail(email: String) {
@@ -175,13 +184,27 @@ class LaterboxAccountManager(
         val liveUser = gateway.currentUser()?.takeIf { !it.isAnonymous }
         val uid = liveUser?.uid?.takeIf { it.isNotBlank() } ?: prefs.accountUid
         val email = liveUser?.email?.takeIf { it.isNotBlank() } ?: prefs.accountEmail
-        if (liveUser != null && liveUser.uid != prefs.accountUid) {
-            userPreferencesRepository.setSignedInAccount(liveUser.uid, liveUser.email)
+        val displayName = liveUser?.displayName?.takeIf { it.isNotBlank() } ?: prefs.accountDisplayName
+        val photoUrl = liveUser?.photoUrl?.takeIf { it.isNotBlank() } ?: prefs.accountPhotoUrl
+        if (liveUser != null && (
+                liveUser.uid != prefs.accountUid ||
+                    liveUser.displayName != prefs.accountDisplayName ||
+                    liveUser.photoUrl != prefs.accountPhotoUrl
+                )
+        ) {
+            userPreferencesRepository.setSignedInAccount(
+                uid = liveUser.uid,
+                email = liveUser.email,
+                displayName = displayName,
+                photoUrl = photoUrl
+            )
         }
         val next = AccountSessionState(
             isSignedIn = uid.isNotBlank(),
             uid = uid,
             email = email,
+            displayName = displayName,
+            photoUrl = photoUrl,
             isLoading = false,
             lastSyncAtMs = prefs.lastEiSyncAtMs
         )
@@ -239,13 +262,20 @@ class LaterboxAccountManager(
                         }
                     }
                 }
-                userPreferencesRepository.setSignedInAccount(signedUser.uid, signedUser.email.ifBlank { cleanEmail })
+                userPreferencesRepository.setSignedInAccount(
+                    uid = signedUser.uid,
+                    email = signedUser.email.ifBlank { cleanEmail },
+                    displayName = signedUser.displayName,
+                    photoUrl = signedUser.photoUrl
+                )
                 runCatching { onRequestSync() }
                 val updatedPrefs = userPreferencesRepository.userPreferencesFlow.first()
                 val next = AccountSessionState(
                     isSignedIn = true,
                     uid = signedUser.uid,
                     email = signedUser.email.ifBlank { cleanEmail },
+                    displayName = signedUser.displayName,
+                    photoUrl = signedUser.photoUrl,
                     isLoading = false,
                     lastSyncAtMs = updatedPrefs.lastEiSyncAtMs,
                     statusMessage = "Signed in and synced"
@@ -282,7 +312,12 @@ class LaterboxAccountManager(
                     database.intelligenceDao().clearAllCachedRecommendations()
                     database.intelligenceDao().clearAllSyncCheckpoints()
                 }
-                userPreferencesRepository.setSignedInAccount(user.uid, user.email.ifBlank { cleanEmail })
+                userPreferencesRepository.setSignedInAccount(
+                    uid = user.uid,
+                    email = user.email.ifBlank { cleanEmail },
+                    displayName = user.displayName,
+                    photoUrl = user.photoUrl
+                )
                 if (!guestToken.isNullOrBlank()) {
                     val installId = userPreferencesRepository.getOrCreateInstallId()
                     runCatching { eiClientProvider()?.linkGuest(guestToken, installId) }
@@ -293,6 +328,8 @@ class LaterboxAccountManager(
                     isSignedIn = true,
                     uid = user.uid,
                     email = user.email.ifBlank { cleanEmail },
+                    displayName = user.displayName,
+                    photoUrl = user.photoUrl,
                     isLoading = false,
                     lastSyncAtMs = updatedPrefs.lastEiSyncAtMs,
                     statusMessage = "Account created and synced"
@@ -327,13 +364,20 @@ class LaterboxAccountManager(
                         runCatching { eiClientProvider()?.linkGuest(guestToken, installId) }
                     }
                 }
-                userPreferencesRepository.setSignedInAccount(user.uid, user.email)
+                userPreferencesRepository.setSignedInAccount(
+                    uid = user.uid,
+                    email = user.email,
+                    displayName = user.displayName,
+                    photoUrl = user.photoUrl
+                )
                 runCatching { onRequestSync() }
                 val updatedPrefs = userPreferencesRepository.userPreferencesFlow.first()
                 val next = AccountSessionState(
                     isSignedIn = true,
                     uid = user.uid,
                     email = user.email,
+                    displayName = user.displayName,
+                    photoUrl = user.photoUrl,
                     isLoading = false,
                     lastSyncAtMs = updatedPrefs.lastEiSyncAtMs,
                     statusMessage = "Signed in and synced"

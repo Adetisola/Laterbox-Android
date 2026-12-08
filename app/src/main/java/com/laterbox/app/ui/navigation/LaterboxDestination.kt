@@ -5,6 +5,7 @@ import android.net.Uri
 sealed class LaterboxDestination(val route: String) {
     object Home : LaterboxDestination("home")
     object Inbox : LaterboxDestination("inbox")
+    object Profile : LaterboxDestination("profile")
     object Collections : LaterboxDestination("collections")
     object Downloads : LaterboxDestination("downloads")
     object DownloadedSeriesDetail : LaterboxDestination("downloads/series/{seriesKey}") {
@@ -43,6 +44,8 @@ sealed class LaterboxDestination(val route: String) {
     object Movies : LaterboxDestination("movies")
 
     object MoviesWatchlist : LaterboxDestination("movies/watchlist")
+
+    object MoviesLikedTitles : LaterboxDestination("movies/liked")
 
     object MoviesCatalogue : LaterboxDestination("movies/catalogue?kind={kind}&genre={genre}&query={query}&sort={sort}&country={country}&focusSearch={focusSearch}") {
         fun createRoute(

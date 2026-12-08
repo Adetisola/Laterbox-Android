@@ -57,6 +57,13 @@ object AppViewModelProvider {
         }
         initializer {
             val app = laterboxApplication()
+            com.laterbox.app.ui.profile.ProfileViewModel(
+                moviesRepository = app.container.moviesRepository,
+                collectionRepository = app.container.collectionRepository
+            )
+        }
+        initializer {
+            val app = laterboxApplication()
             CollectionDetailViewModel(
                 linkRepository = app.container.linkRepository,
                 moviesRepository = app.container.moviesRepository

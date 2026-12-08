@@ -213,8 +213,8 @@ fun LaterboxPrimaryTopBar(
 
             if (onSettingsClick != null) {
                 LaterboxIconButton(
-                    iconRes = LaterboxIcons.User,
-                    contentDescription = "Account and settings",
+                    iconRes = LaterboxIcons.Settings,
+                    contentDescription = "Settings",
                     onClick = onSettingsClick,
                     modifier = Modifier.testTag("top_bar_settings_button")
                 )
@@ -222,3 +222,89 @@ fun LaterboxPrimaryTopBar(
         }
     }
 }
+
+/**
+ * Branded top header for Watch, Downloads, and Profile:
+ * - Left: Laterbox logo mark + editorial wordmark.
+ * - Right: destination-specific actions (e.g. Search + Notifications for Watch/Downloads;
+ *   Notifications + gear Settings for Profile).
+ * - Optional translucent frosted surface matching the docked bottom bar chrome.
+ */
+@Composable
+fun LaterboxBrandedTopBar(
+    modifier: Modifier = Modifier,
+    translucent: Boolean = true,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    val bgColor = if (translucent) {
+        if (colors.isDark) {
+            colors.surfacePrimary.copy(alpha = 0.84f)
+        } else {
+            colors.surfacePrimary.copy(alpha = 0.86f)
+        }
+    } else {
+        colors.backgroundPrimary
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(bgColor)
+            .testTag("laterbox_branded_top_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.base, vertical = spacing.sm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                        .background(colors.accentPrimary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.material3.Icon(
+                        painter = androidx.compose.ui.res.painterResource(id = com.laterbox.app.R.drawable.ic_stat_laterbox),
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                        tint = colors.onAccentPrimary
+                    )
+                }
+                Text(
+                    text = "Laterbox",
+                    style = typography.editorialDisplay.copy(
+                        fontSize = 22.sp,
+                        lineHeight = 26.sp
+                    ),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.xxs),
+                content = actions
+            )
+        }
+        if (translucent) {
+            androidx.compose.material3.HorizontalDivider(
+                thickness = spacing.hairline,
+                color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.55f else 0.72f)
+            )
+        }
+    }
+}
+

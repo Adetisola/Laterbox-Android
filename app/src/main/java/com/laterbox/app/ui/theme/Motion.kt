@@ -37,6 +37,8 @@ object LaterboxMotion {
         return tween(durationMillis = effectiveDuration, easing = easing)
     }
 
+    const val pressScale: Float = 0.955f
+
     fun <T> springSpec(
         dampingRatio: Float = Spring.DampingRatioNoBouncy,
         stiffness: Float = Spring.StiffnessMediumLow,
@@ -46,6 +48,14 @@ object LaterboxMotion {
             spring(dampingRatio = dampingRatio, stiffness = Spring.StiffnessHigh)
         } else {
             spring(dampingRatio = dampingRatio, stiffness = stiffness)
+        }
+    }
+
+    fun <T> reboundSpringSpec(reducedMotion: Boolean = false): SpringSpec<T> {
+        return if (reducedMotion) {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
+        } else {
+            spring(dampingRatio = 0.62f, stiffness = 420f)
         }
     }
 }

@@ -229,8 +229,19 @@ class WatchContainerScreenTest {
                         }
                         LaterboxDockedBottomBar(
                             currentDestination = DockedNavDestination.WATCH,
-                            onDestinationSelected = {},
-                            downloadsBadgeCount = 1
+                            activeContextualAction = when (segment) {
+                                WatchTabSegment.DOWNLOADS -> com.laterbox.app.ui.components.DockedContextualAction.DOWNLOADS
+                                WatchTabSegment.WATCHLIST -> com.laterbox.app.ui.components.DockedContextualAction.WATCHLIST
+                                WatchTabSegment.DISCOVER -> null
+                            },
+                            onDestinationSelected = { segment = WatchTabSegment.DISCOVER },
+                            onContextualActionSelected = { action ->
+                                segment = when (action) {
+                                    com.laterbox.app.ui.components.DockedContextualAction.DOWNLOADS -> WatchTabSegment.DOWNLOADS
+                                    com.laterbox.app.ui.components.DockedContextualAction.WATCHLIST -> WatchTabSegment.WATCHLIST
+                                }
+                            },
+                            hasActiveDownloads = true
                         )
                     }
                 }
@@ -238,26 +249,27 @@ class WatchContainerScreenTest {
         }
 
         composeTestRule.onNodeWithTag("watch_container_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("watch_scope_segmented_control").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("laterbox_branded_top_bar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("watch_scope_segmented_control").assertDoesNotExist()
         composeTestRule.onNodeWithTag("movies_search_button").assertIsDisplayed()
         maybeSaveVisual("watch_discover_a02s")
 
-        // Switch to Downloads segment
-        composeTestRule.onNodeWithText("Downloads (1)").performClick()
+        // Switch to Downloads via contextual bottom bar icon action
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_downloads")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         assertEquals(WatchTabSegment.DOWNLOADS, segment)
         composeTestRule.onNodeWithTag("downloads_storage_button").assertIsDisplayed()
         maybeSaveVisual("watch_downloads_a02s")
 
-        // Switch to Watchlist segment -> Viewing History must be directly visible
-        composeTestRule.onNodeWithText("Watchlist").performClick()
-        assertEquals(WatchTabSegment.WATCHLIST, segment)
-        composeTestRule.onNodeWithTag("watchlist_viewing_history_entry")
+        // Switch to Watchlist via contextual bottom bar icon action
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_watchlist")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(WatchTabSegment.WATCHLIST, segment)
         maybeSaveVisual("watch_watchlist_a02s")
-
-        composeTestRule.onNodeWithTag("watchlist_viewing_history_entry").performClick()
-        assertTrue(openedHistory)
     }
 
     @Test

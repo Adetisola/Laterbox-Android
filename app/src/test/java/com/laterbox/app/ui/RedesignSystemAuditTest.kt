@@ -190,7 +190,7 @@ class RedesignSystemAuditTest {
                                     onArchive = {},
                                     onDelete = {}
                                 )
-                                DockedNavDestination.COLLECTIONS -> CollectionsScreen(
+                                DockedNavDestination.PROFILE -> CollectionsScreen(
                                     uiState = CollectionsUiState(
                                         isLoading = false,
                                         collections = collections,
@@ -221,7 +221,7 @@ class RedesignSystemAuditTest {
                         LaterboxDockedBottomBar(
                             currentDestination = activeTab,
                             onDestinationSelected = { activeTab = it },
-                            downloadsBadgeCount = 1
+                            hasActiveDownloads = true
                         )
                     }
                 }
@@ -238,7 +238,7 @@ class RedesignSystemAuditTest {
         composeTestRule.onNodeWithTag("inbox_scope_segmented_control").assertIsDisplayed()
         composeTestRule.onNodeWithText("Unread (2)").assertIsDisplayed()
 
-        composeTestRule.runOnIdle { activeTab = DockedNavDestination.COLLECTIONS }
+        composeTestRule.runOnIdle { activeTab = DockedNavDestination.PROFILE }
         composeTestRule.onNodeWithTag("collections_grid").assertIsDisplayed()
         composeTestRule.onNodeWithTag("collections_new_collection_button")
             .assertIsDisplayed()
@@ -352,7 +352,7 @@ class RedesignSystemAuditTest {
                             LaterboxDockedBottomBar(
                                 currentDestination = DockedNavDestination.WATCH,
                                 onDestinationSelected = {},
-                                downloadsBadgeCount = 1
+                                hasActiveDownloads = true
                             )
                         }
                         1 -> MovieDetailScreen(

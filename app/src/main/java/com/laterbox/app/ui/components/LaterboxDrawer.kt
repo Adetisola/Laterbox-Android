@@ -62,6 +62,7 @@ enum class DrawerPrimarySection {
     DOWNLOADS,
     ARCHIVE,
     NOTIFICATIONS,
+    PROFILE,
     SETTINGS,
     CHAT
 }
@@ -726,6 +727,7 @@ fun sectionForRoute(route: String?): DrawerPrimarySection {
         route == LaterboxDestination.Downloads.route -> DrawerPrimarySection.DOWNLOADS
         route == LaterboxDestination.Archive.route -> DrawerPrimarySection.ARCHIVE
         route == LaterboxDestination.NotificationHistory.route -> DrawerPrimarySection.NOTIFICATIONS
+        route == LaterboxDestination.Profile.route -> DrawerPrimarySection.PROFILE
         route?.startsWith("settings") == true -> DrawerPrimarySection.SETTINGS
         route?.startsWith("chat") == true -> DrawerPrimarySection.CHAT
         else -> DrawerPrimarySection.INBOX

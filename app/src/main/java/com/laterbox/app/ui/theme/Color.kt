@@ -14,10 +14,15 @@ data class LaterboxColors(
     val textSecondary: Color,
     val textTertiary: Color,
     val borderSubtle: Color,
+    val borderStrong: Color = borderSubtle,
     val borderFocused: Color,
     val accentPrimary: Color,
+    val accentHover: Color = accentPrimary,
     val onAccentPrimary: Color = Color.White,
     val accentContainer: Color,
+    val specularTop: Color = Color(0x14FFFFFF),
+    val specularCta: Color = Color(0x38FFFFFF),
+    val rimSecondaryAccent: Color = Color(0x47E07048),
     val statusDanger: Color,
     val statusDangerContainer: Color = Color(0xFFFCE8E6),
     val statusSuccess: Color = Color(0xFF2E7D32),
@@ -28,7 +33,7 @@ data class LaterboxColors(
     val isDark: Boolean
 )
 
-// Light Mode: Warm Editorial Ivory
+// Light Mode: Calm Daylight / Warm Editorial Ivory
 val LightLaterboxColors = LaterboxColors(
     backgroundPrimary = Color(0xFFF8F7F3),
     surfacePrimary = Color(0xFFFDFCF9),
@@ -38,10 +43,15 @@ val LightLaterboxColors = LaterboxColors(
     textSecondary = Color(0xFF66645E),
     textTertiary = Color(0xFF737069),
     borderSubtle = Color(0xFFE6E4DD),
+    borderStrong = Color(0xFFD4D1C7),
     borderFocused = Color(0xFF191919),
     accentPrimary = Color(0xFFBC4F28),
+    accentHover = Color(0xFFA64320),
     onAccentPrimary = Color(0xFFFFFFFF),
     accentContainer = Color(0xFFF9EBE5),
+    specularTop = Color(0xEBFFFFFF),
+    specularCta = Color(0x47FFFFFF),
+    rimSecondaryAccent = Color(0x4DC85A32),
     statusDanger = Color(0xFFB8322A),
     statusDangerContainer = Color(0xFFFAE8E6),
     statusSuccess = Color(0xFF2E7D32),
@@ -52,7 +62,7 @@ val LightLaterboxColors = LaterboxColors(
     isDark = false
 )
 
-// Dark Mode: Independent Carbon Deep Charcoal
+// Dark Mode: Warm Obsidian / Independent Carbon Deep Charcoal
 val DarkLaterboxColors = LaterboxColors(
     backgroundPrimary = Color(0xFF141414),
     surfacePrimary = Color(0xFF1C1C1B),
@@ -62,10 +72,15 @@ val DarkLaterboxColors = LaterboxColors(
     textSecondary = Color(0xFFA5A39D),
     textTertiary = Color(0xFF82807A),
     borderSubtle = Color(0xFF2C2C29),
+    borderStrong = Color(0xFF3A3936),
     borderFocused = Color(0xFFEDEDEA),
     accentPrimary = Color(0xFFE07048),
-    onAccentPrimary = Color(0xFF141414),
+    accentHover = Color(0xFFEB815A),
+    onAccentPrimary = Color(0xFFFFFFFF),
     accentContainer = Color(0xFF332019),
+    specularTop = Color(0x14FFFFFF),
+    specularCta = Color(0x38FFFFFF),
+    rimSecondaryAccent = Color(0x47E07048),
     statusDanger = Color(0xFFE55A50),
     statusDangerContainer = Color(0xFF341C1A),
     statusSuccess = Color(0xFF4CAF50),

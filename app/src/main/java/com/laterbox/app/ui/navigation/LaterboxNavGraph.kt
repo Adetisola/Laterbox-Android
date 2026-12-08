@@ -1,5 +1,7 @@
 package com.laterbox.app.ui.navigation
 
+import androidx.compose.foundation.background
+
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -110,6 +112,7 @@ import com.laterbox.app.ui.collections.CollectionDetailViewModel
 import com.laterbox.app.ui.collections.CollectionsScreen
 import com.laterbox.app.ui.collections.CollectionsViewModel
 import com.laterbox.app.ai.speech.SpeechStatus
+import com.laterbox.app.ui.components.DockedContextualAction
 import com.laterbox.app.ui.components.DockedNavDestination
 import com.laterbox.app.ui.components.LaterboxDockedBottomBar
 import com.laterbox.app.ui.components.LaterboxIcons
@@ -229,9 +232,10 @@ fun LaterboxApp(
         !remoteConfig.maintenance.isOnlineServicesPaused &&
         remoteConfig.isFeatureEnabled(com.laterbox.app.ai.RemoteCapabilities.KEY_AI_ASSISTANT)
 
-    var watchSelectedSegment by rememberSaveable {
-        mutableStateOf(com.laterbox.app.movies.ui.WatchTabSegment.DISCOVER)
+    var downloadsParentTab by rememberSaveable {
+        mutableStateOf(DockedNavDestination.WATCH)
     }
+    var watchHasNewEpisodes by rememberSaveable { mutableStateOf(false) }
 
     val handleRemoteAction: (String) -> Unit = { destination ->
         val clean = destination.trim()
@@ -252,15 +256,14 @@ fun LaterboxApp(
                 launchSingleTop = true
             }
             "movies" -> if (moviesTvEnabled) {
-                watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DISCOVER
                 navController.navigate(LaterboxDestination.Movies.route) {
                     popUpTo(LaterboxDestination.Home.route)
                     launchSingleTop = true
                 }
             }
             "downloads" -> {
-                watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DOWNLOADS
-                navController.navigate(LaterboxDestination.Movies.route) {
+                downloadsParentTab = DockedNavDestination.WATCH
+                navController.navigate(LaterboxDestination.Downloads.route) {
                     popUpTo(LaterboxDestination.Home.route)
                     launchSingleTop = true
                 }
@@ -304,6 +307,13 @@ fun LaterboxApp(
             .distinctUntilChanged()
     }
     val activeDownloadsCount by activeDownloadsCountFlow.collectAsStateWithLifecycle(initialValue = 0)
+    val hasDownloadedNewEpisodesFlow = remember(downloadsViewModel) {
+        downloadsViewModel.uiState
+            .map { it.newEpisodeKeys.isNotEmpty() }
+            .distinctUntilChanged()
+    }
+    val hasDownloadedNewEpisodes by hasDownloadedNewEpisodesFlow.collectAsStateWithLifecycle(initialValue = false)
+    val accountSessionState by settingsViewModel.accountSessionState.collectAsStateWithLifecycle()
 
     // Hoisted nav-scoped list/grid states & bottom chrome measurement so scroll & insets survive navigation
     val homeListState = rememberLazyListState()
@@ -520,8 +530,8 @@ fun LaterboxApp(
             }
             dest == "downloads" || dest == LaterboxDestination.Downloads.route -> {
                 downloadsViewModel.onTabSelected(DownloadsTab.QUEUE)
-                watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DOWNLOADS
-                navController.navigate(LaterboxDestination.Movies.route) {
+                downloadsParentTab = DockedNavDestination.WATCH
+                navController.navigate(LaterboxDestination.Downloads.route) {
                     popUpTo(LaterboxDestination.Home.route)
                     launchSingleTop = true
                 }
@@ -530,7 +540,6 @@ fun LaterboxApp(
                 navController.navigate(LaterboxDestination.Chat.createRoute(initialPrompt = prompt))
             }
             dest == "movies" || dest == LaterboxDestination.Movies.route -> {
-                watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DISCOVER
                 navController.navigate(LaterboxDestination.Movies.route) {
                     popUpTo(LaterboxDestination.Home.route)
                     launchSingleTop = true
@@ -574,9 +583,10 @@ fun LaterboxApp(
             setOf(
                 LaterboxDestination.Home.route,
                 LaterboxDestination.Inbox.route,
-                LaterboxDestination.Collections.route,
+                LaterboxDestination.Profile.route,
                 LaterboxDestination.Movies.route,
                 LaterboxDestination.Downloads.route,
+                LaterboxDestination.MoviesWatchlist.route,
                 LaterboxDestination.Archive.route
             )
         }
@@ -692,9 +702,11 @@ fun LaterboxApp(
                         setOf(
                             LaterboxDestination.Home.route,
                             LaterboxDestination.Inbox.route,
+                            LaterboxDestination.Profile.route,
                             LaterboxDestination.Collections.route,
                             LaterboxDestination.Movies.route,
                             LaterboxDestination.Downloads.route,
+                            LaterboxDestination.MoviesWatchlist.route,
                             LaterboxDestination.Archive.route,
                             LaterboxDestination.NotificationHistory.route,
                             LaterboxDestination.Chat.route
@@ -1053,8 +1065,8 @@ fun LaterboxApp(
                                         downloadsViewModel.onTabSelected(
                                             if (action.initialTab == 1) DownloadsTab.QUEUE else DownloadsTab.LIBRARY
                                         )
-                                        watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DOWNLOADS
-                                        navigateTopLevel(LaterboxDestination.Movies.route)
+                                        downloadsParentTab = DockedNavDestination.WATCH
+                                        navigateTopLevel(LaterboxDestination.Downloads.route)
                                         onResult(true, "Opened Downloads")
                                     }
                                     is ChatAction.OpenYouTubeTranscripts -> {
@@ -1408,13 +1420,111 @@ fun LaterboxApp(
                             Spacer(modifier = Modifier.fillMaxSize())
                         }
 
-                        // Downloads route seamlessly redirects to unified Watch > Downloads segment
+                        // First-class Downloads destination shared by Watch and Inbox contextual shortcuts
                         composable(LaterboxDestination.Downloads.route) {
-                            LaunchedEffect(Unit) {
-                                watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DOWNLOADS
-                                navController.navigate(LaterboxDestination.Movies.route) {
-                                    popUpTo(LaterboxDestination.Downloads.route) { inclusive = true }
-                                    launchSingleTop = true
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(colors.backgroundPrimary)
+                            ) {
+                                com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+                                    translucent = true,
+                                    actions = {
+                                        com.laterbox.app.ui.components.LaterboxIconButton(
+                                            iconRes = LaterboxIcons.Search,
+                                            contentDescription = "Search movies and TV",
+                                            onClick = {
+                                                navController.navigate(
+                                                    LaterboxDestination.MoviesCatalogue.createRoute(
+                                                        focusSearch = true
+                                                    )
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("downloads_search_button")
+                                        )
+                                        com.laterbox.app.ui.components.LaterboxIconButton(
+                                            iconRes = LaterboxIcons.Bell,
+                                            contentDescription = if (homeUiState.unreadNotificationCount > 0) {
+                                                "Notifications, ${homeUiState.unreadNotificationCount} unread"
+                                            } else {
+                                                "Notifications"
+                                            },
+                                            onClick = {
+                                                navController.navigate(LaterboxDestination.NotificationHistory.route)
+                                            },
+                                            badge = if (homeUiState.unreadNotificationCount > 0) {
+                                                {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(4.dp)
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(colors.accentPrimary)
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            modifier = Modifier.testTag("top_bar_notifications_button")
+                                        )
+                                    }
+                                )
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    com.laterbox.app.media.ui.downloads.DownloadsScreen(
+                                        viewModel = downloadsViewModel,
+                                        onSettingsClick = { navController.navigate(LaterboxDestination.Settings.route) },
+                                        onOpenLinkDetail = { targetId ->
+                                            coroutineScope.launch {
+                                                val app = context.applicationContext as? LaterboxApplication
+                                                try {
+                                                    val link = app?.container?.linkRepository?.getLinkById(targetId)?.first()
+                                                    if (link != null) {
+                                                        openUnifiedDetailSheet(link, DetailSheetTab.DETAILS)
+                                                    }
+                                                } catch (_: Exception) {}
+                                            }
+                                        },
+                                        onMenuClick = null,
+                                        onOpenVideoAsset = { asset ->
+                                            if (asset.mediaType == com.laterbox.app.media.domain.model.MediaType.VIDEO) {
+                                                context.startActivity(
+                                                    com.laterbox.app.movies.playback.PlayerActivity.createLocalVideoIntent(
+                                                        context = context,
+                                                        assetId = asset.id
+                                                    )
+                                                )
+                                            } else {
+                                                activeViewerAsset = asset
+                                            }
+                                        },
+                                        onOpenSeries = { series ->
+                                            downloadsViewModel.onSeriesOpened(series.seriesKey)
+                                            navController.navigate(
+                                                LaterboxDestination.DownloadedSeriesDetail.createRoute(series.seriesKey)
+                                            )
+                                        },
+                                        onOpenTitleDetails = { providerId, titleId ->
+                                            navController.navigate(
+                                                LaterboxDestination.MovieDetail.createRoute(providerId, titleId)
+                                            )
+                                        },
+                                        playbackPreferences = remember(preferences) {
+                                            com.laterbox.app.movies.ui.PlayerPlaybackPreferences(
+                                                autoplayNextEpisode = preferences.moviesAutoplayNextEpisode,
+                                                autoplayCountdownSeconds = preferences.moviesAutoplayCountdownSeconds,
+                                                showSkipButtons = preferences.moviesShowSkipButtons,
+                                                autoSkipIntro = preferences.moviesAutoSkipIntro,
+                                                autoSkipCredits = preferences.moviesAutoSkipCredits,
+                                                defaultQualityHeight = preferences.moviesDefaultQualityHeight,
+                                                subtitleStyle = preferences.toSubtitleStyleConfig(),
+                                                ambientModeEnabled = preferences.moviesAmbientModeEnabled
+                                            )
+                                        },
+                                        onSubtitleStyleChange = settingsViewModel::setSubtitleStyleConfig,
+                                        listState = downloadsListState,
+                                        scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Downloads.route),
+                                        showHeader = false
+                                    )
                                 }
                             }
                         }
@@ -1534,9 +1644,23 @@ fun LaterboxApp(
                                 toastController.showError(err)
                                 moviesHomeViewModel.clearActionError()
                             }
+                            LaunchedEffect(moviesUiState.newEpisodesRail) {
+                                watchHasNewEpisodes = moviesUiState.newEpisodesRail.isNotEmpty()
+                            }
                             com.laterbox.app.movies.ui.WatchContainerScreen(
-                                selectedSegment = watchSelectedSegment,
-                                onSelectSegment = { watchSelectedSegment = it },
+                                selectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DISCOVER,
+                                onSelectSegment = { seg ->
+                                    when (seg) {
+                                        com.laterbox.app.movies.ui.WatchTabSegment.DISCOVER -> Unit
+                                        com.laterbox.app.movies.ui.WatchTabSegment.DOWNLOADS -> {
+                                            downloadsParentTab = DockedNavDestination.WATCH
+                                            navigateTopLevel(LaterboxDestination.Downloads.route)
+                                        }
+                                        com.laterbox.app.movies.ui.WatchTabSegment.WATCHLIST -> {
+                                            navigateTopLevel(LaterboxDestination.MoviesWatchlist.route)
+                                        }
+                                    }
+                                },
                                 moviesUiState = moviesUiState,
                                 downloadsViewModel = downloadsViewModel,
                                 activeDownloadsCount = activeDownloadsCount,
@@ -1703,15 +1827,133 @@ fun LaterboxApp(
                             )
                         }
 
-                        // Legacy Watchlist route redirects seamlessly to unified Watch > Watchlist segment
+                        // First-class Watchlist destination accessible from Watch contextual dock and Profile Library
                         composable(LaterboxDestination.MoviesWatchlist.route) {
-                            LaunchedEffect(Unit) {
-                                watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.WATCHLIST
-                                navController.navigate(LaterboxDestination.Movies.route) {
-                                    popUpTo(LaterboxDestination.MoviesWatchlist.route) { inclusive = true }
-                                    launchSingleTop = true
+                            val watchlistVm: com.laterbox.app.movies.ui.MoviesHomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
+                            val watchlistUiState by watchlistVm.uiState.collectAsStateWithLifecycle()
+                            com.laterbox.app.movies.ui.MoviesWatchlistScreen(
+                                watchlist = watchlistUiState.watchlist,
+                                offlineMatches = watchlistUiState.offlineMatches,
+                                collections = watchlistUiState.collections,
+                                isLoading = watchlistUiState.isLoading,
+                                onBackClick = { navController.popBackStack() },
+                                onExploreClick = { navigateTopLevel(LaterboxDestination.Movies.route) },
+                                onOpenDetail = { providerId, titleId ->
+                                    navController.navigate(
+                                        LaterboxDestination.MovieDetail.createRoute(providerId, titleId)
+                                    )
+                                },
+                                onToggleWatchlist = watchlistVm::toggleWatchlist,
+                                onMarkWatched = watchlistVm::markWatched,
+                                onMarkUnwatched = watchlistVm::markUnwatched,
+                                completedTitleIds = watchlistUiState.completedTitleIds,
+                                onHideTitle = watchlistVm::hideTitle,
+                                onAddToCollection = watchlistVm::addToCollection,
+                                onCreateAndAddToCollection = watchlistVm::createAndAddToCollection,
+                                observeMemberCollectionIds = watchlistVm::observeCollectionIdsForTitle,
+                                onToggleCollectionMembership = watchlistVm::toggleCollectionMembership,
+                                titleReactions = watchlistUiState.titleReactions,
+                                onSetTitleReaction = watchlistVm::setTitleReaction,
+                                showHeader = true,
+                                onOpenViewingHistory = null
+                            )
+                        }
+
+                        // Profile tab destination (Account, History carousel, Library rows, Legal footer)
+                        composable(LaterboxDestination.Profile.route) {
+                            val profileViewModel: com.laterbox.app.ui.profile.ProfileViewModel = viewModel(factory = AppViewModelProvider.Factory)
+                            val profileUiState by profileViewModel.uiState.collectAsStateWithLifecycle()
+                            val accountBusy by settingsViewModel.accountActionBusy.collectAsStateWithLifecycle()
+                            var showProfileAuthDialog by remember { mutableStateOf(false) }
+                            var profileAuthCreateMode by remember { mutableStateOf(false) }
+
+                            com.laterbox.app.ui.profile.ProfileScreen(
+                                uiState = profileUiState,
+                                accountState = accountSessionState,
+                                unreadNotificationsCount = homeUiState.unreadNotificationCount,
+                                onNotificationsClick = {
+                                    navController.navigate(LaterboxDestination.NotificationHistory.route)
+                                },
+                                onSettingsClick = {
+                                    navController.navigate(LaterboxDestination.Settings.route)
+                                },
+                                onCreateAccountClick = {
+                                    profileAuthCreateMode = true
+                                    showProfileAuthDialog = true
+                                },
+                                onSignInClick = {
+                                    profileAuthCreateMode = false
+                                    showProfileAuthDialog = true
+                                },
+                                onSignOutClick = {
+                                    settingsViewModel.signOutAndIsolate()
+                                    toastController.showSuccess("Signed out")
+                                },
+                                onOpenHistory = {
+                                    navController.navigate(LaterboxDestination.MoviesViewingHistory.route)
+                                },
+                                onOpenHistoryEntry = { entry ->
+                                    navController.navigate(
+                                        LaterboxDestination.MovieDetail.createRoute(
+                                            entry.primaryItem.providerId,
+                                            entry.primaryItem.titleId
+                                        )
+                                    )
+                                },
+                                onOpenLikedTitles = {
+                                    navController.navigate(LaterboxDestination.MoviesLikedTitles.route)
+                                },
+                                onOpenWatchlist = {
+                                    navController.navigate(LaterboxDestination.MoviesWatchlist.route)
+                                },
+                                onOpenCollections = {
+                                    navController.navigate(LaterboxDestination.Collections.route)
+                                },
+                                onOpenPrivacyPolicy = {
+                                    BrowserLauncher.openUrl(
+                                        context,
+                                        "${LaterboxDeepLinks.CANONICAL_ORIGIN}/privacy",
+                                        colors
+                                    )
+                                },
+                                onOpenTermsOfService = {
+                                    BrowserLauncher.openUrl(
+                                        context,
+                                        "${LaterboxDeepLinks.CANONICAL_ORIGIN}/terms",
+                                        colors
+                                    )
                                 }
-                            }
+                            )
+
+                            com.laterbox.app.ui.settings.SettingsAccountDialogs(
+                                showAccountAuthDialog = showProfileAuthDialog,
+                                showDeleteCloudConfirm = false,
+                                accountState = accountSessionState,
+                                isBusy = accountBusy,
+                                onDismissAuth = { showProfileAuthDialog = false },
+                                onDismissDeleteConfirm = {},
+                                onSignInWithEmail = settingsViewModel::signInWithEmail,
+                                onCreateAccountWithEmail = settingsViewModel::createAccountWithEmail,
+                                onSendPasswordReset = settingsViewModel::sendPasswordReset,
+                                onConfirmDeleteCloudData = {},
+                                initialCreateMode = profileAuthCreateMode
+                            )
+                        }
+
+                        // Liked Titles destination from Profile > Library
+                        composable(LaterboxDestination.MoviesLikedTitles.route) {
+                            val profileViewModel: com.laterbox.app.ui.profile.ProfileViewModel = viewModel(factory = AppViewModelProvider.Factory)
+                            val profileUiState by profileViewModel.uiState.collectAsStateWithLifecycle()
+                            com.laterbox.app.movies.ui.LikedTitlesScreen(
+                                likedTitles = profileUiState.likedTitles,
+                                onBackClick = { navController.popBackStack() },
+                                onOpenDetail = { providerId, titleId ->
+                                    navController.navigate(
+                                        LaterboxDestination.MovieDetail.createRoute(providerId, titleId)
+                                    )
+                                },
+                                onUnlikeTitle = profileViewModel::unlikeTitle
+                            )
                         }
 
                         // Movies & TV Catalogue + Search
@@ -2286,8 +2528,8 @@ fun LaterboxApp(
                                 onRunStorageMaintenance = settingsViewModel::runStorageMaintenance,
                                 onDismissStorageFeedback = settingsViewModel::dismissStorageFeedback,
                                 onManageDownloadsClick = {
-                                    watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DOWNLOADS
-                                    navController.navigate(LaterboxDestination.Movies.route) {
+                                    downloadsParentTab = DockedNavDestination.WATCH
+                                    navController.navigate(LaterboxDestination.Downloads.route) {
                                         launchSingleTop = true
                                     }
                                 }
@@ -2416,13 +2658,22 @@ fun LaterboxApp(
                                     LaterboxDestination.Inbox.route,
                                     LaterboxDestination.Archive.route -> DockedNavDestination.INBOX
                                     LaterboxDestination.Movies.route,
-                                    LaterboxDestination.Downloads.route -> DockedNavDestination.WATCH
-                                    LaterboxDestination.Collections.route -> DockedNavDestination.COLLECTIONS
+                                    LaterboxDestination.MoviesWatchlist.route -> DockedNavDestination.WATCH
+                                    LaterboxDestination.Downloads.route -> downloadsParentTab
+                                    LaterboxDestination.Profile.route -> DockedNavDestination.PROFILE
                                     else -> DockedNavDestination.HOME
+                                }
+                                val activeContextualAction = when (currentRoute) {
+                                    LaterboxDestination.Downloads.route -> DockedContextualAction.DOWNLOADS
+                                    LaterboxDestination.MoviesWatchlist.route -> DockedContextualAction.WATCHLIST
+                                    else -> null
                                 }
                                 LaterboxDockedBottomBar(
                                     currentDestination = dockedDestination,
-                                    downloadsBadgeCount = activeDownloadsCount,
+                                    activeContextualAction = activeContextualAction,
+                                    hasActiveDownloads = activeDownloadsCount > 0,
+                                    hasNewEpisodes = hasDownloadedNewEpisodes || watchHasNewEpisodes,
+                                    profilePhotoUrl = accountSessionState.photoUrl ?: preferences.accountPhotoUrl,
                                     showWatchTab = moviesTvEnabled,
                                     ownNavigationBarInsets = true,
                                     onDestinationSelected = { dest ->
@@ -2430,13 +2681,38 @@ fun LaterboxApp(
                                             DockedNavDestination.HOME -> LaterboxDestination.Home.route
                                             DockedNavDestination.INBOX -> LaterboxDestination.Inbox.route
                                             DockedNavDestination.WATCH -> LaterboxDestination.Movies.route
-                                            DockedNavDestination.COLLECTIONS -> LaterboxDestination.Collections.route
+                                            DockedNavDestination.PROFILE -> LaterboxDestination.Profile.route
                                         }
                                         if (targetRoute != currentRoute) {
                                             navigateTopLevel(targetRoute)
                                         } else {
                                             haptics.tick()
                                             scrollToTopByRoute[targetRoute]?.tryEmit(Unit)
+                                        }
+                                    },
+                                    onContextualActionSelected = { action ->
+                                        when (action) {
+                                            DockedContextualAction.DOWNLOADS -> {
+                                                downloadsParentTab = if (dockedDestination == DockedNavDestination.INBOX) {
+                                                    DockedNavDestination.INBOX
+                                                } else {
+                                                    DockedNavDestination.WATCH
+                                                }
+                                                if (currentRoute != LaterboxDestination.Downloads.route) {
+                                                    navigateTopLevel(LaterboxDestination.Downloads.route)
+                                                } else {
+                                                    haptics.tick()
+                                                    scrollToTopByRoute[LaterboxDestination.Downloads.route]?.tryEmit(Unit)
+                                                }
+                                            }
+                                            DockedContextualAction.WATCHLIST -> {
+                                                if (currentRoute != LaterboxDestination.MoviesWatchlist.route) {
+                                                    navigateTopLevel(LaterboxDestination.MoviesWatchlist.route)
+                                                } else {
+                                                    haptics.tick()
+                                                    scrollToTopByRoute[LaterboxDestination.MoviesWatchlist.route]?.tryEmit(Unit)
+                                                }
+                                            }
                                         }
                                     },
                                     modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height }
@@ -2491,12 +2767,11 @@ fun LaterboxApp(
                     },
                     onNavigateCollections = { navigateTopLevel(LaterboxDestination.Collections.route) },
                     onNavigateMovies = {
-                        watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DISCOVER
                         navigateTopLevel(LaterboxDestination.Movies.route)
                     },
                     onNavigateDownloads = {
-                        watchSelectedSegment = com.laterbox.app.movies.ui.WatchTabSegment.DOWNLOADS
-                        navigateTopLevel(LaterboxDestination.Movies.route)
+                        downloadsParentTab = DockedNavDestination.WATCH
+                        navigateTopLevel(LaterboxDestination.Downloads.route)
                     },
                     onNavigateArchive = {
                         inboxViewModel.onSelectTabScope(InboxTabScope.ARCHIVE)

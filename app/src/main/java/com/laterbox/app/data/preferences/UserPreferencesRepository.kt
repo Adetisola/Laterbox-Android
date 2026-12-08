@@ -226,6 +226,8 @@ data class UserPreferences(
     // Account & EI Cloud Sync metadata (optional login; zero-login guest works offline)
     val accountUid: String = "",
     val accountEmail: String = "",
+    val accountDisplayName: String = "",
+    val accountPhotoUrl: String? = null,
     val lastEiSyncAtMs: Long = 0L,
     val installId: String = ""
 ) {
@@ -461,6 +463,8 @@ class UserPreferencesRepository(
         val PERSONALIZATION_BOOTSTRAPPED = booleanPreferencesKey("personalization_bootstrapped")
         val ACCOUNT_UID = stringPreferencesKey("account_uid")
         val ACCOUNT_EMAIL = stringPreferencesKey("account_email")
+        val ACCOUNT_DISPLAY_NAME = stringPreferencesKey("account_display_name")
+        val ACCOUNT_PHOTO_URL = stringPreferencesKey("account_photo_url")
         val LAST_EI_SYNC_AT_MS = longPreferencesKey("last_ei_sync_at_ms")
         val EI_INSTALL_ID = stringPreferencesKey("ei_install_id")
     }
@@ -759,6 +763,8 @@ class UserPreferencesRepository(
             personalizationBootstrapped = preferences[PreferencesKeys.PERSONALIZATION_BOOTSTRAPPED] ?: false,
             accountUid = preferences[PreferencesKeys.ACCOUNT_UID] ?: "",
             accountEmail = preferences[PreferencesKeys.ACCOUNT_EMAIL] ?: "",
+            accountDisplayName = preferences[PreferencesKeys.ACCOUNT_DISPLAY_NAME] ?: "",
+            accountPhotoUrl = preferences[PreferencesKeys.ACCOUNT_PHOTO_URL]?.takeIf { it.isNotBlank() },
             lastEiSyncAtMs = preferences[PreferencesKeys.LAST_EI_SYNC_AT_MS] ?: 0L,
             installId = preferences[PreferencesKeys.EI_INSTALL_ID] ?: ""
         ).also { parsed ->
@@ -1720,10 +1726,27 @@ class UserPreferencesRepository(
         return userPreferencesFlow.first().installId.trim().ifEmpty { generated }
     }
 
-    suspend fun setSignedInAccount(uid: String, email: String) {
+    suspend fun setSignedInAccount(
+        uid: String,
+        email: String,
+        displayName: String = "",
+        photoUrl: String? = null
+    ) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.ACCOUNT_UID] = uid.trim()
             preferences[PreferencesKeys.ACCOUNT_EMAIL] = email.trim()
+            val cleanName = displayName.trim()
+            if (cleanName.isNotEmpty()) {
+                preferences[PreferencesKeys.ACCOUNT_DISPLAY_NAME] = cleanName
+            } else {
+                preferences.remove(PreferencesKeys.ACCOUNT_DISPLAY_NAME)
+            }
+            val cleanPhoto = photoUrl?.trim().orEmpty()
+            if (cleanPhoto.isNotEmpty()) {
+                preferences[PreferencesKeys.ACCOUNT_PHOTO_URL] = cleanPhoto
+            } else {
+                preferences.remove(PreferencesKeys.ACCOUNT_PHOTO_URL)
+            }
         }
     }
 
@@ -1731,6 +1754,8 @@ class UserPreferencesRepository(
         dataStore.edit { preferences ->
             preferences.remove(PreferencesKeys.ACCOUNT_UID)
             preferences.remove(PreferencesKeys.ACCOUNT_EMAIL)
+            preferences.remove(PreferencesKeys.ACCOUNT_DISPLAY_NAME)
+            preferences.remove(PreferencesKeys.ACCOUNT_PHOTO_URL)
             preferences.remove(PreferencesKeys.LAST_EI_SYNC_AT_MS)
         }
     }

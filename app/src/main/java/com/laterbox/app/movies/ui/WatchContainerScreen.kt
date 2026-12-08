@@ -7,13 +7,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.laterbox.app.data.preferences.SubtitleStyleConfig
 import com.laterbox.app.media.domain.model.MediaAsset
@@ -174,45 +177,46 @@ fun WatchContainerScreen(
             .background(colors.backgroundPrimary)
             .testTag("watch_container_screen")
     ) {
-        LaterboxPrimaryTopBar(
-            title = "Watch",
-            subtitle = subtitle,
-            showAssistant = assistantEnabled,
-            onAssistantClick = onAssistantClick,
-            onNotificationsClick = onNotificationsClick,
-            unreadNotificationsCount = unreadNotificationsCount,
-            onSettingsClick = onSettingsClick,
-            extraLeadingActions = if (selectedSegment == WatchTabSegment.DISCOVER) {
-                {
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Search,
-                        contentDescription = "Search movies and TV",
-                        onClick = {
-                            if (onOpenSearch != null) {
-                                onOpenSearch()
-                            } else {
-                                val genreArg = moviesUiState.selectedGenre.takeUnless { it == "All" }
-                                onOpenCatalogue(moviesUiState.selectedKind, genreArg)
-                            }
-                        },
-                        modifier = Modifier.testTag("movies_search_button")
-                    )
-                }
-            } else {
-                null
+        com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+            translucent = true,
+            actions = {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Search,
+                    contentDescription = "Search movies and TV",
+                    onClick = {
+                        if (onOpenSearch != null) {
+                            onOpenSearch()
+                        } else {
+                            val genreArg = moviesUiState.selectedGenre.takeUnless { it == "All" }
+                            onOpenCatalogue(moviesUiState.selectedKind, genreArg)
+                        }
+                    },
+                    modifier = Modifier.testTag("movies_search_button")
+                )
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Bell,
+                    contentDescription = if (unreadNotificationsCount > 0) {
+                        "Notifications, $unreadNotificationsCount unread"
+                    } else {
+                        "Notifications"
+                    },
+                    onClick = onNotificationsClick,
+                    badge = if (unreadNotificationsCount > 0) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(8.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(colors.accentPrimary)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.testTag("top_bar_notifications_button")
+                )
             }
-        )
-
-        LaterboxSegmentedControl(
-            options = segmentOptions,
-            selectedIndex = selectedSegment.ordinal,
-            onOptionSelected = { index ->
-                onSelectSegment(WatchTabSegment.entries[index])
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.base, vertical = spacing.xs)
-                .testTag("watch_scope_segmented_control")
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

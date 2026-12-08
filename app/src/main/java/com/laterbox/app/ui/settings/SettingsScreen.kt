@@ -202,7 +202,7 @@ fun SettingsScreen(
 
                 SettingsCategoryRow(
                     iconRes = LaterboxIcons.User,
-                    title = "Appearance & Profile",
+                    title = "Appearance",
                     onClick = onNavigateToAppearanceProfile
                 )
 
@@ -480,7 +480,8 @@ fun SettingsAccountDialogs(
     onSignInWithEmail: (String, String, (Boolean) -> Unit) -> Unit,
     onCreateAccountWithEmail: (String, String, (Boolean) -> Unit) -> Unit,
     onSendPasswordReset: (String) -> Unit,
-    onConfirmDeleteCloudData: () -> Unit
+    onConfirmDeleteCloudData: () -> Unit,
+    initialCreateMode: Boolean = false
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -488,7 +489,9 @@ fun SettingsAccountDialogs(
     if (showAccountAuthDialog) {
         var email by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
         var password by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
-        var isCreateMode by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        var isCreateMode by androidx.compose.runtime.remember(showAccountAuthDialog, initialCreateMode) {
+            androidx.compose.runtime.mutableStateOf(initialCreateMode)
+        }
 
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { if (!isBusy) onDismissAuth() },

@@ -50,7 +50,7 @@ fun AppearanceProfileSettingsScreen(
             .background(colors.backgroundPrimary)
     ) {
         SettingsSubpageHeader(
-            title = "Appearance & Profile",
+            title = "Appearance",
             onBackClick = onBackClick
         )
 
@@ -61,55 +61,6 @@ fun AppearanceProfileSettingsScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             Spacer(modifier = Modifier.height(spacing.xs))
-
-            // Profile / Greeting Name
-            SettingsSectionHeader(title = "Profile")
-            SettingsCard {
-                Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
-                    Text(
-                        text = "Your Name",
-                        style = typography.uiMedium,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Used locally to personalize your reminder greetings.",
-                        style = typography.bodySecondary.copy(fontSize = 12.sp),
-                        color = colors.textSecondary
-                    )
-
-                    Spacer(modifier = Modifier.height(spacing.xxs))
-
-                    var userNameInput by remember(preferences.userName) { mutableStateOf(preferences.userName) }
-
-                    OutlinedTextField(
-                        value = userNameInput,
-                        onValueChange = {
-                            userNameInput = it
-                            onUserNameChange(it)
-                        },
-                        placeholder = {
-                            Text(
-                                text = "e.g. Alex",
-                                style = typography.bodySecondary,
-                                color = colors.textTertiary
-                            )
-                        },
-                        singleLine = true,
-                        textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
-                        shape = RoundedCornerShape(spacing.radiusSmall),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.accentPrimary,
-                            unfocusedBorderColor = colors.borderSubtle,
-                            focusedContainerColor = colors.surfaceSecondary,
-                            unfocusedContainerColor = colors.surfaceSecondary,
-                            cursorColor = colors.accentPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(spacing.lg))
 
             // Appearance: Theme Mode & Font Size
             SettingsSectionHeader(title = "Appearance")

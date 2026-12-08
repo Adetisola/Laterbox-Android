@@ -31,16 +31,19 @@ class LaterboxDesignSystemTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun dockedBottomBar_rendersFourDestinations_updatesSelection_andHidesWatchWhenDisabled() {
+    fun dockedBottomBar_rendersFourDestinations_expandsContextualActions_andUsesDotAlerts() {
         var current by mutableStateOf(DockedNavDestination.HOME)
         var showWatch by mutableStateOf(true)
+        var lastContextual by mutableStateOf<DockedContextualAction?>(null)
 
         composeTestRule.setContent {
             LaterboxTheme(darkTheme = true) {
                 LaterboxDockedBottomBar(
                     currentDestination = current,
                     onDestinationSelected = { current = it },
-                    downloadsBadgeCount = 3,
+                    onContextualActionSelected = { lastContextual = it },
+                    hasActiveDownloads = true,
+                    hasNewEpisodes = false,
                     showWatchTab = showWatch
                 )
             }
@@ -49,16 +52,35 @@ class LaterboxDesignSystemTest {
         composeTestRule.onNodeWithText("Home").assertIsDisplayed()
         composeTestRule.onNodeWithText("Inbox").assertIsDisplayed()
         composeTestRule.onNodeWithText("Watch").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Collections").assertIsDisplayed()
-        composeTestRule.onNodeWithText("3").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Profile").assertIsDisplayed()
+        // Dot-only alert on Watch when collapsed with active downloads (no numeric badge)
+        composeTestRule.onNodeWithTag("docked_bottom_bar_dot_watch", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_downloads").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_watchlist").assertDoesNotExist()
 
+        // Selecting Watch reveals icon-only Downloads + Watchlist and moves downloads dot to Downloads action
         composeTestRule.onNodeWithTag("docked_bottom_bar_watch").performClick()
         assertEquals(DockedNavDestination.WATCH, current)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_downloads").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_downloads_dot", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_watchlist").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_watchlist").performClick()
+        assertEquals(DockedContextualAction.WATCHLIST, lastContextual)
+
+        // Selecting Inbox reveals icon-only Downloads shortcut and hides Watchlist
+        composeTestRule.onNodeWithTag("docked_bottom_bar_inbox").performClick()
+        assertEquals(DockedNavDestination.INBOX, current)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_downloads").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_watchlist").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("docked_bottom_bar_action_downloads").performClick()
+        assertEquals(DockedContextualAction.DOWNLOADS, lastContextual)
 
         showWatch = false
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("docked_bottom_bar_watch").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Inbox").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Profile").assertIsDisplayed()
     }
 
     @Test
@@ -122,13 +144,47 @@ class LaterboxDesignSystemTest {
         composeTestRule.onNodeWithContentDescription("Save link").assertExists()
         composeTestRule.onNodeWithContentDescription("Open Laterbox Assistant").assertExists()
         composeTestRule.onNodeWithContentDescription("Notifications, 2 unread").assertExists()
-        composeTestRule.onNodeWithContentDescription("Account and settings").assertExists()
+        composeTestRule.onNodeWithContentDescription("Settings").assertExists()
 
         assertEquals(1, savedClicks)
         assertEquals(1, assistantClicks)
         assertEquals(1, notificationClicks)
         assertEquals(1, settingsClicks)
         assertEquals(1, newCollectionClicks)
+    }
+
+    @Test
+    fun paperButtons_renderPrimarySecondaryQuiet_andInvokeCallbacks() {
+        var primaryClicks = 0
+        var secondaryClicks = 0
+        var quietClicks = 0
+
+        composeTestRule.setContent {
+            LaterboxTheme(darkTheme = true) {
+                Column {
+                    LaterboxPrimaryButton(
+                        text = "Watch Now",
+                        onClick = { primaryClicks++ }
+                    )
+                    LaterboxSecondaryButton(
+                        text = "Sign In",
+                        onClick = { secondaryClicks++ }
+                    )
+                    LaterboxTextButton(
+                        text = "Learn more",
+                        onClick = { quietClicks++ }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithText("Watch Now").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Sign In").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithText("Learn more").assertIsDisplayed().performClick()
+
+        assertEquals(1, primaryClicks)
+        assertEquals(1, secondaryClicks)
+        assertEquals(1, quietClicks)
     }
 
     @Test
