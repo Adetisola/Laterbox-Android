@@ -321,7 +321,12 @@ fun LaterboxApp(
     val inboxListState = rememberLazyListState()
     val collectionsGridState = rememberLazyGridState()
     val downloadsListState = rememberLazyListState()
-    val moviesHomeListState = rememberLazyListState()
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    val moviesHomePrefetchStrategy = remember {
+        androidx.compose.foundation.lazy.LazyListPrefetchStrategy(nestedPrefetchItemCount = 1)
+    }
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    val moviesHomeListState = rememberLazyListState(prefetchStrategy = moviesHomePrefetchStrategy)
     val moviesFilteredListState = rememberLazyListState()
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
     var bottomChromeHeightPx by remember { mutableIntStateOf(0) }

@@ -1011,8 +1011,11 @@ fun MoviesScreen(
                                                                     contentAlignment = Alignment.Center
                                                                 ) {
                                                                     if (!surprise.pick.posterUrl.isNullOrBlank()) {
+                                                                        val surprisePosterRequest = remember(surprise.pick.posterUrl) {
+                                                                            LaterboxImageRequests.poster(moviesContext, surprise.pick.posterUrl)
+                                                                        }
                                                                         AsyncImage(
-                                                                            model = LaterboxImageRequests.poster(moviesContext, surprise.pick.posterUrl),
+                                                                            model = surprisePosterRequest,
                                                                             contentDescription = surprise.pick.title,
                                                                             contentScale = ContentScale.Crop,
                                                                             modifier = Modifier.fillMaxSize()

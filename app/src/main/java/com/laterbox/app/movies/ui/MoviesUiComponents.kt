@@ -1303,6 +1303,7 @@ fun MoviesHeroCarousel(
     Column(modifier = modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 0,
             contentPadding = PaddingValues(horizontal = 16.dp),
             pageSpacing = 12.dp,
             key = { page ->

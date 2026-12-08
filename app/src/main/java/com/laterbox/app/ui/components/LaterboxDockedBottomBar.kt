@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -52,7 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import com.laterbox.app.movies.ui.LaterboxImageRequests
 import com.laterbox.app.ui.theme.LaterboxMotion
 import com.laterbox.app.ui.theme.LaterboxTheme
 import com.laterbox.app.ui.theme.rememberReducedMotion
@@ -143,12 +145,14 @@ fun LaterboxDockedBottomBar(
         if (dest == DockedNavDestination.INBOX) 1f else 0f
     }
 
-    val topSheen = Brush.verticalGradient(
-        colors = listOf(
-            colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.18f else 0.28f),
-            Color.Transparent
+    val topSheen = remember(colors.surfaceElevated, colors.isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.18f else 0.28f),
+                Color.Transparent
+            )
         )
-    )
+    }
 
     Box(
         modifier = modifier
@@ -399,6 +403,11 @@ private fun PrimaryDockItem(
             Box(contentAlignment = Alignment.TopEnd) {
                 if (!profilePhotoUrl.isNullOrBlank()) {
                     val ringColor = if (isParentSelected) colors.accentPrimary else colors.borderSubtle
+                    val avatarContext = LocalContext.current
+                    val avatarRequest = remember(profilePhotoUrl) {
+                        LaterboxImageRequests.avatar(avatarContext, profilePhotoUrl)
+                    }
+                    val fallbackIcon = painterResource(id = destination.iconRes)
                     Box(
                         modifier = Modifier
                             .size(22.dp)
@@ -411,21 +420,16 @@ private fun PrimaryDockItem(
                             .testTag("docked_bottom_bar_profile_avatar"),
                         contentAlignment = Alignment.Center
                     ) {
-                        SubcomposeAsyncImage(
-                            model = profilePhotoUrl,
+                        AsyncImage(
+                            model = avatarRequest,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
+                            placeholder = fallbackIcon,
+                            error = fallbackIcon,
+                            fallback = fallbackIcon,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(CircleShape),
-                            error = {
-                                Icon(
-                                    painter = painterResource(id = destination.iconRes),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = iconTint
-                                )
-                            }
+                                .clip(CircleShape)
                         )
                     }
                 } else {
