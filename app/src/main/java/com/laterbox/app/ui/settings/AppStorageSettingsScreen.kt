@@ -285,19 +285,12 @@ fun AppStorageSectionContent(
                         style = typography.metaText,
                         color = colors.textSecondary
                     )
-                    OutlinedButton(
+                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                        text = "Retry",
                         onClick = onRefresh,
                         enabled = !isLoading,
-                        border = BorderStroke(1.dp, colors.borderSubtle),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("storage_retry_button")
-                    ) {
-                        Text(
-                            text = "Retry",
-                            style = typography.uiLabel,
-                            color = colors.accentPrimary
-                        )
-                    }
+                    )
                 }
             }
         } else if (report == null) {
@@ -324,18 +317,11 @@ fun AppStorageSectionContent(
                             color = colors.textSecondary
                         )
                     }
-                    OutlinedButton(
+                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                        text = "Inspect",
                         onClick = onRefresh,
-                        border = BorderStroke(1.dp, colors.borderSubtle),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("storage_calculate_button")
-                    ) {
-                        Text(
-                            text = "Inspect",
-                            style = typography.uiLabel,
-                            color = colors.accentPrimary
-                        )
-                    }
+                    )
                 }
             }
         } else {

@@ -63,6 +63,43 @@ sealed interface ViewingHistoryTopLevelEntry {
     ) : ViewingHistoryTopLevelEntry
 }
 
+enum class ViewingHistoryActivityType(val label: String) {
+    MOVIE("Movie"),
+    EPISODE("Episode"),
+    SERIES("Series"),
+    SHORT_DRAMA("Short Drama"),
+    TRAILER("Trailer"),
+    DETAILS_VIEWED("Details Viewed")
+}
+
+object ViewingHistoryActivityClassifier {
+
+    fun resolveForPlayback(
+        item: WatchHistoryItem,
+        isAggregatedSeries: Boolean = false
+    ): ViewingHistoryActivityType = when {
+        item.isTrailer -> ViewingHistoryActivityType.TRAILER
+        item.kind == MediaKind.SHORT_DRAMA -> ViewingHistoryActivityType.SHORT_DRAMA
+        item.kind == MediaKind.TV_SERIES || item.seasonNumber != null || item.episodeNumber != null ->
+            if (isAggregatedSeries) ViewingHistoryActivityType.SERIES else ViewingHistoryActivityType.EPISODE
+        else -> ViewingHistoryActivityType.MOVIE
+    }
+
+    fun formatCompactEpisodeSubtitle(item: WatchHistoryItem): String? {
+        if (item.isTrailer) return null
+        val episodic = item.kind.isEpisodic || item.seasonNumber != null || item.episodeNumber != null
+        if (!episodic) return null
+        val season = item.seasonNumber?.takeIf { it > 0 }
+        val episode = item.episodeNumber?.takeIf { it > 0 }
+        return when {
+            season != null && episode != null -> "S$season · E$episode"
+            episode != null -> "Ep $episode"
+            season != null -> "Season $season"
+            else -> null
+        }
+    }
+}
+
 object ViewingHistoryHierarchyBuilder {
 
     fun individualStableKey(item: WatchHistoryItem): String =

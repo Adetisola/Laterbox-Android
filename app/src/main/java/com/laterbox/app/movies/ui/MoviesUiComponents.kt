@@ -1387,21 +1387,11 @@ fun MoviesHeroCarousel(
                                         )
                                     }
                                     if (slide.actionDestination.isNotBlank()) {
-                                        Button(
+                                        com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                            text = slide.actionLabel.ifBlank { "Explore" },
                                             onClick = { onCustomSlideAction(slide.actionDestination) },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = colors.accentPrimary,
-                                                contentColor = colors.onAccentPrimary
-                                            ),
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                             modifier = Modifier.height(36.dp)
-                                        ) {
-                                            Text(
-                                                text = slide.actionLabel.ifBlank { "Explore" },
-                                                style = typography.buttonLabel.copy(fontSize = 12.sp)
-                                            )
-                                        }
+                                        )
                                     }
                                 }
                             }

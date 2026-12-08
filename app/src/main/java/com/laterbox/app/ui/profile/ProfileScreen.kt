@@ -493,13 +493,14 @@ private fun ProfileHistoryCarouselCard(
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     Column(
         modifier = Modifier
             .width(178.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .testTag("profile_history_card_${entry.key}"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(
             modifier = Modifier
@@ -509,8 +510,11 @@ private fun ProfileHistoryCarouselCard(
                 .background(colors.surfaceSecondary)
         ) {
             if (!entry.artworkUrl.isNullOrBlank()) {
-                SubcomposeAsyncImage(
-                    model = entry.artworkUrl,
+                val request = remember(entry.artworkUrl) {
+                    com.laterbox.app.movies.ui.LaterboxImageRequests.backdrop(context, entry.artworkUrl)
+                }
+                coil.compose.AsyncImage(
+                    model = request,
                     contentDescription = entry.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -526,19 +530,22 @@ private fun ProfileHistoryCarouselCard(
                 )
             }
 
-            if (!entry.episodeBadge.isNullOrBlank()) {
+            if (entry.activityLabel.isNotBlank()) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
+                        .align(Alignment.TopEnd)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
+                        .background(Color.Black.copy(alpha = 0.74f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag("profile_history_activity_tag_${entry.key}")
                 ) {
                     Text(
-                        text = entry.episodeBadge,
+                        text = entry.activityLabel,
                         style = typography.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -561,13 +568,25 @@ private fun ProfileHistoryCarouselCard(
             }
         }
 
-        Text(
-            text = entry.title,
-            style = typography.uiMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
-            color = colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = entry.title,
+                style = typography.uiMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!entry.episodeBadge.isNullOrBlank()) {
+                Text(
+                    text = entry.episodeBadge,
+                    style = typography.metaText.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("profile_history_episode_meta_${entry.key}")
+                )
+            }
+        }
     }
 }
 

@@ -347,12 +347,10 @@ fun MoviesScreen(
                                             modifier = Modifier.testTag("movies_retry_button")
                                         )
                                         if (BuildConfig.DEBUG) {
-                                            OutlinedButton(
-                                                onClick = { onToggleSampleFixtures(true) },
-                                                border = BorderStroke(1.dp, colors.borderSubtle)
-                                            ) {
-                                                Text("Fixtures", color = colors.textPrimary)
-                                            }
+                                            com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                                text = "Fixtures",
+                                                onClick = { onToggleSampleFixtures(true) }
+                                            )
                                         }
                                     }
                                 }

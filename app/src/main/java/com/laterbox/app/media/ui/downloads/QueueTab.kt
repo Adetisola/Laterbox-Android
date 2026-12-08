@@ -230,17 +230,11 @@ fun QueueTaskCard(
                         color = colors.textSecondary
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
+                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                        text = "Download using mobile data",
                         onClick = onOverrideCellular,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = LaterboxShapeTokens.PillNav
-                    ) {
-                        Text(
-                            text = "Download using mobile data",
-                            style = typography.uiMedium,
-                            color = colors.accentPrimary
-                        )
-                    }
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 DownloadState.PAUSED -> {
@@ -286,19 +280,10 @@ fun QueueTaskCard(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onRetryTask,
-                            shape = LaterboxShapeTokens.PillNav
-                        ) {
-                            Icon(
-                                painter = painterResource(LaterboxIcons.Refresh),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = colors.accentPrimary
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = "Retry", color = colors.accentPrimary)
-                        }
+                        com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                            text = "Retry",
+                            onClick = onRetryTask
+                        )
                         TextButton(onClick = onDismissTask) {
                             Text(text = "Dismiss", color = colors.textSecondary)
                         }
@@ -313,19 +298,10 @@ fun QueueTaskCard(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onRetryTask,
-                            shape = LaterboxShapeTokens.PillNav
-                        ) {
-                            Icon(
-                                painter = painterResource(LaterboxIcons.Refresh),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = colors.accentPrimary
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = "Retry", color = colors.accentPrimary)
-                        }
+                        com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                            text = "Retry",
+                            onClick = onRetryTask
+                        )
                         TextButton(onClick = onDismissTask) {
                             Text(text = "Dismiss", color = colors.textSecondary)
                         }
