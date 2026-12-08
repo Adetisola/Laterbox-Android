@@ -49,14 +49,20 @@ enum class CatalogueSort(val wireValue: String, val label: String) {
 enum class MoviesDiscoveryShortcut(
     val id: String,
     val label: String,
-    val kind: MediaKind,
+    val kind: MediaKind?,
     val genre: String? = null,
-    val country: String? = null
+    val country: String? = null,
+    val sort: CatalogueSort = CatalogueSort.POPULAR
 ) {
+    MOVIES("movies", "Movies", MediaKind.MOVIE),
+    TV_SERIES("tv_series", "TV Series", MediaKind.TV_SERIES),
+    SHORT_DRAMAS("short_dramas", "Short Dramas", MediaKind.SHORT_DRAMA),
+    TOP_RATED("top_rated", "Top Rated", kind = null, sort = CatalogueSort.TOP_RATED),
+    ANIME("anime", "Anime", kind = null, genre = "Anime"),
+    K_DRAMA("k_drama", "K-Drama", MediaKind.TV_SERIES, genre = "Drama", country = "Korea"),
     HOLLYWOOD("hollywood", "Hollywood", MediaKind.MOVIE, genre = null, country = "United States"),
     BOLLYWOOD("bollywood", "Bollywood", MediaKind.MOVIE, genre = null, country = "India"),
-    WESTERN("western", "Western", MediaKind.MOVIE, genre = "Western", country = null),
-    K_DRAMA("k_drama", "K-Drama", MediaKind.TV_SERIES, genre = "Drama", country = "Korea")
+    WESTERN("western", "Western", MediaKind.MOVIE, genre = "Western", country = null)
 }
 
 enum class RuntimeBucket(val label: String, val minMinutes: Int?, val maxMinutes: Int?) {

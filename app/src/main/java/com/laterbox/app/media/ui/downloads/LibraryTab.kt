@@ -98,7 +98,7 @@ fun LibraryAssetCard(
         onClick = onOpen,
         onLongClick = onLongClick,
         containerColor = if (isSelected) colors.accentContainer.copy(alpha = 0.45f) else Color.Unspecified,
-        borderColor = if (isSelected) colors.accentPrimary else Color.Unspecified,
+        borderColor = if (isSelected) colors.accentPrimary else Color.Transparent,
         elevation = LaterboxTheme.elevations.card,
         modifier = modifier.fillMaxWidth()
     ) {
@@ -414,6 +414,7 @@ fun DownloadedSeriesGroupCard(
     LaterboxCard(
         onClick = onOpen,
         onLongClick = onLongClick,
+        borderColor = if (isSelected) colors.accentPrimary else Color.Transparent,
         elevation = LaterboxTheme.elevations.card,
         modifier = modifier.testTag("downloaded_series_card_${group.seriesKey}")
     ) {

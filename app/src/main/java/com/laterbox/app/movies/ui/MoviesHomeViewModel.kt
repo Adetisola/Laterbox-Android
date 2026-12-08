@@ -402,8 +402,18 @@ class MoviesHomeViewModel(
         }
     }
 
+    @Volatile
+    private var sessionFeedInvalidated: Boolean = false
+
     fun onMoviesSessionEntered() {
         isMoviesSessionActive = true
+        if (sessionFeedInvalidated) {
+            sessionFeedInvalidated = false
+            if (_uiState.value.feed != null) {
+                refresh()
+            }
+            return
+        }
         if (!isLayoutPinnedForSession()) {
             promotePendingSessionSnapshot()
         }
@@ -411,6 +421,9 @@ class MoviesHomeViewModel(
 
     fun onMoviesSessionExited() {
         isMoviesSessionActive = false
+        if (_uiState.value.feed != null) {
+            sessionFeedInvalidated = true
+        }
     }
 
     private fun promotePendingSessionSnapshot() {
@@ -1052,102 +1065,10 @@ class MoviesHomeViewModel(
             val expectedPersonalization =
                 _uiState.value.cloudPersonalizationConsent && remoteExperienceIntelligenceEnabled
 
-            // Cold start / new process restoration: paint the full persisted homepage composition immediately.
-            if (!wasExplicitRefresh && _uiState.value.feed == null && homepageSnapshotStore != null) {
-                val persisted = runCatching {
-                    homepageSnapshotStore.loadLatestSnapshot(
-                        expectedScope = scopeNow,
-                        expectedPersonalization = expectedPersonalization
-                    )
-                }.getOrNull()
-                ensureActive()
-                if (myLoadGen != loadGeneration.get()) return@launch
-                if (persisted != null) {
-                    val excludedNow = _uiState.value.hiddenMediaKeys + _uiState.value.titleReactions
-                        .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
-                        .keys
-                    _uiState.update { current ->
-                        val restored = current.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            isHeroCarouselLoading = false,
-                            isCatalogueRowsLoading = false,
-                            feed = persisted.feed,
-                            rankedHeroBanners = persisted.rankedHeroBanners,
-                            eiHeroPicks = persisted.eiHeroPicks,
-                            becauseYouWatchedGroups = persisted.becauseYouWatchedGroups,
-                            personalizedForYouRail = persisted.personalizedForYouRail,
-                            isPersonalizationActive = persisted.isPersonalizationActive,
-                            recentlyAddedRail = persisted.recentlyAddedRail,
-                            recommendedDiscoveriesRail = persisted.recommendedDiscoveriesRail,
-                            popularInInterestsRail = persisted.popularInInterestsRail,
-                            newEpisodesRail = persisted.newEpisodesRail,
-                            topRatedRail = persisted.topRatedRail,
-                            personalizedSections = persisted.personalizedSections,
-                            availableLanguages = persisted.availableLanguages,
-                            surprisePick = persisted.surprisePick,
-                            homepagePlan = persisted.homepagePlan,
-                            activeV3Composition = persisted.activeV3Composition,
-                            errorMessage = null
-                        )
-                        if (excludedNow.isEmpty()) restored else excludeKeysFromDiscoveryState(excludedNow, restored)
-                    }
-                    hasEstablishedSessionFeed = true
-                    updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
-                    syncSectionFlowsFromUiState()
-                    // On a genuine process cold start, revalidate EI once in the background and update the active session.
-                    if (coldStartRevalidationGate.compareAndSet(false, true)) {
-                        revalidateColdStartCompositionInBackground(scopeNow)
-                    }
-                    return@launch
-                }
-            }
-
-            var swrPaintedFresh = false
-            var swrHasCached = _uiState.value.feed != null
-            if (!wasExplicitRefresh && !swrHasCached) {
-                val cachedSnapshot = moviesRepository.getCachedHomeFeedWithinStaleCeiling()
-                ensureActive()
-                if (myLoadGen != loadGeneration.get()) return@launch
-                if (cachedSnapshot != null) {
-                    discoveryGeneration.incrementAndGet()
-                    discoveryJob?.cancel()
-                    val baseState = _uiState.value.copy(feed = cachedSnapshot.feed)
-                    val bundle = computeDiscoveryBundleOffMain(baseState)
-                    ensureActive()
-                    if (myLoadGen != loadGeneration.get()) return@launch
-                    val cachedOverlay = resolveCachedOverlaySafely(bundle.candidatePool, baseState.hiddenMediaKeys)
-                    discoveryGeneration.incrementAndGet()
-                    discoveryJob?.cancel()
-                    _uiState.update { current ->
-                        applyDiscoveryBundle(
-                            current = current,
-                            bundle = bundle,
-                            overlay = cachedOverlay
-                        ).copy(
-                            isLoading = false,
-                            isRefreshing = cachedSnapshot.isStale && cachedOverlay == null,
-                            isHeroCarouselLoading = false,
-                            isCatalogueRowsLoading = false,
-                            feed = cachedSnapshot.feed,
-                            errorMessage = null
-                        )
-                    }
-                    hasEstablishedSessionFeed = true
-                    updateHomepageLayoutState(
-                        if (cachedOverlay != null) HomepageLayoutState.COMPLETE_LAYOUT_PINNED
-                        else HomepageLayoutState.INITIAL_CONTENT_AVAILABLE
-                    )
-                    syncSectionFlowsFromUiState()
-                    swrHasCached = true
-                    swrPaintedFresh = !cachedSnapshot.isStale
-                    if (cachedOverlay != null) {
-                        persistCurrentLayoutSnapshotAsync()
-                        warmNextLaunchCachesInBackground(scopeNow)
-                        return@launch
-                    }
-                }
-            }
+            // Session-scoped in-memory cache: a fresh Discover session always requests a fresh feed
+            // from the primary provider rather than silently repopulating an old persisted snapshot.
+            val swrPaintedFresh = false
+            val swrHasCached = _uiState.value.feed != null
             if (!swrHasCached || wasExplicitRefresh) {
                 _uiState.update {
                     it.copy(
@@ -1965,6 +1886,7 @@ class MoviesHomeViewModel(
                     selectedKind = null,
                     selectedGenre = "All",
                     selectedCountry = "All",
+                    selectedSort = CatalogueSort.POPULAR,
                     isSearchFocused = false,
                     isLoadingSuggestions = false
                 )
@@ -1974,6 +1896,7 @@ class MoviesHomeViewModel(
                     selectedKind = shortcut.kind,
                     selectedGenre = shortcut.genre ?: "All",
                     selectedCountry = shortcut.country ?: "All",
+                    selectedSort = shortcut.sort,
                     isSearchFocused = false,
                     isLoadingSuggestions = false
                 )

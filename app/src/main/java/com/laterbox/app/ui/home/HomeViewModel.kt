@@ -206,14 +206,14 @@ class HomeViewModel(
         val filteredInbox = if (trimmedQuery.isBlank()) {
             linkIn.inbox.sortedWith(
                 compareBy<SavedLink> { it.isRead }.thenByDescending { it.createdAt }
-            ).take(4)
+            ).take(10)
         } else {
             linkIn.inbox.filter { link ->
                 link.title.contains(trimmedQuery, ignoreCase = true) ||
                     link.domain.contains(trimmedQuery, ignoreCase = true) ||
                     (link.personalNote?.contains(trimmedQuery, ignoreCase = true) == true) ||
                     (link.description?.contains(trimmedQuery, ignoreCase = true) == true)
-            }.take(6)
+            }.take(10)
         }
 
         val activeContinueKeys = activeContinueWatching.map { it.stableMediaKey }.toSet()
@@ -226,7 +226,7 @@ class HomeViewModel(
         }
 
         val (watchPicks, picksHeading) = when {
-            watchlistPicks.isNotEmpty() -> watchlistPicks.take(8) to "From Your Watchlist"
+            watchlistPicks.isNotEmpty() -> watchlistPicks.take(8) to "Your Watchlist"
             moviesEnabled && recsEnabled -> {
                 val discoveryPicks = mediaIn.cachedDiscovery
                     .filter { it.stableMediaKey !in activeContinueKeys && it.stableMediaKey !in mediaIn.dislikedKeys }

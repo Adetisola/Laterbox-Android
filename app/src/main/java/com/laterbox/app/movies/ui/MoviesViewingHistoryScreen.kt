@@ -298,7 +298,7 @@ fun MoviesViewingHistoryScreen(
                         activeSeasonGroup != null && activeSeriesGroup != null ->
                             "${activeSeriesGroup.title} · ${activeSeasonGroup.label}"
                         activeSeriesGroup != null -> activeSeriesGroup.title
-                        else -> "Viewing History"
+                        else -> "History"
                     }
                     Text(
                         text = headerTitle,

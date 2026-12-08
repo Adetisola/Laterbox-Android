@@ -425,9 +425,7 @@ class RedesignSystemAuditTest {
         }
 
         composeTestRule.onNodeWithTag("watch_container_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("watchlist_viewing_history_entry")
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag("watchlist_viewing_history_entry").assertDoesNotExist()
 
         composeTestRule.runOnIdle { stage = 1 }
         composeTestRule.onNodeWithTag("detail_ask_assistant_button")

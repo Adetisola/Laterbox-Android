@@ -341,13 +341,11 @@ fun MoviesScreen(
                                         color = colors.textSecondary
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Button(
+                                        com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                            text = "Retry",
                                             onClick = onRefresh,
-                                            colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
                                             modifier = Modifier.testTag("movies_retry_button")
-                                        ) {
-                                            Text("Retry")
-                                        }
+                                        )
                                         if (BuildConfig.DEBUG) {
                                             OutlinedButton(
                                                 onClick = { onToggleSampleFixtures(true) },
@@ -428,6 +426,44 @@ fun MoviesScreen(
                                 catalogueState.becauseYouWatchedGroups.any { it.items.isNotEmpty() } ||
                                 catalogueState.surprisePick != null
 
+                            val toastController = com.laterbox.app.ui.components.LocalLaterboxToastController.current
+                            LaunchedEffect(
+                                feed != null,
+                                uiState.cloudPersonalizationConsent,
+                                uiState.cloudPersonalizationBannerDismissed
+                            ) {
+                                if (feed != null &&
+                                    uiState.cloudPersonalizationConsent &&
+                                    !uiState.cloudPersonalizationBannerDismissed
+                                ) {
+                                    onDismissCloudPersonalizationBanner()
+                                    val openSettings = toastController?.showAndAwaitAction(
+                                        message = "Watch discovery uses Cloud Personalization.",
+                                        variant = com.laterbox.app.ui.components.LaterboxToastVariant.NEUTRAL,
+                                        actionLabel = "Settings"
+                                    ) == true
+                                    if (openSettings) {
+                                        onOpenPersonalizationPrivacySettings()
+                                    }
+                                }
+                            }
+
+                            val discoverQuickFilters = remember {
+                                listOf(
+                                    MoviesDiscoveryShortcut.MOVIES,
+                                    MoviesDiscoveryShortcut.TV_SERIES,
+                                    MoviesDiscoveryShortcut.SHORT_DRAMAS,
+                                    MoviesDiscoveryShortcut.TOP_RATED,
+                                    MoviesDiscoveryShortcut.ANIME,
+                                    MoviesDiscoveryShortcut.K_DRAMA
+                                )
+                            }
+                            val visibleFilteredItems by remember(uiState.filteredItems, uiState.hiddenMediaKeys) {
+                                derivedStateOf {
+                                    uiState.filteredItems.filterNot { it.stableMediaKey in uiState.hiddenMediaKeys }
+                                }
+                            }
+
                             LazyColumn(
                                 state = homeListState,
                                 modifier = Modifier
@@ -436,208 +472,235 @@ fun MoviesScreen(
                                 contentPadding = PaddingValues(top = 4.dp, bottom = effectiveBottomPadding),
                                 verticalArrangement = Arrangement.spacedBy(20.dp)
                             ) {
-                                // Notice banner for sample fixtures or explicit provider notices
-                                if (feed != null && (feed.containsSampleFixtures || !feed.activeProviderNotice.isNullOrBlank())) {
-                                    item(key = "notice_banner") {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (feed.containsSampleFixtures) {
-                                                colors.statusWarning.copy(alpha = 0.14f)
-                                            } else {
-                                                colors.accentContainer
-                                            },
-                                            border = BorderStroke(
-                                                0.75.dp,
-                                                if (feed.containsSampleFixtures) colors.statusWarning.copy(alpha = 0.35f)
-                                                else colors.accentPrimary.copy(alpha = 0.25f)
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp)
-                                                .testTag("movies_notice_banner")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(
-                                                    text = feed.activeProviderNotice ?: "Showing cached items",
-                                                    style = typography.metaText,
-                                                    color = colors.textPrimary,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                if (feed.containsSampleFixtures) {
-                                                    TextButton(onClick = { onToggleSampleFixtures(false) }) {
-                                                        Text("Use Live", color = colors.accentPrimary)
-                                                    }
-                                                } else {
-                                                    TextButton(onClick = onRefresh) {
-                                                        Text("Refresh", color = colors.accentPrimary)
-                                                    }
-                                                }
-                                            }
-                                        }
+                                val heroSlot = renderSlots.firstOrNull {
+                                    it.kind == com.laterbox.app.remoteconfig.MoviesHomeSlotKind.HERO_CAROUSEL
+                                }
+                                val heroSlides = heroSlot?.component?.slides.orEmpty()
+                                if (heroSlides.any { it.enabled } || heroState.isLoading || heroState.banners.isNotEmpty()) {
+                                    item(key = "hero_carousel") {
+                                        MoviesHeroCarouselSection(
+                                            heroCarouselStateFlow = heroCarouselStateFlow,
+                                            fallbackState = heroState,
+                                            hiddenMediaKeys = uiState.hiddenMediaKeys,
+                                            watchlistIds = watchlistIds,
+                                            offlineLookup = offlineLookup,
+                                            heroSlides = heroSlides,
+                                            maxItems = heroSlot?.maxItems ?: 6,
+                                            autoAdvanceIntervalMs = (heroSlot?.component?.autoAdvanceMs?.toLong() ?: 6_000L),
+                                            onOpenDetail = onOpenDetail,
+                                            onOpenPlayer = onOpenPlayer,
+                                            onToggleWatchlist = onToggleWatchlist,
+                                            onRemoteAction = onRemoteAction
+                                        )
                                     }
                                 }
 
-                                if (feed != null && uiState.cloudPersonalizationConsent && !uiState.cloudPersonalizationBannerDismissed) {
-                                    item(key = "cloud_personalization_disclosure_banner") {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = colors.accentContainer,
-                                            border = BorderStroke(0.75.dp, colors.accentPrimary.copy(alpha = 0.25f)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp)
-                                                .testTag("movies_cloud_personalization_banner")
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                // Inbox-style slightly rounded rectangular inline feed filters
+                                item(key = "discover_browse_shortcuts") {
+                                    LazyRow(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("movies_discover_browse_shortcuts"),
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        items(
+                                            items = discoverQuickFilters,
+                                            key = { "shortcut_${it.id}" }
+                                        ) { shortcut ->
+                                            val isSelected = uiState.activeShortcut == shortcut
+                                            Surface(
+                                                onClick = { onSelectShortcut(shortcut) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (isSelected) colors.accentPrimary else colors.surfacePrimary,
+                                                border = if (isSelected) null else BorderStroke(1.dp, colors.borderSubtle),
+                                                modifier = Modifier
+                                                    .heightIn(min = 38.dp)
+                                                    .testTag("discover_shortcut_${shortcut.id}")
                                             ) {
-                                                Text(
-                                                    text = "Laterbox personalizes Movies discovery using Gemini-powered Cloud Personalization across your searches, viewing activity, and discovery choices.",
-                                                    style = typography.metaText,
-                                                    color = colors.textPrimary
-                                                )
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.End
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    TextButton(onClick = onOptOutCloudPersonalization) {
-                                                        Text("Opt Out", color = colors.textSecondary)
-                                                    }
-                                                    TextButton(onClick = onOpenPersonalizationPrivacySettings) {
-                                                        Text("Manage", color = colors.accentPrimary)
-                                                    }
-                                                    TextButton(onClick = onDismissCloudPersonalizationBanner) {
-                                                        Text("Got it", color = colors.accentPrimary)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                var catalogueFallbackEmitted = false
-
-                                // Server-driven allowlisted UI components & ordered rails
-                                renderSlots.forEach { slot ->
-                                    when (slot.kind) {
-                                        com.laterbox.app.remoteconfig.MoviesHomeSlotKind.ANNOUNCEMENT_BANNER -> Unit
-
-                                        com.laterbox.app.remoteconfig.MoviesHomeSlotKind.FEATURED_CALLOUT_CARD -> {
-                                            val comp = slot.component ?: return@forEach
-                                            item(key = slot.key) {
-                                                com.laterbox.app.remoteconfig.RemoteFeaturedCalloutCard(
-                                                    component = comp,
-                                                    onActionClick = onRemoteAction,
-                                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                                )
-                                            }
-                                        }
-
-                                        com.laterbox.app.remoteconfig.MoviesHomeSlotKind.HERO_CAROUSEL -> {
-                                            val heroSlides = slot.component?.slides.orEmpty()
-                                            if (heroSlides.any { it.enabled } || heroState.isLoading || heroState.banners.isNotEmpty()) {
-                                                item(key = "hero_carousel") {
-                                                    MoviesHeroCarouselSection(
-                                                        heroCarouselStateFlow = heroCarouselStateFlow,
-                                                        fallbackState = heroState,
-                                                        hiddenMediaKeys = uiState.hiddenMediaKeys,
-                                                        watchlistIds = watchlistIds,
-                                                        offlineLookup = offlineLookup,
-                                                        heroSlides = heroSlides,
-                                                        maxItems = slot.maxItems,
-                                                        autoAdvanceIntervalMs = (slot.component?.autoAdvanceMs?.toLong() ?: 6_000L),
-                                                        onOpenDetail = onOpenDetail,
-                                                        onOpenPlayer = onOpenPlayer,
-                                                        onToggleWatchlist = onToggleWatchlist,
-                                                        onRemoteAction = onRemoteAction
+                                                    Text(
+                                                        text = shortcut.label,
+                                                        style = typography.uiLabel.copy(
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                                        ),
+                                                        color = if (isSelected) colors.onAccentPrimary else colors.textPrimary,
+                                                        maxLines = 1
                                                     )
                                                 }
                                             }
-                                            item(key = "discover_browse_shortcuts") {
-                                                LazyRow(
+                                        }
+                                    }
+                                }
+
+                                if (uiState.isFilteredMode) {
+                                    when {
+                                        uiState.isLoadingFiltered && visibleFilteredItems.isEmpty() -> {
+                                            item(key = "discover_filtered_loading") {
+                                                Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .testTag("movies_discover_browse_shortcuts"),
-                                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                        .padding(vertical = 40.dp),
+                                                    contentAlignment = Alignment.Center
                                                 ) {
-                                                    item(key = "shortcut_movies") {
-                                                        FilterChipPill(
-                                                            label = "Movies",
-                                                            selected = false,
-                                                            onClick = { onOpenCatalogueWithSort(MediaKind.MOVIE, null, CatalogueSort.POPULAR, null) },
-                                                            modifier = Modifier.testTag("discover_shortcut_movies")
-                                                        )
+                                                    CircularProgressIndicator(color = colors.accentPrimary)
+                                                }
+                                            }
+                                        }
+                                        uiState.filteredError != null && visibleFilteredItems.isEmpty() -> {
+                                            item(key = "discover_filtered_error") {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                ) {
+                                                    Text(
+                                                        text = uiState.filteredError,
+                                                        style = typography.bodySecondary,
+                                                        color = colors.textSecondary
+                                                    )
+                                                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                                        text = "Clear Filter",
+                                                        onClick = onResetFilters
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        visibleFilteredItems.isEmpty() -> {
+                                            item(key = "discover_filtered_empty") {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "No matching titles found.",
+                                                        style = typography.bodySecondary,
+                                                        color = colors.textSecondary
+                                                    )
+                                                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                                        text = "Clear Filter",
+                                                        onClick = onResetFilters
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        else -> {
+                                            val rows = visibleFilteredItems.chunked(3)
+                                            items(
+                                                items = rows.indices.toList(),
+                                                key = { rowIdx -> "discover_filtered_row_$rowIdx" }
+                                            ) { rowIdx ->
+                                                val rowItems = rows[rowIdx]
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 16.dp)
+                                                        .testTag("discover_filtered_grid_row_$rowIdx"),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    rowItems.forEach { item ->
+                                                        Box(modifier = Modifier.weight(1f)) {
+                                                            MoviePosterCard(
+                                                                item = item,
+                                                                onClick = { onOpenDetail(item.providerId, item.id) },
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                offlineAvailability = offlineLookup.availabilityForTitle(item),
+                                                                isInWatchlist = item.compositeId in watchlistIds,
+                                                                isWatched = uiState.isTitleCompleted(item),
+                                                                onToggleWatchlist = onToggleWatchlist,
+                                                                onMarkWatched = onMarkWatched,
+                                                                onMarkUnwatched = onMarkUnwatched,
+                                                                onHideTitle = onHideTitle,
+                                                                titleReaction = uiState.reactionFor(item),
+                                                                onSetTitleReaction = onSetTitleReaction
+                                                            )
+                                                        }
                                                     }
-                                                    item(key = "shortcut_series") {
-                                                        FilterChipPill(
-                                                            label = "TV Series",
-                                                            selected = false,
-                                                            onClick = { onOpenCatalogueWithSort(MediaKind.TV_SERIES, null, CatalogueSort.POPULAR, null) },
-                                                            modifier = Modifier.testTag("discover_shortcut_series")
-                                                        )
+                                                    repeat(3 - rowItems.size) {
+                                                        Spacer(modifier = Modifier.weight(1f))
                                                     }
-                                                    item(key = "shortcut_short_dramas") {
-                                                        FilterChipPill(
-                                                            label = "Short Dramas",
-                                                            selected = false,
-                                                            onClick = { onOpenCatalogueWithSort(MediaKind.SHORT_DRAMA, null, CatalogueSort.POPULAR, null) },
-                                                            modifier = Modifier.testTag("discover_shortcut_short_dramas")
-                                                        )
-                                                    }
-                                                    item(key = "shortcut_top_rated") {
-                                                        FilterChipPill(
-                                                            label = "Top Rated",
-                                                            selected = false,
-                                                            onClick = { onOpenCatalogueWithSort(null, null, CatalogueSort.TOP_RATED, null) },
-                                                            modifier = Modifier.testTag("discover_shortcut_top_rated")
-                                                        )
-                                                    }
-                                                    item(key = "shortcut_anime") {
-                                                        FilterChipPill(
-                                                            label = "Anime",
-                                                            selected = false,
-                                                            onClick = { onOpenCatalogueWithSort(null, "Anime", CatalogueSort.POPULAR, null) },
-                                                            modifier = Modifier.testTag("discover_shortcut_anime")
-                                                        )
-                                                    }
-                                                    item(key = "shortcut_kdrama") {
-                                                        FilterChipPill(
-                                                            label = "K-Drama",
-                                                            selected = false,
-                                                            onClick = { onOpenCatalogueWithSort(MediaKind.TV_SERIES, "Drama", CatalogueSort.POPULAR, "Korea") },
-                                                            modifier = Modifier.testTag("discover_shortcut_kdrama")
-                                                        )
+                                                }
+                                            }
+                                            if (uiState.filteredHasMore) {
+                                                item(key = "discover_filtered_load_more") {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (uiState.isLoadingFiltered) {
+                                                            CircularProgressIndicator(
+                                                                modifier = Modifier.size(24.dp),
+                                                                color = colors.accentPrimary,
+                                                                strokeWidth = 2.dp
+                                                            )
+                                                        } else {
+                                                            com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                                                text = "Load More",
+                                                                onClick = onLoadMoreFiltered,
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .testTag("discover_filtered_load_more_button")
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
+                                    }
+                                } else {
+                                    // Continue Watching immediately below hero carousel & quick-filter strip
+                                    if (continueWatchingState.items.isNotEmpty() || continueWatchingState.isLoading) {
+                                        item(key = "continue_watching_rail") {
+                                            MoviesContinueWatchingSection(
+                                                continueWatchingStateFlow = continueWatchingStateFlow,
+                                                fallbackState = continueWatchingState,
+                                                customTitle = "Continue Watching",
+                                                maxItems = 12,
+                                                offlineLookup = offlineLookup,
+                                                onOpenPlayer = onOpenPlayer,
+                                                onOpenDetail = onOpenDetail,
+                                                onRestartContinueWatching = onRestartContinueWatching,
+                                                onMarkContinueWatchingWatched = onMarkContinueWatchingWatched,
+                                                onRemoveContinueWatching = onRemoveContinueWatching,
+                                                reactionForHistory = uiState::reactionForHistory,
+                                                onSetHistoryTitleReaction = onSetHistoryTitleReaction
+                                            )
+                                        }
+                                    }
 
-                                        com.laterbox.app.remoteconfig.MoviesHomeSlotKind.CONTENT_RAIL -> when (slot.railId) {
-                                            "continue_watching" -> if (continueWatchingState.items.isNotEmpty() || continueWatchingState.isLoading) {
-                                                item(key = "continue_watching_rail") {
-                                                    MoviesContinueWatchingSection(
-                                                        continueWatchingStateFlow = continueWatchingStateFlow,
-                                                        fallbackState = continueWatchingState,
-                                                        customTitle = slot.customTitle,
-                                                        maxItems = slot.maxItems,
-                                                        offlineLookup = offlineLookup,
-                                                        onOpenPlayer = onOpenPlayer,
-                                                        onOpenDetail = onOpenDetail,
-                                                        onRestartContinueWatching = onRestartContinueWatching,
-                                                        onMarkContinueWatchingWatched = onMarkContinueWatchingWatched,
-                                                        onRemoveContinueWatching = onRemoveContinueWatching,
-                                                        reactionForHistory = uiState::reactionForHistory,
-                                                        onSetHistoryTitleReaction = onSetHistoryTitleReaction
+                                    var catalogueFallbackEmitted = false
+
+                                    // Server-driven allowlisted UI components & ordered rails
+                                    renderSlots.forEach { slot ->
+                                        when (slot.kind) {
+                                            com.laterbox.app.remoteconfig.MoviesHomeSlotKind.ANNOUNCEMENT_BANNER -> Unit
+                                            com.laterbox.app.remoteconfig.MoviesHomeSlotKind.HERO_CAROUSEL -> Unit
+
+                                            com.laterbox.app.remoteconfig.MoviesHomeSlotKind.FEATURED_CALLOUT_CARD -> {
+                                                val comp = slot.component ?: return@forEach
+                                                item(key = slot.key) {
+                                                    com.laterbox.app.remoteconfig.RemoteFeaturedCalloutCard(
+                                                        component = comp,
+                                                        onActionClick = onRemoteAction,
+                                                        modifier = Modifier.padding(horizontal = 16.dp)
                                                     )
                                                 }
                                             }
+
+                                            com.laterbox.app.remoteconfig.MoviesHomeSlotKind.CONTENT_RAIL -> when (slot.railId) {
+                                                "continue_watching" -> Unit
 
                                             "watchlist" -> if (uiState.watchlist.isNotEmpty()) {
                                                 item(key = "watchlist_rail") {
@@ -1253,13 +1316,14 @@ fun MoviesScreen(
                                     }
                                 }
 
-                                if (!catalogueFallbackEmitted && catalogueState.isLoading && !hasCatalogueContent) {
-                                    item(key = "catalogue_loading_skeleton") {
-                                        Box(modifier = Modifier.testTag("movies_loading_skeleton")) {
-                                            CatalogueRailsSkeleton(
-                                                railCount = 2,
-                                                modifier = Modifier.testTag("movies_catalogue_skeleton")
-                                            )
+                                    if (!catalogueFallbackEmitted && catalogueState.isLoading && !hasCatalogueContent) {
+                                        item(key = "catalogue_loading_skeleton") {
+                                            Box(modifier = Modifier.testTag("movies_loading_skeleton")) {
+                                                CatalogueRailsSkeleton(
+                                                    railCount = 2,
+                                                    modifier = Modifier.testTag("movies_catalogue_skeleton")
+                                                )
+                                            }
                                         }
                                     }
                                 }

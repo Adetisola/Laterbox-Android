@@ -704,6 +704,9 @@ fun MovieDetailScreen(
                                         )
 
                                         // Top navigation bar
+                                        val topActionShape = RoundedCornerShape(12.dp)
+                                        val topActionBg = Color.Black.copy(alpha = 0.44f)
+                                        val topActionBorder = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f))
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -713,8 +716,9 @@ fun MovieDetailScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Surface(
-                                                shape = CircleShape,
-                                                color = Color.Black.copy(alpha = 0.50f),
+                                                shape = topActionShape,
+                                                color = topActionBg,
+                                                border = topActionBorder,
                                                 modifier = Modifier.size(48.dp)
                                             ) {
                                                 IconButton(
@@ -736,8 +740,9 @@ fun MovieDetailScreen(
                                             ) {
                                                 if (onAskAssistant != null) {
                                                     Surface(
-                                                        shape = CircleShape,
-                                                        color = Color.Black.copy(alpha = 0.50f),
+                                                        shape = topActionShape,
+                                                        color = topActionBg,
+                                                        border = topActionBorder,
                                                         modifier = Modifier.size(48.dp)
                                                     ) {
                                                         IconButton(
@@ -759,8 +764,9 @@ fun MovieDetailScreen(
                                                     }
                                                 }
                                                 Surface(
-                                                    shape = CircleShape,
-                                                    color = Color.Black.copy(alpha = 0.50f),
+                                                    shape = topActionShape,
+                                                    color = topActionBg,
+                                                    border = topActionBorder,
                                                     modifier = Modifier.size(48.dp)
                                                 ) {
                                                     IconButton(
@@ -780,8 +786,9 @@ fun MovieDetailScreen(
                                                 }
                                                 Box {
                                                     Surface(
-                                                        shape = CircleShape,
-                                                        color = Color.Black.copy(alpha = 0.50f),
+                                                        shape = topActionShape,
+                                                        color = topActionBg,
+                                                        border = topActionBorder,
                                                         modifier = Modifier.size(48.dp)
                                                     ) {
                                                         IconButton(
@@ -1208,79 +1215,38 @@ fun MovieDetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Button(
+                                        val watchedCount = uiState.seriesProgress?.totalWatchedEpisodes ?: 0
+                                        val ctaLabel = when {
+                                            playSeason != null && playEpisode != null && isResume ->
+                                                "Resume S${playSeason}·E${playEpisode}"
+                                            playSeason != null && playEpisode != null && uiState.nextUnwatchedTarget != null && watchedCount > 0 ->
+                                                "Continue S${playSeason}·E${playEpisode}"
+                                            playSeason != null && playEpisode != null ->
+                                                "Watch S${playSeason}·E${playEpisode}"
+                                            isResume ->
+                                                "Resume"
+                                            uiState.isTitleCompleted ->
+                                                "Rewatch"
+                                            else ->
+                                                "Watch now"
+                                        }
+                                        com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                            text = ctaLabel,
+                                            leadingIcon = LaterboxIcons.Play,
                                             onClick = { onPlayClick(playSeason, playEpisode) },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = colors.accentPrimary,
-                                                contentColor = colors.onAccentPrimary
-                                            ),
-                                            shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(48.dp)
                                                 .testTag("detail_watch_button")
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(LaterboxIcons.Play),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            val watchedCount = uiState.seriesProgress?.totalWatchedEpisodes ?: 0
-                                            val ctaLabel = when {
-                                                playSeason != null && playEpisode != null && isResume ->
-                                                    "Resume S${playSeason}·E${playEpisode}"
-                                                playSeason != null && playEpisode != null && uiState.nextUnwatchedTarget != null && watchedCount > 0 ->
-                                                    "Continue S${playSeason}·E${playEpisode}"
-                                                playSeason != null && playEpisode != null ->
-                                                    "Watch S${playSeason}·E${playEpisode}"
-                                                isResume ->
-                                                    "Resume"
-                                                uiState.isTitleCompleted ->
-                                                    "Rewatch"
-                                                else ->
-                                                    "Watch now"
-                                            }
-                                            Text(
-                                                text = ctaLabel,
-                                                style = typography.buttonLabel,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                        )
 
                                         if (hasAuthorisedDownloads) {
-                                            OutlinedButton(
-                                                onClick = { showDownloadDialog = true },
+                                            com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                                text = if (uiState.isEnqueuingDownload) "Starting…" else "Download",
+                                                leadingIcon = LaterboxIcons.Download,
                                                 enabled = !uiState.isEnqueuingDownload,
-                                                border = BorderStroke(1.dp, colors.borderSubtle),
-                                                shape = RoundedCornerShape(14.dp),
-                                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                                modifier = Modifier
-                                                    .height(48.dp)
-                                                    .testTag("detail_download_button")
-                                            ) {
-                                                if (uiState.isEnqueuingDownload) {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(16.dp),
-                                                        strokeWidth = 2.dp,
-                                                        color = colors.accentPrimary
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        painter = painterResource(LaterboxIcons.Download),
-                                                        contentDescription = "Download",
-                                                        tint = colors.accentPrimary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "Download",
-                                                    style = typography.buttonLabel,
-                                                    color = colors.textPrimary
-                                                )
-                                            }
+                                                onClick = { showDownloadDialog = true },
+                                                modifier = Modifier.testTag("detail_download_button")
+                                            )
                                         }
                                     }
 
@@ -1405,16 +1371,13 @@ fun MovieDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val quickActionShape = RoundedCornerShape(10.dp)
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = if (uiState.memberCollectionIds.isNotEmpty()) colors.accentContainer else colors.surfacePrimary,
-                                    border = BorderStroke(
-                                        0.75.dp,
-                                        if (uiState.memberCollectionIds.isNotEmpty()) colors.accentPrimary else colors.borderSubtle
-                                    ),
+                                    shape = quickActionShape,
+                                    color = if (uiState.memberCollectionIds.isNotEmpty()) colors.accentContainer else colors.surfaceSecondary,
                                     modifier = Modifier
                                         .heightIn(min = 40.dp)
-                                        .clip(RoundedCornerShape(20.dp))
+                                        .clip(quickActionShape)
                                         .clickable { showCollectionDialog = true }
                                         .testTag("detail_quick_collection_button")
                                 ) {
@@ -1440,15 +1403,11 @@ fun MovieDetailScreen(
                                 }
 
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = if (uiState.viewingReminder != null) colors.accentContainer else colors.surfacePrimary,
-                                    border = BorderStroke(
-                                        0.75.dp,
-                                        if (uiState.viewingReminder != null) colors.accentPrimary else colors.borderSubtle
-                                    ),
+                                    shape = quickActionShape,
+                                    color = if (uiState.viewingReminder != null) colors.accentContainer else colors.surfaceSecondary,
                                     modifier = Modifier
                                         .heightIn(min = 40.dp)
-                                        .clip(RoundedCornerShape(20.dp))
+                                        .clip(quickActionShape)
                                         .clickable { showReminderPicker = true }
                                         .testTag("detail_quick_remind_button")
                                 ) {
@@ -1472,15 +1431,11 @@ fun MovieDetailScreen(
                                 }
 
                                 Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = if (uiState.isTitleCompleted) colors.accentContainer else colors.surfacePrimary,
-                                    border = BorderStroke(
-                                        0.75.dp,
-                                        if (uiState.isTitleCompleted) colors.accentPrimary else colors.borderSubtle
-                                    ),
+                                    shape = quickActionShape,
+                                    color = if (uiState.isTitleCompleted) colors.accentContainer else colors.surfaceSecondary,
                                     modifier = Modifier
                                         .heightIn(min = 40.dp)
-                                        .clip(RoundedCornerShape(20.dp))
+                                        .clip(quickActionShape)
                                         .clickable {
                                             if (uiState.isTitleCompleted) {
                                                 onMarkUnwatched()

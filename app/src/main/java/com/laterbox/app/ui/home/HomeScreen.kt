@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,10 +37,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -152,12 +157,12 @@ fun HomeScreen(
     ) {
         LaterboxPrimaryTopBar(
             title = greetingTitle,
-            subtitle = greetingSubtitle,
+            subtitle = null,
             showAssistant = assistantEnabled,
             onAssistantClick = onAssistantClick,
             unreadNotificationsCount = uiState.unreadNotificationCount,
             onNotificationsClick = onNotificationHistoryClick,
-            onSettingsClick = onSettingsClick
+            onSettingsClick = null
         )
 
         // Search & Immediate Save Strip
@@ -325,14 +330,51 @@ fun HomeScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(spacing.md)
                 ) {
-                    // 1. Continue Watching (verified progress only)
+                    // 1. Recent Inbox (horizontal carousel, up to 10 recent items)
+                    if (uiState.recentInbox.isNotEmpty()) {
+                        item(key = "home_section_inbox", contentType = "home_inbox_carousel") {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                                val badgeSuffix = if (uiState.unreadInboxCount > 0) " (${uiState.unreadInboxCount} unread)" else ""
+                                HomeSectionHeader(
+                                    title = "Recent Inbox$badgeSuffix",
+                                    actionLabel = "Open Inbox →",
+                                    onActionClick = onOpenInboxTab
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = spacing.base),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+                                    modifier = Modifier.testTag("home_recent_inbox_carousel")
+                                ) {
+                                    items(
+                                        items = uiState.recentInbox.take(10),
+                                        key = { "home_link_${it.id}" },
+                                        contentType = { "home_inbox_card" }
+                                    ) { link ->
+                                        SavedLinkCard(
+                                            link = link,
+                                            onClick = { onLinkClick(link) },
+                                            onQuickOpenClick = { onQuickOpenClick(link) },
+                                            viewMode = InboxViewMode.EDITORIAL,
+                                            onToggleRead = { onToggleRead(link) },
+                                            onArchive = { onArchive(link) },
+                                            onDelete = { onDelete(link) },
+                                            isMediaReady = link.id in uiState.mediaReadyLinkIds,
+                                            modifier = Modifier.width(276.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Continue Watching (verified progress only, with visible more button + long-press menu)
                     if (uiState.continueWatching.isNotEmpty()) {
                         item(key = "home_section_continue", contentType = "home_continue_section") {
                             Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
                                 HomeSectionHeader(
                                     title = "Continue Watching",
-                                    actionLabel = "Watch →",
-                                    onActionClick = onOpenWatchTab
+                                    actionLabel = null,
+                                    onActionClick = null
                                 )
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = spacing.base),
@@ -345,7 +387,19 @@ fun HomeScreen(
                                     ) { item ->
                                         ContinueWatchingHomeCard(
                                             item = item,
-                                            onClick = { onContinueWatchingClick(item) }
+                                            onClick = { onContinueWatchingClick(item) },
+                                            onOpenDetail = {
+                                                onMoviePickClick(
+                                                    MovieTitleSummary(
+                                                        id = item.titleId,
+                                                        providerId = item.providerId,
+                                                        kind = item.kind,
+                                                        title = item.title,
+                                                        posterUrl = item.posterUrl,
+                                                        backdropUrl = item.backdropUrl
+                                                    )
+                                                )
+                                            }
                                         )
                                     }
                                 }
@@ -353,7 +407,35 @@ fun HomeScreen(
                         }
                     }
 
-                    // 2. Due & Upcoming Reminders
+                    // 3. Your Watchlist (omitted if empty; no redundant "Browse Watch ->" link)
+                    if (uiState.showWatchSection && uiState.watchPicks.isNotEmpty()) {
+                        item(key = "home_section_watch_picks", contentType = "home_watch_picks_section") {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                                HomeSectionHeader(
+                                    title = uiState.watchPicksHeading,
+                                    actionLabel = null,
+                                    onActionClick = null
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = spacing.base),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.sm)
+                                ) {
+                                    items(
+                                        items = uiState.watchPicks,
+                                        key = { "pick_${it.stableMediaKey}" },
+                                        contentType = { "home_watch_pick_card" }
+                                    ) { title ->
+                                        HomeWatchPickCard(
+                                            item = title,
+                                            onClick = { onMoviePickClick(title) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Due & Upcoming Reminders
                     if (uiState.upcomingReminders.isNotEmpty()) {
                         item(key = "home_section_reminders_header", contentType = "section_header") {
                             HomeSectionHeader(
@@ -376,36 +458,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // 3. Recent Inbox (Matter-style clean rows)
-                    if (uiState.recentInbox.isNotEmpty()) {
-                        item(key = "home_section_inbox_header", contentType = "section_header") {
-                            val badgeSuffix = if (uiState.unreadInboxCount > 0) " (${uiState.unreadInboxCount} unread)" else ""
-                            HomeSectionHeader(
-                                title = "Recent Inbox$badgeSuffix",
-                                actionLabel = "Open Inbox →",
-                                onActionClick = onOpenInboxTab
-                            )
-                        }
-                        items(
-                            items = uiState.recentInbox,
-                            key = { "home_link_${it.id}" },
-                            contentType = { link -> savedLinkCardContentType(link, InboxViewMode.EDITORIAL) }
-                        ) { link ->
-                            SavedLinkCard(
-                                link = link,
-                                onClick = { onLinkClick(link) },
-                                onQuickOpenClick = { onQuickOpenClick(link) },
-                                viewMode = InboxViewMode.EDITORIAL,
-                                onToggleRead = { onToggleRead(link) },
-                                onArchive = { onArchive(link) },
-                                onDelete = { onDelete(link) },
-                                isMediaReady = link.id in uiState.mediaReadyLinkIds,
-                                modifier = Modifier.padding(horizontal = spacing.base)
-                            )
-                        }
-                    }
-
-                    // 4. Quick Collection Jump Pills
+                    // 5. Quick Collection Jump Pills
                     if (uiState.collections.isNotEmpty() && !uiState.isSearchActive) {
                         item(key = "home_section_collections", contentType = "home_collections_row") {
                             Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
@@ -437,34 +490,6 @@ fun HomeScreen(
                                                 modifier = Modifier.padding(horizontal = spacing.md, vertical = 10.dp)
                                             )
                                         }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 5. Watch Picks (Watchlist / Cached Discovery Picks — omitted if empty)
-                    if (uiState.showWatchSection && uiState.watchPicks.isNotEmpty()) {
-                        item(key = "home_section_watch_picks", contentType = "home_watch_picks_section") {
-                            Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
-                                HomeSectionHeader(
-                                    title = uiState.watchPicksHeading,
-                                    actionLabel = "Browse Watch →",
-                                    onActionClick = onOpenWatchTab
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = spacing.base),
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.sm)
-                                ) {
-                                    items(
-                                        items = uiState.watchPicks,
-                                        key = { "pick_${it.stableMediaKey}" },
-                                        contentType = { "home_watch_pick_card" }
-                                    ) { title ->
-                                        HomeWatchPickCard(
-                                            item = title,
-                                            onClick = { onMoviePickClick(title) }
-                                        )
                                     }
                                 }
                             }
@@ -518,15 +543,18 @@ private fun HomeSectionHeader(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ContinueWatchingHomeCard(
     item: WatchHistoryItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onOpenDetail: () -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
     val context = LocalContext.current
+    var showMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val imageUrl = item.backdropUrl?.takeIf { it.startsWith("http", true) }
         ?: item.posterUrl?.takeIf { it.startsWith("http", true) }
     val imageRequest = remember(imageUrl, context) {
@@ -549,12 +577,16 @@ private fun ContinueWatchingHomeCard(
         }
 
     Surface(
-        onClick = onClick,
         shape = LaterboxShapeTokens.Card,
         color = colors.surfacePrimary,
         border = BorderStroke(spacing.hairline, colors.borderSubtle),
         modifier = Modifier
             .width(228.dp)
+            .clip(LaterboxShapeTokens.Card)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { showMenu = true }
+            )
             .semantics(mergeDescendants = true) {
                 contentDescription = "Continue watching ${item.title}, $episodeText"
             }
@@ -582,6 +614,50 @@ private fun ContinueWatchingHomeCard(
                         tint = colors.accentPrimary,
                         modifier = Modifier.size(28.dp)
                     )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                ) {
+                    Surface(
+                        onClick = { showMenu = true },
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Black.copy(alpha = 0.58f),
+                        modifier = Modifier
+                            .size(30.dp)
+                            .testTag("home_continue_more_${item.titleId}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(id = LaterboxIcons.MoreVertical),
+                                contentDescription = "More options for ${item.title}",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                        containerColor = colors.surfaceElevated
+                    ) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Resume", color = colors.textPrimary) },
+                            onClick = {
+                                showMenu = false
+                                onClick()
+                            }
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("View Details", color = colors.textPrimary) },
+                            onClick = {
+                                showMenu = false
+                                onOpenDetail()
+                            }
+                        )
+                    }
                 }
 
                 Surface(
@@ -735,7 +811,6 @@ private fun HomeWatchPickCard(
     Column(
         modifier = Modifier
             .width(116.dp)
-            .clip(LaterboxShapeTokens.MediaPoster)
             .clickable(role = Role.Button, onClick = onClick)
             .testTag("home_watch_pick_${item.id}")
     ) {

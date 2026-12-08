@@ -206,63 +206,6 @@ fun MoviesWatchlistScreen(
             }
         }
 
-        // Visible Secondary Viewing History Entry (discoverable without overflow menu hunting)
-        if (onOpenViewingHistory != null) {
-            Surface(
-                shape = RoundedCornerShape(spacing.cardRadius),
-                color = colors.surfacePrimary,
-                border = BorderStroke(spacing.hairline, colors.borderSubtle),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(spacing.cardRadius))
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "Open Viewing History",
-                        onClick = onOpenViewingHistory
-                    )
-                    .testTag("watchlist_viewing_history_entry")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(LaterboxIcons.Clock),
-                        contentDescription = null,
-                        tint = colors.accentPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Viewing History",
-                            style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Recently watched & hidden titles",
-                            style = typography.metaText,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        painter = painterResource(LaterboxIcons.ChevronRight),
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
         when {
             isLoading && watchlist.isEmpty() -> {
                 MediaCatalogueSkeletonGrid(

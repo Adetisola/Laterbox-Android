@@ -142,6 +142,41 @@ fun QueueTaskCard(
                 DownloadState.DOWNLOADING, DownloadState.PROCESSING -> {
                     val stage = task.stage
                     val isIndeterminate = stage?.isIndeterminate == true || (task.progress <= 0 && task.status != DownloadState.DOWNLOADING)
+                    val speedPart = task.speedBps?.takeIf { it > 0L }?.let { formatSpeed(it) }
+                    val etaPart = task.etaSeconds?.takeIf { it > 0L }?.let { "${formatEta(it)} left" }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Text(
+                            text = if (isIndeterminate) {
+                                if (task.status == DownloadState.PROCESSING) "Finalizing…" else "Preparing…"
+                            } else {
+                                "${task.progress.coerceIn(0, 100)}%"
+                            },
+                            style = typography.titleLarge.copy(
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = colors.accentPrimary,
+                            modifier = Modifier.testTag("queue_task_percent_${task.id}")
+                        )
+                        val rightMeta = listOfNotNull(speedPart, etaPart).joinToString(" · ")
+                        if (rightMeta.isNotEmpty()) {
+                            Text(
+                                text = rightMeta,
+                                style = typography.metaText.copy(fontWeight = FontWeight.Medium),
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
                     if (isIndeterminate) {
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -164,27 +199,22 @@ fun QueueTaskCard(
                             trackColor = colors.surfaceSecondary
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val stageLabel = stage?.label ?: if (task.status == DownloadState.PROCESSING) "Processing" else "Downloading"
-                        val detail = if (!task.stageDetail.isNullOrBlank()) " · ${task.stageDetail}" else ""
-                        val speedPart = task.speedBps?.takeIf { it > 0L }?.let { " · ${formatSpeed(it)}" }.orEmpty()
-                        val etaPart = task.etaSeconds?.takeIf { it > 0L }?.let { " · ${formatEta(it)} left" }.orEmpty()
-                        val progressText = if (isIndeterminate) {
-                            "$stageLabel$detail"
-                        } else {
-                            "$stageLabel · ${task.progress}% · $downloadedOfTotalText$speedPart$etaPart$detail"
-                        }
+                        val sizeLine = listOfNotNull(
+                            downloadedOfTotalText.takeIf { it.isNotBlank() },
+                            task.stageDetail?.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ")
                         Text(
-                            text = progressText,
+                            text = sizeLine,
                             style = typography.caption,
                             color = colors.textSecondary,
                             modifier = Modifier.weight(1f),
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         TextButton(onClick = onPauseTask) {
