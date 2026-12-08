@@ -317,6 +317,7 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.navigation.compose)
+    implementation(libs.haze)
 
     // Data & Local Persistence
     implementation(libs.room.runtime)

@@ -1,13 +1,8 @@
 package com.laterbox.app.ui.components
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -102,7 +98,8 @@ fun LaterboxDockedBottomBar(
     hasNewEpisodes: Boolean = false,
     profilePhotoUrl: String? = null,
     showWatchTab: Boolean = true,
-    ownNavigationBarInsets: Boolean = true
+    ownNavigationBarInsets: Boolean = true,
+    hazeState: dev.chrisbanes.haze.HazeState? = LocalLaterboxHazeState.current
 ) {
     val colors = LaterboxTheme.colors
     val reducedMotion = rememberReducedMotion()
@@ -115,25 +112,53 @@ fun LaterboxDockedBottomBar(
         }
     }
 
-    val translucentBase = if (colors.isDark) {
-        colors.surfacePrimary.copy(alpha = 0.84f)
-    } else {
-        colors.surfacePrimary.copy(alpha = 0.86f)
+    // Single coordinated transition driving both parent cluster weights and contextual item
+    // outward reveal so all surrounding destinations reposition fluidly in lockstep.
+    val dockTransition = androidx.compose.animation.core.updateTransition(
+        targetState = currentDestination,
+        label = "docked_nav_transition"
+    )
+    val watchExpansion by dockTransition.animateFloat(
+        transitionSpec = {
+            if (targetState == DockedNavDestination.WATCH) {
+                LaterboxMotion.spatialExpandSpec(reducedMotion = reducedMotion)
+            } else {
+                LaterboxMotion.spatialCollapseSpec(reducedMotion = reducedMotion)
+            }
+        },
+        label = "watch_cluster_expansion"
+    ) { dest ->
+        if (dest == DockedNavDestination.WATCH) 1f else 0f
     }
+    val inboxExpansion by dockTransition.animateFloat(
+        transitionSpec = {
+            if (targetState == DockedNavDestination.INBOX) {
+                LaterboxMotion.spatialExpandSpec(reducedMotion = reducedMotion)
+            } else {
+                LaterboxMotion.spatialCollapseSpec(reducedMotion = reducedMotion)
+            }
+        },
+        label = "inbox_cluster_expansion"
+    ) { dest ->
+        if (dest == DockedNavDestination.INBOX) 1f else 0f
+    }
+
     val topSheen = Brush.verticalGradient(
         colors = listOf(
-            colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.24f else 0.34f),
+            colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.18f else 0.28f),
             Color.Transparent
         )
     )
 
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("laterbox_docked_bottom_bar"),
-        color = translucentBase,
-        shadowElevation = LaterboxTheme.elevations.flat,
-        tonalElevation = 0.dp
+            .laterboxFrostedChrome(
+                hazeState = hazeState,
+                baseColor = colors.surfacePrimary,
+                isDark = colors.isDark
+            )
+            .testTag("laterbox_docked_bottom_bar")
     ) {
         Column(
             modifier = Modifier
@@ -149,163 +174,152 @@ fun LaterboxDockedBottomBar(
         ) {
             HorizontalDivider(
                 thickness = LaterboxTheme.spacing.hairline,
-                color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.65f else 0.78f)
+                color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.60f else 0.75f)
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(64.dp)
-                    .padding(horizontal = 6.dp)
-                    .animateContentSize(
-                        animationSpec = LaterboxMotion.tweenSpec(
-                            durationMillis = LaterboxMotion.durationMedium,
-                            easing = LaterboxMotion.emphasizedDecelerate,
-                            reducedMotion = reducedMotion
-                        )
-                    ),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 visibleDestinations.forEach { destination ->
                     val isSelected = destination == currentDestination
-                    val isWatchExpanded = destination == DockedNavDestination.WATCH && isSelected
-                    val isInboxExpanded = destination == DockedNavDestination.INBOX && isSelected
-                    val hasExpandedCluster = isWatchExpanded || isInboxExpanded
-
                     val showWatchDot = destination == DockedNavDestination.WATCH &&
                         ((hasActiveDownloads && !isSelected) || hasNewEpisodes)
 
-                    val enterSpec = expandHorizontally(
-                        animationSpec = LaterboxMotion.tweenSpec(
-                            durationMillis = LaterboxMotion.durationMedium,
-                            easing = LaterboxMotion.emphasizedDecelerate,
-                            reducedMotion = reducedMotion
-                        ),
-                        expandFrom = Alignment.Start
-                    ) + fadeIn(
-                        animationSpec = LaterboxMotion.tweenSpec(
-                            durationMillis = LaterboxMotion.durationShort,
-                            reducedMotion = reducedMotion
-                        )
-                    )
-                    val exitSpec = shrinkHorizontally(
-                        animationSpec = LaterboxMotion.tweenSpec(
-                            durationMillis = LaterboxMotion.durationShort,
-                            easing = LaterboxMotion.decelerateEasing,
-                            reducedMotion = reducedMotion
-                        ),
-                        shrinkTowards = Alignment.Start
-                    ) + fadeOut(
-                        animationSpec = LaterboxMotion.tweenSpec(
-                            durationMillis = LaterboxMotion.durationShort,
-                            reducedMotion = reducedMotion
-                        )
-                    )
-
-                    if (destination == DockedNavDestination.WATCH || destination == DockedNavDestination.INBOX) {
-                        val clusterBg by animateColorAsState(
-                            targetValue = if (hasExpandedCluster) {
-                                colors.surfaceSecondary.copy(alpha = if (colors.isDark) 0.55f else 0.70f)
-                            } else {
-                                Color.Transparent
-                            },
-                            animationSpec = LaterboxMotion.tweenSpec(
-                                durationMillis = LaterboxMotion.durationMedium,
-                                reducedMotion = reducedMotion
-                            ),
-                            label = "docked_cluster_bg_${destination.name}"
-                        )
-                        Row(
-                            modifier = Modifier
-                                .let { base ->
-                                    if (hasExpandedCluster) base else base.weight(1f)
-                                }
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(clusterBg)
-                                .padding(horizontal = if (hasExpandedCluster) 2.dp else 0.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            PrimaryDockItem(
-                                destination = destination,
-                                isSelected = isSelected && activeContextualAction == null,
-                                isParentSelected = isSelected,
-                                showAlertDot = showWatchDot,
-                                alertDescription = when {
-                                    hasNewEpisodes && hasActiveDownloads && !isSelected ->
-                                        "${destination.label}, new episodes and active downloads"
-                                    hasNewEpisodes -> "${destination.label}, new episodes available"
-                                    hasActiveDownloads && !isSelected -> "${destination.label}, active downloads"
-                                    else -> destination.label
-                                },
-                                profilePhotoUrl = null,
-                                compactWidth = hasExpandedCluster,
-                                reducedMotion = reducedMotion,
-                                onClick = { onDestinationSelected(destination) },
-                                modifier = if (hasExpandedCluster) {
-                                    Modifier.widthIn(min = 56.dp)
-                                } else {
-                                    Modifier.fillMaxWidth()
-                                }
+                    when (destination) {
+                        DockedNavDestination.WATCH -> {
+                            val clamped = watchExpansion.coerceIn(0f, 1f)
+                            val clusterWeight = 1f + (1.35f * clamped)
+                            val clusterBg = colors.surfaceSecondary.copy(
+                                alpha = (if (colors.isDark) 0.55f else 0.70f) * clamped
                             )
-
-                            AnimatedVisibility(
-                                visible = isWatchExpanded,
-                                enter = enterSpec,
-                                exit = exitSpec
+                            Row(
+                                modifier = Modifier
+                                    .weight(clusterWeight)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(clusterBg)
+                                    .padding(horizontal = (2f * clamped).dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    ContextualDockActionItem(
-                                        action = DockedContextualAction.DOWNLOADS,
-                                        selected = activeContextualAction == DockedContextualAction.DOWNLOADS,
-                                        showAlertDot = hasActiveDownloads,
-                                        reducedMotion = reducedMotion,
-                                        onClick = { onContextualActionSelected(DockedContextualAction.DOWNLOADS) }
-                                    )
-                                    ContextualDockActionItem(
-                                        action = DockedContextualAction.WATCHLIST,
-                                        selected = activeContextualAction == DockedContextualAction.WATCHLIST,
-                                        showAlertDot = false,
-                                        reducedMotion = reducedMotion,
-                                        onClick = { onContextualActionSelected(DockedContextualAction.WATCHLIST) }
-                                    )
-                                }
-                            }
-
-                            AnimatedVisibility(
-                                visible = isInboxExpanded,
-                                enter = enterSpec,
-                                exit = exitSpec
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ContextualDockActionItem(
-                                        action = DockedContextualAction.DOWNLOADS,
-                                        selected = activeContextualAction == DockedContextualAction.DOWNLOADS,
-                                        showAlertDot = hasActiveDownloads,
-                                        reducedMotion = reducedMotion,
-                                        onClick = { onContextualActionSelected(DockedContextualAction.DOWNLOADS) }
-                                    )
+                                PrimaryDockItem(
+                                    destination = destination,
+                                    isSelected = isSelected && activeContextualAction == null,
+                                    isParentSelected = isSelected,
+                                    showAlertDot = showWatchDot,
+                                    alertDescription = when {
+                                        hasNewEpisodes && hasActiveDownloads && !isSelected ->
+                                            "${destination.label}, new episodes and active downloads"
+                                        hasNewEpisodes -> "${destination.label}, new episodes available"
+                                        hasActiveDownloads && !isSelected -> "${destination.label}, active downloads"
+                                        else -> destination.label
+                                    },
+                                    profilePhotoUrl = null,
+                                    compactWidth = clamped > 0.25f,
+                                    reducedMotion = reducedMotion,
+                                    onClick = { onDestinationSelected(destination) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (clamped > 0.01f) {
+                                    Row(
+                                        modifier = Modifier
+                                            .width((92f * clamped).dp)
+                                            .graphicsLayer {
+                                                alpha = clamped
+                                                translationX = -(1f - clamped) * 12.dp.toPx()
+                                                scaleX = 0.86f + (0.14f * clamped)
+                                                scaleY = 0.86f + (0.14f * clamped)
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        ContextualDockActionItem(
+                                            action = DockedContextualAction.DOWNLOADS,
+                                            selected = activeContextualAction == DockedContextualAction.DOWNLOADS,
+                                            showAlertDot = hasActiveDownloads,
+                                            reducedMotion = reducedMotion,
+                                            onClick = { onContextualActionSelected(DockedContextualAction.DOWNLOADS) }
+                                        )
+                                        ContextualDockActionItem(
+                                            action = DockedContextualAction.WATCHLIST,
+                                            selected = activeContextualAction == DockedContextualAction.WATCHLIST,
+                                            showAlertDot = false,
+                                            reducedMotion = reducedMotion,
+                                            onClick = { onContextualActionSelected(DockedContextualAction.WATCHLIST) }
+                                        )
+                                    }
                                 }
                             }
                         }
-                    } else {
-                        PrimaryDockItem(
-                            destination = destination,
-                            isSelected = isSelected,
-                            isParentSelected = isSelected,
-                            showAlertDot = false,
-                            alertDescription = destination.label,
-                            profilePhotoUrl = if (destination == DockedNavDestination.PROFILE) profilePhotoUrl else null,
-                            compactWidth = false,
-                            reducedMotion = reducedMotion,
-                            onClick = { onDestinationSelected(destination) },
-                            modifier = Modifier.weight(1f)
-                        )
+
+                        DockedNavDestination.INBOX -> {
+                            val clamped = inboxExpansion.coerceIn(0f, 1f)
+                            val clusterWeight = 1f + (0.68f * clamped)
+                            val clusterBg = colors.surfaceSecondary.copy(
+                                alpha = (if (colors.isDark) 0.55f else 0.70f) * clamped
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(clusterWeight)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(clusterBg)
+                                    .padding(horizontal = (2f * clamped).dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                PrimaryDockItem(
+                                    destination = destination,
+                                    isSelected = isSelected && activeContextualAction == null,
+                                    isParentSelected = isSelected,
+                                    showAlertDot = false,
+                                    alertDescription = destination.label,
+                                    profilePhotoUrl = null,
+                                    compactWidth = clamped > 0.25f,
+                                    reducedMotion = reducedMotion,
+                                    onClick = { onDestinationSelected(destination) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (clamped > 0.01f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width((46f * clamped).dp)
+                                            .graphicsLayer {
+                                                alpha = clamped
+                                                translationX = -(1f - clamped) * 10.dp.toPx()
+                                                scaleX = 0.86f + (0.14f * clamped)
+                                                scaleY = 0.86f + (0.14f * clamped)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        ContextualDockActionItem(
+                                            action = DockedContextualAction.DOWNLOADS,
+                                            selected = activeContextualAction == DockedContextualAction.DOWNLOADS,
+                                            showAlertDot = hasActiveDownloads,
+                                            reducedMotion = reducedMotion,
+                                            onClick = { onContextualActionSelected(DockedContextualAction.DOWNLOADS) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            PrimaryDockItem(
+                                destination = destination,
+                                isSelected = isSelected,
+                                isParentSelected = isSelected,
+                                showAlertDot = false,
+                                alertDescription = destination.label,
+                                profilePhotoUrl = if (destination == DockedNavDestination.PROFILE) profilePhotoUrl else null,
+                                compactWidth = false,
+                                reducedMotion = reducedMotion,
+                                onClick = { onDestinationSelected(destination) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }

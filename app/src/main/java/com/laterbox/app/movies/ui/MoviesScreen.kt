@@ -464,12 +464,13 @@ fun MoviesScreen(
                                 }
                             }
 
+                            val topChromePadding = com.laterbox.app.ui.components.LocalLaterboxTopChromePadding.current
                             LazyColumn(
                                 state = homeListState,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("movies_home_list"),
-                                contentPadding = PaddingValues(top = 4.dp, bottom = effectiveBottomPadding),
+                                contentPadding = PaddingValues(top = topChromePadding + 4.dp, bottom = effectiveBottomPadding),
                                 verticalArrangement = Arrangement.spacedBy(20.dp)
                             ) {
                                 val heroSlot = renderSlots.firstOrNull {
@@ -1300,13 +1301,11 @@ fun MoviesScreen(
                                                                     style = typography.bodySecondary,
                                                                     color = colors.textSecondary
                                                                 )
-                                                                Button(
+                                                                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                                                    text = "Retry",
                                                                     onClick = onRefresh,
-                                                                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
                                                                     modifier = Modifier.testTag("movies_retry_button")
-                                                                ) {
-                                                                    Text("Retry")
-                                                                }
+                                                                )
                                                             }
                                                         }
                                                     }
@@ -1418,58 +1417,26 @@ private fun MoviesContinueWatchingSection(
     }
     when {
         visibleItems.isNotEmpty() -> {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeaderRow(
-                    title = customTitle.ifBlank { "Continue Watching" },
-                    subtitle = "Pick up where you left off",
-                    onSeeAll = null
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(
-                        visibleItems,
-                        key = { it.compositeId + (it.episodeLabel ?: "") },
-                        contentType = { "continue_watching" }
-                    ) { entry ->
-                        val offlineAvail = if (entry.seasonNumber != null && entry.episodeNumber != null) {
-                            offlineLookup.availabilityForEpisode(
-                                entry.providerId,
-                                entry.titleId,
-                                entry.seasonNumber,
-                                entry.episodeNumber,
-                                entry.canonicalId
-                            )
-                        } else {
-                            offlineLookup.availabilityForTitle(
-                                entry.providerId,
-                                entry.titleId,
-                                entry.canonicalId,
-                                entry.kind
-                            )
-                        }
-                        ContinueWatchingCard(
-                            item = entry,
-                            onClick = {
-                                onOpenPlayer(
-                                    entry.providerId,
-                                    entry.titleId,
-                                    entry.seasonNumber,
-                                    entry.episodeNumber
-                                )
-                            },
-                            offlineAvailability = offlineAvail,
-                            onOpenDetail = { onOpenDetail(entry.providerId, entry.titleId) },
-                            onRestartFromBeginning = { onRestartContinueWatching(entry) },
-                            onMarkWatched = { onMarkContinueWatchingWatched(entry) },
-                            onRemoveFromContinueWatching = { onRemoveContinueWatching(entry) },
-                            titleReaction = reactionForHistory(entry),
-                            onSetTitleReaction = { reaction -> onSetHistoryTitleReaction(entry, reaction) }
-                        )
-                    }
-                }
-            }
+            LaterboxContinueWatchingSection(
+                items = visibleItems,
+                title = customTitle.ifBlank { "Continue Watching" },
+                subtitle = "Pick up where you left off",
+                offlineLookup = offlineLookup,
+                onResume = { entry ->
+                    onOpenPlayer(
+                        entry.providerId,
+                        entry.titleId,
+                        entry.seasonNumber,
+                        entry.episodeNumber
+                    )
+                },
+                onOpenDetail = { entry -> onOpenDetail(entry.providerId, entry.titleId) },
+                onRestartFromBeginning = onRestartContinueWatching,
+                onMarkWatched = onMarkContinueWatchingWatched,
+                onRemoveFromContinueWatching = onRemoveContinueWatching,
+                reactionForHistory = reactionForHistory,
+                onSetHistoryTitleReaction = onSetHistoryTitleReaction
+            )
         }
         state.isLoading -> {
             ContinueWatchingSectionSkeleton(modifier = Modifier.testTag("movies_continue_watching_skeleton"))

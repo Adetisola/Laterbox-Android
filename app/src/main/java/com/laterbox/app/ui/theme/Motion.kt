@@ -20,6 +20,7 @@ object LaterboxMotion {
     // Durations
     const val durationShort: Int = 120
     const val durationMedium: Int = 220
+    const val durationSpatial: Int = 280
     const val durationLong: Int = 320
 
     // Easing Curves
@@ -27,6 +28,7 @@ object LaterboxMotion {
     val decelerateEasing: Easing = LinearOutSlowInEasing
     val emphasizedDecelerate: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
     val emphasizedAccelerate: Easing = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+    val spatialEasing: Easing = CubicBezierEasing(0.20f, 0.0f, 0.0f, 1.0f)
 
     fun <T> tweenSpec(
         durationMillis: Int = durationMedium,
@@ -36,6 +38,37 @@ object LaterboxMotion {
         val effectiveDuration = if (reducedMotion) 0 else durationMillis
         return tween(durationMillis = effectiveDuration, easing = easing)
     }
+
+    /** Short tactile feedback & micro-interactions (icon tints, press states, quick fades). */
+    fun <T> shortInteractionSpec(reducedMotion: Boolean = false): TweenSpec<T> =
+        tweenSpec(durationMillis = durationShort, easing = standardEasing, reducedMotion = reducedMotion)
+
+    /** Standard UI state transitions (tabs, cards, chips). */
+    fun <T> standardTransitionSpec(reducedMotion: Boolean = false): TweenSpec<T> =
+        tweenSpec(durationMillis = durationMedium, easing = standardEasing, reducedMotion = reducedMotion)
+
+    /** Emphasised screen / sheet / hero transitions. */
+    fun <T> emphasizedTransitionSpec(reducedMotion: Boolean = false): TweenSpec<T> =
+        tweenSpec(durationMillis = durationLong, easing = emphasizedDecelerate, reducedMotion = reducedMotion)
+
+    /**
+     * Coordinated spatial expansion preset (e.g., contextual bottom-dock expansion).
+     * Spring-driven so rapid taps and interrupted reversals feel connected and fluid.
+     */
+    fun <T> spatialExpandSpec(reducedMotion: Boolean = false): androidx.compose.animation.core.FiniteAnimationSpec<T> =
+        if (reducedMotion) {
+            tween(durationMillis = 0)
+        } else {
+            spring(dampingRatio = 0.82f, stiffness = 360f)
+        }
+
+    /** Coordinated spatial collapse preset (slightly brisker return to rest without snap). */
+    fun <T> spatialCollapseSpec(reducedMotion: Boolean = false): androidx.compose.animation.core.FiniteAnimationSpec<T> =
+        if (reducedMotion) {
+            tween(durationMillis = 0)
+        } else {
+            spring(dampingRatio = 0.88f, stiffness = 420f)
+        }
 
     const val pressScale: Float = 0.955f
 

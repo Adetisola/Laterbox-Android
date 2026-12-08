@@ -472,7 +472,8 @@ fun CustomReminderPickerDialog(
             }
         },
         confirmButton = {
-            Button(
+            com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                text = "Set Reminder",
                 onClick = {
                     val targetCal = Calendar.getInstance().apply {
                         set(selectedYear, selectedMonth, selectedDay, selectedHour, selectedMinute, 0)
@@ -485,15 +486,8 @@ fun CustomReminderPickerDialog(
                         targetCal.timeInMillis
                     }
                     onConfirm(finalMillis)
-                },
-                shape = LaterboxShapeTokens.Button,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.accentPrimary,
-                    contentColor = colors.surfaceElevated
-                )
-            ) {
-                Text("Set Reminder", style = typography.uiMedium)
-            }
+                }
+            )
         },
         dismissButton = {
             TextButton(onClick = onDismissRequest) {

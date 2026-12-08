@@ -695,28 +695,13 @@ fun SavedItemDetailSheet(
             // Save Edits Button (if any title, note, or collection edit is pending)
             if (hasPendingEdits) {
                 Spacer(modifier = Modifier.height(spacing.sm))
-                Button(
+                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                    text = "Save Changes",
                     onClick = onSaveEdits,
                     enabled = !uiState.isSaving,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentPrimary,
-                        contentColor = colors.onAccentPrimary
-                    ),
-                    shape = LaterboxShapeTokens.Button,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = spacing.minTouchTarget)
-                ) {
-                    if (uiState.isSaving) {
-                        CircularProgressIndicator(
-                            color = colors.onAccentPrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    } else {
-                        Text("Save Changes", style = typography.uiMedium)
-                    }
-                }
+                    isLoading = uiState.isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(modifier = Modifier.height(spacing.md))

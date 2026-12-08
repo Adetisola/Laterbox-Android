@@ -31,12 +31,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -49,6 +52,7 @@ import com.laterbox.app.auth.AccountSessionState
 import com.laterbox.app.ui.components.LaterboxBrandedTopBar
 import com.laterbox.app.ui.components.LaterboxIconButton
 import com.laterbox.app.ui.components.LaterboxIcons
+import com.laterbox.app.ui.components.laterboxBackdropSource
 import com.laterbox.app.ui.theme.LaterboxTheme
 import com.laterbox.app.ui.theme.LocalLaterboxBottomChromePadding
 import java.util.Calendar
@@ -78,53 +82,23 @@ fun ProfileScreen(
     val bottomChromePadding = LocalLaterboxBottomChromePadding.current
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
 
-    Column(
+    val topBarHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
             .testTag("profile_screen")
     ) {
-        LaterboxBrandedTopBar(
-            translucent = true,
-            actions = {
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.Bell,
-                    contentDescription = if (unreadNotificationsCount > 0) {
-                        "Notifications, $unreadNotificationsCount unread"
-                    } else {
-                        "Notifications"
-                    },
-                    onClick = onNotificationsClick,
-                    badge = if (unreadNotificationsCount > 0) {
-                        {
-                            Box(
-                                modifier = Modifier
-                                    .padding(4.dp)
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accentPrimary)
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.testTag("profile_notifications_button")
-                )
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.Settings,
-                    contentDescription = "Settings",
-                    onClick = onSettingsClick,
-                    modifier = Modifier.testTag("profile_settings_button")
-                )
-            }
-        )
-
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .weight(1f),
+                .laterboxBackdropSource(topBarHazeState),
             contentPadding = PaddingValues(
-                top = spacing.md,
+                top = topBarHeightDp + spacing.md,
                 bottom = bottomChromePadding + spacing.xl
             ),
             verticalArrangement = Arrangement.spacedBy(spacing.lg)
@@ -216,6 +190,45 @@ fun ProfileScreen(
                 }
             }
         }
+
+        LaterboxBrandedTopBar(
+            translucent = true,
+            hazeState = topBarHazeState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height },
+            actions = {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Bell,
+                    contentDescription = if (unreadNotificationsCount > 0) {
+                        "Notifications, $unreadNotificationsCount unread"
+                    } else {
+                        "Notifications"
+                    },
+                    onClick = onNotificationsClick,
+                    badge = if (unreadNotificationsCount > 0) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accentPrimary)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.testTag("profile_notifications_button")
+                )
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Settings,
+                    contentDescription = "Settings",
+                    onClick = onSettingsClick,
+                    modifier = Modifier.testTag("profile_settings_button")
+                )
+            }
+        )
     }
 }
 

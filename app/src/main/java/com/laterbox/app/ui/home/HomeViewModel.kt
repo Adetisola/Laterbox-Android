@@ -41,9 +41,12 @@ private data class HomeMediaInputs(
     val watchlist: List<MovieTitleSummary> = emptyList(),
     val viewingReminders: List<ViewingReminderItem> = emptyList(),
     val hasWatchHistory: Boolean = false,
-    val dislikedKeys: Set<String> = emptySet(),
+    val titleReactions: Map<String, TitleReaction> = emptyMap(),
     val cachedDiscovery: List<MovieTitleSummary> = emptyList()
-)
+) {
+    val dislikedKeys: Set<String>
+        get() = titleReactions.filterValues { it == TitleReaction.DISLIKE }.keys
+}
 
 class HomeViewModel(
     private val linkRepository: LinkRepository,
@@ -95,9 +98,10 @@ class HomeViewModel(
         moviesRepository.observeActiveViewingReminders(),
         moviesRepository.observeViewingHistory(limit = 1).map { it.isNotEmpty() }.distinctUntilChanged(),
         moviesRepository.observeAllTitleFeedback().map { feedback ->
-            feedback.filter { it.reaction == TitleReaction.DISLIKE.name }
-                .map { it.mediaKey }
-                .toSet()
+            feedback.mapNotNull { entry ->
+                val parsed = runCatching { TitleReaction.valueOf(entry.reaction) }.getOrNull()
+                if (parsed != null) entry.mediaKey to parsed else null
+            }.toMap()
         }.distinctUntilChanged(),
         cachedDiscoveryFlow
     ) { args: Array<Any?> ->
@@ -106,7 +110,7 @@ class HomeViewModel(
             watchlist = args[1] as List<MovieTitleSummary>,
             viewingReminders = args[2] as List<ViewingReminderItem>,
             hasWatchHistory = args[3] as Boolean,
-            dislikedKeys = args[4] as Set<String>,
+            titleReactions = args[4] as Map<String, TitleReaction>,
             cachedDiscovery = args[5] as List<MovieTitleSummary>
         )
     }
@@ -147,12 +151,15 @@ class HomeViewModel(
         val trimmedQuery = query.trim()
 
         val activeContinueWatching = if (moviesEnabled) {
-            mediaIn.continueWatching.filter {
-                !it.isCompleted &&
-                    !it.hiddenFromContinueWatching &&
-                    !it.isHiddenTitle &&
-                    (trimmedQuery.isBlank() || it.title.contains(trimmedQuery, ignoreCase = true))
-            }.take(6)
+            mediaIn.continueWatching
+                .filter {
+                    !it.isCompleted &&
+                        !it.hiddenFromContinueWatching &&
+                        !it.isHiddenTitle &&
+                        (trimmedQuery.isBlank() || it.title.contains(trimmedQuery, ignoreCase = true))
+                }
+                .distinctBy { it.stableMediaKey }
+                .take(6)
         } else {
             emptyList()
         }
@@ -255,7 +262,8 @@ class HomeViewModel(
             mediaReadyLinkIds = linkIn.mediaReadyIds,
             showWatchSection = moviesEnabled,
             shouldShowWelcomeSheet = !effectiveCompletedOnboarding,
-            hasCompletedOnboarding = effectiveCompletedOnboarding
+            hasCompletedOnboarding = effectiveCompletedOnboarding,
+            titleReactions = mediaIn.titleReactions
         )
     }.distinctUntilChanged()
         .flowOn(
@@ -288,6 +296,63 @@ class HomeViewModel(
     fun dismissViewingReminder(providerId: String, titleId: String) {
         viewModelScope.launch {
             moviesRepository.dismissViewingReminder(providerId, titleId)
+        }
+    }
+
+    fun restartFromBeginning(entry: WatchHistoryItem) {
+        viewModelScope.launch {
+            moviesRepository.restartFromBeginning(
+                providerId = entry.providerId,
+                titleId = entry.titleId,
+                seasonNumber = entry.seasonNumber,
+                episodeNumber = entry.episodeNumber
+            )
+        }
+    }
+
+    fun removeFromContinueWatching(entry: WatchHistoryItem) {
+        viewModelScope.launch {
+            moviesRepository.removeFromContinueWatching(
+                providerId = entry.providerId,
+                titleId = entry.titleId
+            )
+        }
+    }
+
+    fun markHistoryEntryWatched(entry: WatchHistoryItem) {
+        viewModelScope.launch {
+            moviesRepository.markWatched(
+                item = MovieTitleSummary(
+                    id = entry.titleId,
+                    providerId = entry.providerId,
+                    kind = entry.kind,
+                    title = entry.title,
+                    posterUrl = entry.posterUrl,
+                    backdropUrl = entry.backdropUrl,
+                    canonicalId = entry.canonicalId
+                ),
+                seasonNumber = entry.seasonNumber,
+                episodeNumber = entry.episodeNumber,
+                episodeLabel = entry.episodeLabel,
+                durationMs = entry.durationMs
+            )
+        }
+    }
+
+    fun setHistoryTitleReaction(entry: WatchHistoryItem, reaction: TitleReaction?) {
+        viewModelScope.launch {
+            moviesRepository.setTitleReaction(
+                item = MovieTitleSummary(
+                    id = entry.titleId,
+                    providerId = entry.providerId,
+                    kind = entry.kind,
+                    title = entry.title,
+                    posterUrl = entry.posterUrl,
+                    backdropUrl = entry.backdropUrl,
+                    canonicalId = entry.canonicalId
+                ),
+                reaction = reaction
+            )
         }
     }
 }

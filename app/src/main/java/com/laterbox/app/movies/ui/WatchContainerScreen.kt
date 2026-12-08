@@ -13,8 +13,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,6 +36,7 @@ import com.laterbox.app.ui.components.LaterboxIconButton
 import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.LaterboxPrimaryTopBar
 import com.laterbox.app.ui.components.LaterboxSegmentedControl
+import com.laterbox.app.ui.components.laterboxBackdropSource
 import com.laterbox.app.ui.theme.LaterboxTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -171,55 +174,25 @@ fun WatchContainerScreen(
         moviesUiState.collections
     }
 
-    Column(
+    val topBarHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
             .testTag("watch_container_screen")
     ) {
-        com.laterbox.app.ui.components.LaterboxBrandedTopBar(
-            translucent = true,
-            actions = {
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.Search,
-                    contentDescription = "Search movies and TV",
-                    onClick = {
-                        if (onOpenSearch != null) {
-                            onOpenSearch()
-                        } else {
-                            val genreArg = moviesUiState.selectedGenre.takeUnless { it == "All" }
-                            onOpenCatalogue(moviesUiState.selectedKind, genreArg)
-                        }
-                    },
-                    modifier = Modifier.testTag("movies_search_button")
-                )
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.Bell,
-                    contentDescription = if (unreadNotificationsCount > 0) {
-                        "Notifications, $unreadNotificationsCount unread"
-                    } else {
-                        "Notifications"
-                    },
-                    onClick = onNotificationsClick,
-                    badge = if (unreadNotificationsCount > 0) {
-                        {
-                            Box(
-                                modifier = Modifier
-                                    .padding(4.dp)
-                                    .size(8.dp)
-                                    .clip(androidx.compose.foundation.shape.CircleShape)
-                                    .background(colors.accentPrimary)
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.testTag("top_bar_notifications_button")
-                )
-            }
-        )
-
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.laterbox.app.ui.components.LocalLaterboxTopChromePadding provides topBarHeightDp
+        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .laterboxBackdropSource(topBarHazeState)
+        ) {
             when (selectedSegment) {
                 WatchTabSegment.DISCOVER -> {
                     MoviesScreen(
@@ -327,5 +300,52 @@ fun WatchContainerScreen(
                 }
             }
         }
+        }
+
+        com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+            translucent = true,
+            hazeState = topBarHazeState,
+            modifier = Modifier
+                .align(androidx.compose.ui.Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height },
+            actions = {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Search,
+                    contentDescription = "Search movies and TV",
+                    onClick = {
+                        if (onOpenSearch != null) {
+                            onOpenSearch()
+                        } else {
+                            val genreArg = moviesUiState.selectedGenre.takeUnless { it == "All" }
+                            onOpenCatalogue(moviesUiState.selectedKind, genreArg)
+                        }
+                    },
+                    modifier = Modifier.testTag("movies_search_button")
+                )
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Bell,
+                    contentDescription = if (unreadNotificationsCount > 0) {
+                        "Notifications, $unreadNotificationsCount unread"
+                    } else {
+                        "Notifications"
+                    },
+                    onClick = onNotificationsClick,
+                    badge = if (unreadNotificationsCount > 0) {
+                        {
+                            Box(
+                                modifier = Modifier
+                                    .padding(4.dp)
+                                    .size(8.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(colors.accentPrimary)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.testTag("top_bar_notifications_button")
+                )
+            }
+        )
     }
 }

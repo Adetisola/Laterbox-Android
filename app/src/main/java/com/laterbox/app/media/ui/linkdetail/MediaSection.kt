@@ -1085,28 +1085,17 @@ private fun MusicMatchCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             // Primary One-Tap Download Button
-            Button(
+            com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                text = when (topMatch.confidence) {
+                    MatchConfidence.STRONG -> "Download Audio"
+                    MatchConfidence.POSSIBLE -> "Download Matched Audio"
+                    MatchConfidence.VERSION_MISMATCH -> "Download Version"
+                    else -> "Download Audio Candidate"
+                },
+                leadingIcon = LaterboxIcons.Download,
                 onClick = { onDownloadCandidate(topMatch.downloadCandidate) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = LaterboxShapeTokens.PillNav,
-                colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary)
-            ) {
-                Icon(
-                    painter = painterResource(LaterboxIcons.Download),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = when (topMatch.confidence) {
-                        MatchConfidence.STRONG -> "Download Audio"
-                        MatchConfidence.POSSIBLE -> "Download Matched Audio"
-                        MatchConfidence.VERSION_MISMATCH -> "Download Version"
-                        else -> "Download Audio Candidate"
-                    },
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // Expandable Alternative Candidates
             if (available.musicMatches.size > 1) {

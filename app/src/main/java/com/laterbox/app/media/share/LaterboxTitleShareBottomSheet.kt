@@ -212,7 +212,9 @@ fun LaterboxTitleShareBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                    text = "Share title",
+                    leadingIcon = LaterboxIcons.Share,
                     onClick = {
                         statusErrorMessage = null
                         val launched = LaterboxShareHelper.shareTitle(context, item)
@@ -221,33 +223,18 @@ fun LaterboxTitleShareBottomSheet(
                         }
                     },
                     enabled = !isExporting,
-                    border = BorderStroke(1.dp, colors.borderSubtle),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
                         .testTag("share_action_link")
-                ) {
-                    Icon(
-                        painter = painterResource(LaterboxIcons.Share),
-                        contentDescription = null,
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Share title",
-                        style = typography.buttonLabel,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                )
 
-                Button(
+                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                    text = "Export card",
+                    leadingIcon = LaterboxIcons.Download,
+                    isLoading = isExporting,
+                    enabled = !isExporting,
                     onClick = {
-                        if (isExporting) return@Button
+                        if (isExporting) return@LaterboxPrimaryButton
                         isExporting = true
                         statusErrorMessage = null
                         scope.launch {
@@ -288,49 +275,10 @@ fun LaterboxTitleShareBottomSheet(
                             }
                         }
                     },
-                    enabled = !isExporting,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentPrimary,
-                        contentColor = colors.onAccentPrimary,
-                        disabledContainerColor = colors.accentPrimary.copy(alpha = 0.65f),
-                        disabledContentColor = colors.onAccentPrimary.copy(alpha = 0.85f)
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
                         .testTag("share_action_export_card")
-                ) {
-                    if (isExporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.onAccentPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Exporting...",
-                            style = typography.buttonLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(LaterboxIcons.Download),
-                            contentDescription = null,
-                            tint = colors.onAccentPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Export card",
-                            style = typography.buttonLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                )
             }
 
             val directTargets = remember(context) {

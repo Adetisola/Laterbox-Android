@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -76,6 +77,7 @@ import com.laterbox.app.ui.components.LaterboxQuickSaveButton
 import com.laterbox.app.ui.components.LaterboxSecondaryButton
 import com.laterbox.app.ui.components.LaterboxShapeTokens
 import com.laterbox.app.ui.components.SavedLinkCard
+import com.laterbox.app.ui.components.laterboxBackdropSource
 import com.laterbox.app.ui.components.rememberSyncedTextFieldController
 import com.laterbox.app.ui.components.savedLinkCardContentType
 import com.laterbox.app.ui.theme.LaterboxTheme
@@ -97,6 +99,12 @@ fun HomeScreen(
     onOpenWatchTab: () -> Unit,
     onOpenCollection: (Collection) -> Unit,
     onContinueWatchingClick: (WatchHistoryItem) -> Unit,
+    onRestartContinueWatching: ((WatchHistoryItem) -> Unit)? = null,
+    onMarkContinueWatchingWatched: ((WatchHistoryItem) -> Unit)? = null,
+    onRemoveContinueWatching: ((WatchHistoryItem) -> Unit)? = null,
+    reactionForHistory: ((WatchHistoryItem) -> com.laterbox.app.data.local.entity.TitleReaction?)? = null,
+    onSetHistoryTitleReaction: ((WatchHistoryItem, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit)? = null,
+    offlineLookup: com.laterbox.app.movies.domain.model.OfflineMediaLookup = com.laterbox.app.movies.domain.model.OfflineMediaLookup.EMPTY,
     onMoviePickClick: (MovieTitleSummary) -> Unit,
     onLinkClick: (SavedLink) -> Unit,
     onQuickOpenClick: (SavedLink) -> Unit,
@@ -149,21 +157,23 @@ fun HomeScreen(
         }
     }
 
-    Column(
+    val topBarHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
             .testTag("home_screen")
     ) {
-        LaterboxPrimaryTopBar(
-            title = greetingTitle,
-            subtitle = null,
-            showAssistant = assistantEnabled,
-            onAssistantClick = onAssistantClick,
-            unreadNotificationsCount = uiState.unreadNotificationCount,
-            onNotificationsClick = onNotificationHistoryClick,
-            onSettingsClick = null
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .laterboxBackdropSource(topBarHazeState)
+                .padding(top = topBarHeightDp)
+        ) {
 
         // Search & Immediate Save Strip
         Row(
@@ -367,43 +377,33 @@ fun HomeScreen(
                         }
                     }
 
-                    // 2. Continue Watching (verified progress only, with visible more button + long-press menu)
+                    // 2. Continue Watching (shared with Watch Discover — identical card, progress & full more menu)
                     if (uiState.continueWatching.isNotEmpty()) {
                         item(key = "home_section_continue", contentType = "home_continue_section") {
-                            Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
-                                HomeSectionHeader(
-                                    title = "Continue Watching",
-                                    actionLabel = null,
-                                    onActionClick = null
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = spacing.base),
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.sm)
-                                ) {
-                                    items(
-                                        items = uiState.continueWatching,
-                                        key = { "continue_${it.stableMediaKey}" },
-                                        contentType = { "home_continue_card" }
-                                    ) { item ->
-                                        ContinueWatchingHomeCard(
-                                            item = item,
-                                            onClick = { onContinueWatchingClick(item) },
-                                            onOpenDetail = {
-                                                onMoviePickClick(
-                                                    MovieTitleSummary(
-                                                        id = item.titleId,
-                                                        providerId = item.providerId,
-                                                        kind = item.kind,
-                                                        title = item.title,
-                                                        posterUrl = item.posterUrl,
-                                                        backdropUrl = item.backdropUrl
-                                                    )
-                                                )
-                                            }
+                            com.laterbox.app.movies.ui.LaterboxContinueWatchingSection(
+                                items = uiState.continueWatching,
+                                title = "Continue Watching",
+                                subtitle = "Pick up where you left off",
+                                offlineLookup = offlineLookup,
+                                onResume = onContinueWatchingClick,
+                                onOpenDetail = { item ->
+                                    onMoviePickClick(
+                                        MovieTitleSummary(
+                                            id = item.titleId,
+                                            providerId = item.providerId,
+                                            kind = item.kind,
+                                            title = item.title,
+                                            posterUrl = item.posterUrl,
+                                            backdropUrl = item.backdropUrl
                                         )
-                                    }
-                                }
-                            }
+                                    )
+                                },
+                                onRestartFromBeginning = onRestartContinueWatching,
+                                onMarkWatched = onMarkContinueWatchingWatched,
+                                onRemoveFromContinueWatching = onRemoveContinueWatching,
+                                reactionForHistory = reactionForHistory,
+                                onSetHistoryTitleReaction = onSetHistoryTitleReaction
+                            )
                         }
                     }
 
@@ -498,6 +498,22 @@ fun HomeScreen(
                 }
             }
         }
+        }
+
+        LaterboxPrimaryTopBar(
+            title = greetingTitle,
+            subtitle = null,
+            showAssistant = assistantEnabled,
+            onAssistantClick = onAssistantClick,
+            unreadNotificationsCount = uiState.unreadNotificationCount,
+            onNotificationsClick = onNotificationHistoryClick,
+            onSettingsClick = null,
+            translucent = true,
+            hazeState = topBarHazeState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+        )
     }
 }
 
@@ -537,171 +553,6 @@ private fun HomeSectionHeader(
                     text = actionLabel,
                     style = typography.uiMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.accentPrimary
-                )
-            }
-        }
-    }
-}
-
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun ContinueWatchingHomeCard(
-    item: WatchHistoryItem,
-    onClick: () -> Unit,
-    onOpenDetail: () -> Unit = {}
-) {
-    val colors = LaterboxTheme.colors
-    val typography = LaterboxTheme.typography
-    val spacing = LaterboxTheme.spacing
-    val context = LocalContext.current
-    var showMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    val imageUrl = item.backdropUrl?.takeIf { it.startsWith("http", true) }
-        ?: item.posterUrl?.takeIf { it.startsWith("http", true) }
-    val imageRequest = remember(imageUrl, context) {
-        imageUrl?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .crossfade(false)
-                .size(480, 270)
-                .precision(coil.size.Precision.INEXACT)
-                .diskCacheKey(it)
-                .memoryCacheKey("${it}_480x270")
-                .build()
-        }
-    }
-    val episodeText = item.episodeLabel?.takeIf { it.isNotBlank() }
-        ?: if (item.seasonNumber != null && item.episodeNumber != null) {
-            "S${item.seasonNumber} · E${item.episodeNumber}"
-        } else {
-            item.kind.label
-        }
-
-    Surface(
-        shape = LaterboxShapeTokens.Card,
-        color = colors.surfacePrimary,
-        border = BorderStroke(spacing.hairline, colors.borderSubtle),
-        modifier = Modifier
-            .width(228.dp)
-            .clip(LaterboxShapeTokens.Card)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = { showMenu = true }
-            )
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Continue watching ${item.title}, $episodeText"
-            }
-            .testTag("home_continue_card_${item.titleId}")
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(colors.surfaceSecondary),
-                contentAlignment = Alignment.Center
-            ) {
-                if (imageRequest != null) {
-                    AsyncImage(
-                        model = imageRequest,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        painter = painterResource(id = LaterboxIcons.Play),
-                        contentDescription = null,
-                        tint = colors.accentPrimary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                ) {
-                    Surface(
-                        onClick = { showMenu = true },
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color.Black.copy(alpha = 0.58f),
-                        modifier = Modifier
-                            .size(30.dp)
-                            .testTag("home_continue_more_${item.titleId}")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                painter = painterResource(id = LaterboxIcons.MoreVertical),
-                                contentDescription = "More options for ${item.title}",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    androidx.compose.material3.DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
-                        containerColor = colors.surfaceElevated
-                    ) {
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("Resume", color = colors.textPrimary) },
-                            onClick = {
-                                showMenu = false
-                                onClick()
-                            }
-                        )
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("View Details", color = colors.textPrimary) },
-                            onClick = {
-                                showMenu = false
-                                onOpenDetail()
-                            }
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = colors.backgroundPrimary.copy(alpha = 0.85f),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(spacing.xs)
-                        .size(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(id = LaterboxIcons.Play),
-                            contentDescription = null,
-                            tint = colors.accentPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            LinearProgressIndicator(
-                progress = { item.progressFraction.coerceIn(0.05f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp),
-                color = colors.accentPrimary,
-                trackColor = colors.surfaceSecondary
-            )
-
-            Column(modifier = Modifier.padding(horizontal = spacing.sm, vertical = spacing.xs)) {
-                Text(
-                    text = item.title,
-                    style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = episodeText,
-                    style = typography.metaText,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

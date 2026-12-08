@@ -115,6 +115,7 @@ import com.laterbox.app.ai.speech.SpeechStatus
 import com.laterbox.app.ui.components.DockedContextualAction
 import com.laterbox.app.ui.components.DockedNavDestination
 import com.laterbox.app.ui.components.LaterboxDockedBottomBar
+import com.laterbox.app.ui.components.laterboxBackdropSource
 import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.appendDictatedTranscript
 import com.laterbox.app.ui.components.LaterboxPersistentSidePanel
@@ -647,8 +648,7 @@ fun LaterboxApp(
             val showHandsetBottomBar = !isWideTablet &&
                 !isImmersivePlayerRoute &&
                 currentRoute in topLevelBottomBarRoutes &&
-                !inboxUiState.isSelectionMode &&
-                homeUiState.hasCompletedOnboarding
+                !(inboxUiState.isSelectionMode && currentRoute == LaterboxDestination.Inbox.route)
 
             LaunchedEffect(showHandsetBottomBar) {
                 if (!showHandsetBottomBar) bottomBarHeightPx = 0
@@ -690,8 +690,10 @@ fun LaterboxApp(
                             reducedMotion = reducedMotion,
                         )
                     }
+                    val chromeHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
                     androidx.compose.runtime.CompositionLocalProvider(
-                        LocalLaterboxBottomChromePadding provides measuredChromeDp
+                        LocalLaterboxBottomChromePadding provides measuredChromeDp,
+                        com.laterbox.app.ui.components.LocalLaterboxHazeState provides chromeHazeState
                     ) {
                     Box(
                         modifier = Modifier
@@ -716,6 +718,9 @@ fun LaterboxApp(
                     NavHost(
                         navController = navController,
                         startDestination = LaterboxDestination.Home.route,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .laterboxBackdropSource(chromeHazeState),
                         enterTransition = {
                             if (reducedMotion) {
                                 fadeIn(animationSpec = LaterboxMotion.tweenSpec(0, reducedMotion = true))
@@ -815,6 +820,22 @@ fun LaterboxApp(
                                         )
                                     )
                                 },
+                                onRestartContinueWatching = { watchItem ->
+                                    homeViewModel.restartFromBeginning(watchItem)
+                                    context.startActivity(
+                                        com.laterbox.app.movies.playback.PlayerActivity.createStreamIntent(
+                                            context = context,
+                                            providerId = watchItem.providerId,
+                                            titleId = watchItem.titleId,
+                                            seasonNumber = watchItem.seasonNumber,
+                                            episodeNumber = watchItem.episodeNumber
+                                        )
+                                    )
+                                },
+                                onMarkContinueWatchingWatched = homeViewModel::markHistoryEntryWatched,
+                                onRemoveContinueWatching = homeViewModel::removeFromContinueWatching,
+                                reactionForHistory = { entry -> homeUiState.reactionFor(entry) },
+                                onSetHistoryTitleReaction = homeViewModel::setHistoryTitleReaction,
                                 onMoviePickClick = { title ->
                                     navController.navigate(
                                         LaterboxDestination.MovieDetail.createRoute(

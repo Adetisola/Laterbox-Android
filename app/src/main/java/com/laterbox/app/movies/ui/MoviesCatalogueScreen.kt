@@ -346,34 +346,19 @@ fun MoviesCatalogueScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (hasActiveFilters) {
-                        OutlinedButton(
+                        com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                            text = "Reset",
                             onClick = onResetFilters,
-                            border = BorderStroke(1.dp, colors.borderSubtle),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .heightIn(min = 46.dp)
-                                .weight(1f)
-                        ) {
-                            Text("Reset", color = colors.textPrimary, style = typography.buttonLabel)
-                        }
-                    }
-                    Button(
-                        onClick = { showFiltersSheet = false },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accentPrimary,
-                            contentColor = colors.onAccentPrimary
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .heightIn(min = 46.dp)
-                            .weight(if (hasActiveFilters) 1.6f else 1f)
-                            .testTag("catalogue_filters_apply")
-                    ) {
-                        Text(
-                            text = "Show results",
-                            style = typography.buttonLabel
+                            modifier = Modifier.weight(1f)
                         )
                     }
+                    com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                        text = "Show results",
+                        onClick = { showFiltersSheet = false },
+                        modifier = Modifier
+                            .weight(if (hasActiveFilters) 1.6f else 1f)
+                            .testTag("catalogue_filters_apply")
+                    )
                 }
             }
         }
@@ -756,19 +741,11 @@ fun MoviesCatalogueScreen(
                                         color = colors.textSecondary,
                                         textAlign = TextAlign.Center
                                     )
-                                    Button(
+                                    com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                        text = "Retry",
                                         onClick = onRetry,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = colors.accentPrimary,
-                                            contentColor = colors.onAccentPrimary
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 44.dp)
-                                            .testTag("catalogue_retry_button")
-                                    ) {
-                                        Text("Retry", style = typography.buttonLabel)
-                                    }
+                                        modifier = Modifier.testTag("catalogue_retry_button")
+                                    )
                                 }
                             }
                         }
@@ -808,31 +785,18 @@ fun MoviesCatalogueScreen(
                                     modifier = Modifier.padding(top = 4.dp)
                                 ) {
                                     if (uiState.query.isNotBlank()) {
-                                        OutlinedButton(
+                                        com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                            text = "Clear search",
                                             onClick = onClearSearch,
-                                            border = BorderStroke(1.dp, colors.borderSubtle),
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 44.dp)
-                                                .testTag("catalogue_empty_clear_search")
-                                        ) {
-                                            Text("Clear search", color = colors.textPrimary, style = typography.buttonLabel)
-                                        }
+                                            modifier = Modifier.testTag("catalogue_empty_clear_search")
+                                        )
                                     }
                                     if (hasActiveFilters) {
-                                        Button(
+                                        com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                            text = "Reset filters",
                                             onClick = onResetFilters,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = colors.accentPrimary,
-                                                contentColor = colors.onAccentPrimary
-                                            ),
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 44.dp)
-                                                .testTag("catalogue_empty_reset_filters")
-                                        ) {
-                                            Text("Reset filters", style = typography.buttonLabel)
-                                        }
+                                            modifier = Modifier.testTag("catalogue_empty_reset_filters")
+                                        )
                                     }
                                 }
                             }

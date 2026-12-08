@@ -428,10 +428,8 @@ internal fun DownloadsScreenContent(
                 }
             }
             if (showHeader) {
-                LaterboxTabHeader(
-                    title = "Downloads",
-                    subtitle = summaryLine,
-                    onMenuClick = onMenuClick
+                com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+                    translucent = true
                 ) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -473,6 +471,14 @@ internal fun DownloadsScreenContent(
                         onClick = onSettingsClick
                     )
                 }
+                Text(
+                    text = "Downloads · $summaryLine",
+                    style = typography.metaText,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = spacing.base, vertical = 4.dp)
+                )
             } else {
                 Row(
                     modifier = Modifier

@@ -603,44 +603,24 @@ fun AppStorageSectionContent(
                         )
                     }
 
-                    Button(
+                    com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                        text = "Clear Cache (${formatBytes(report.safeClearableBytes)})",
                         onClick = onClearSafeCache,
                         enabled = !isClearingSafeCache && report.safeClearableBytes > 0L,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accentPrimary,
-                            contentColor = colors.onAccentPrimary
-                        ),
-                        shape = RoundedCornerShape(12.dp),
+                        isLoading = isClearingSafeCache,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("clear_safe_cache_button")
-                    ) {
-                        if (isClearingSafeCache) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.onAccentPrimary
-                            )
-                        } else {
-                            Text("Clear Cache (${formatBytes(report.safeClearableBytes)})")
-                        }
-                    }
+                    )
 
-                    OutlinedButton(
+                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                        text = "Sweep Orphan Temp Files",
                         onClick = onRunMaintenance,
                         enabled = !isClearingSafeCache,
-                        border = BorderStroke(1.dp, colors.borderSubtle),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("run_storage_maintenance_button")
-                    ) {
-                        Text(
-                            text = "Sweep Orphan Temp Files",
-                            style = typography.uiLabel,
-                            color = colors.textSecondary
-                        )
-                    }
+                    )
                 }
             }
 

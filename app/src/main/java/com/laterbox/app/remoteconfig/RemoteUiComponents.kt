@@ -148,16 +148,10 @@ fun RemoteFeaturedCalloutCard(
             }
             if (component.actionDestination.isNotBlank()) {
                 Spacer(modifier = Modifier.width(12.dp))
-                Button(
-                    onClick = { onActionClick(component.actionDestination) },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentPrimary,
-                        contentColor = androidx.compose.ui.graphics.Color.White,
-                    )
-                ) {
-                    Text(text = component.actionLabel.ifBlank { "Open" })
-                }
+                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                    text = component.actionLabel.ifBlank { "Open" },
+                    onClick = { onActionClick(component.actionDestination) }
+                )
             }
         }
     }

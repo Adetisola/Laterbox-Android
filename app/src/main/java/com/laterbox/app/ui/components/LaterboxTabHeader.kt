@@ -110,14 +110,31 @@ fun LaterboxPrimaryTopBar(
     onQuickSaveClick: (() -> Unit)? = null,
     showAssistant: Boolean = true,
     modifier: Modifier = Modifier,
+    translucent: Boolean = true,
+    hazeState: dev.chrisbanes.haze.HazeState? = LocalLaterboxHazeState.current,
     extraLeadingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
 
-    Row(
+    val chromeModifier = if (translucent) {
+        Modifier.laterboxFrostedChrome(
+            hazeState = hazeState,
+            baseColor = colors.surfacePrimary,
+            isDark = colors.isDark
+        )
+    } else {
+        Modifier
+    }
+
+    Column(
         modifier = modifier
+            .fillMaxWidth()
+            .then(chromeModifier)
+    ) {
+    Row(
+        modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.base, vertical = spacing.sm),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -221,6 +238,13 @@ fun LaterboxPrimaryTopBar(
             }
         }
     }
+    if (translucent) {
+        androidx.compose.material3.HorizontalDivider(
+            thickness = spacing.hairline,
+            color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.50f else 0.68f)
+        )
+    }
+    }
 }
 
 /**
@@ -228,32 +252,33 @@ fun LaterboxPrimaryTopBar(
  * - Left: Laterbox logo mark + editorial wordmark.
  * - Right: destination-specific actions (e.g. Search + Notifications for Watch/Downloads;
  *   Notifications + gear Settings for Profile).
- * - Optional translucent frosted surface matching the docked bottom bar chrome.
+ * - Genuine translucent frosted backdrop blur matching the docked bottom bar chrome.
  */
 @Composable
 fun LaterboxBrandedTopBar(
     modifier: Modifier = Modifier,
     translucent: Boolean = true,
+    hazeState: dev.chrisbanes.haze.HazeState? = LocalLaterboxHazeState.current,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
 
-    val bgColor = if (translucent) {
-        if (colors.isDark) {
-            colors.surfacePrimary.copy(alpha = 0.84f)
-        } else {
-            colors.surfacePrimary.copy(alpha = 0.86f)
-        }
+    val chromeModifier = if (translucent) {
+        Modifier.laterboxFrostedChrome(
+            hazeState = hazeState,
+            baseColor = colors.surfacePrimary,
+            isDark = colors.isDark
+        )
     } else {
-        colors.backgroundPrimary
+        Modifier.background(colors.backgroundPrimary)
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(bgColor)
+            .then(chromeModifier)
             .testTag("laterbox_branded_top_bar")
     ) {
         Row(
@@ -265,27 +290,23 @@ fun LaterboxBrandedTopBar(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(id = com.laterbox.app.R.drawable.ic_laterbox_brand_mark),
+                    contentDescription = "Laterbox logo",
                     modifier = Modifier
                         .size(28.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                        .background(colors.accentPrimary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    androidx.compose.material3.Icon(
-                        painter = androidx.compose.ui.res.painterResource(id = com.laterbox.app.R.drawable.ic_stat_laterbox),
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp),
-                        tint = colors.onAccentPrimary
-                    )
-                }
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(7.dp))
+                        .testTag("laterbox_brand_mark")
+                )
                 Text(
                     text = "Laterbox",
                     style = typography.editorialDisplay.copy(
-                        fontSize = 22.sp,
-                        lineHeight = 26.sp
+                        fontSize = 21.sp,
+                        lineHeight = 25.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        letterSpacing = (-0.3).sp
                     ),
                     color = colors.textPrimary,
                     maxLines = 1,

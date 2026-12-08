@@ -250,16 +250,11 @@ fun MoviesWatchlistScreen(
                             color = colors.textSecondary
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        Button(
+                        com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                            text = "Explore Movies & TV",
                             onClick = onExploreClick,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accentPrimary,
-                                contentColor = colors.onAccentPrimary
-                            ),
                             modifier = Modifier.testTag("watchlist_explore_cta")
-                        ) {
-                            Text("Explore Movies & TV")
-                        }
+                        )
                     }
                 }
             }

@@ -35,8 +35,11 @@ data class HomeUiState(
     val mediaReadyLinkIds: Set<Long> = emptySet(),
     val showWatchSection: Boolean = true,
     val shouldShowWelcomeSheet: Boolean = false,
-    val hasCompletedOnboarding: Boolean = true
+    val hasCompletedOnboarding: Boolean = true,
+    val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap()
 ) {
+    fun reactionFor(entry: WatchHistoryItem): com.laterbox.app.data.local.entity.TitleReaction? =
+        titleReactions[entry.stableMediaKey] ?: titleReactions[entry.compositeId]
     val isFirstRunEmpty: Boolean
         get() = !isLoading &&
             continueWatching.isEmpty() &&

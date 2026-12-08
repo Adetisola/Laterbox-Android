@@ -560,16 +560,15 @@ fun MovieDetailScreen(
                             color = colors.textSecondary
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = onBackClick) {
-                                Text("Go Back", color = colors.textPrimary)
-                            }
-                            Button(
+                            com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                text = "Go Back",
+                                onClick = onBackClick
+                            )
+                            com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                text = "Retry",
                                 onClick = onRetry,
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary),
                                 modifier = Modifier.testTag("detail_retry_button")
-                            ) {
-                                Text("Retry")
-                            }
+                            )
                         }
                     }
                 }

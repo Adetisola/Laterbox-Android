@@ -941,6 +941,102 @@ fun ContinueWatchingCard(
     }
 }
 
+/**
+ * Shared Continue Watching carousel used identically by both Home and Watch Discover.
+ * Deduplicates by [WatchHistoryItem.stableMediaKey] (keeping the most recently watched episode per
+ * series) and keys each card by composite + season/episode coordinates as defense-in-depth against
+ * Compose duplicate-key exceptions.
+ */
+@Composable
+fun LaterboxContinueWatchingSection(
+    items: List<WatchHistoryItem>,
+    onResume: (WatchHistoryItem) -> Unit,
+    onOpenDetail: (WatchHistoryItem) -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = "Continue Watching",
+    subtitle: String? = "Pick up where you left off",
+    offlineLookup: com.laterbox.app.movies.domain.model.OfflineMediaLookup = com.laterbox.app.movies.domain.model.OfflineMediaLookup.EMPTY,
+    onRestartFromBeginning: ((WatchHistoryItem) -> Unit)? = null,
+    onMarkWatched: ((WatchHistoryItem) -> Unit)? = null,
+    onRemoveFromContinueWatching: ((WatchHistoryItem) -> Unit)? = null,
+    reactionForHistory: ((WatchHistoryItem) -> com.laterbox.app.data.local.entity.TitleReaction?)? = null,
+    onSetHistoryTitleReaction: ((WatchHistoryItem, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit)? = null
+) {
+    val deduplicatedItems = remember(items) {
+        items.distinctBy { it.stableMediaKey }
+    }
+    if (deduplicatedItems.isEmpty()) return
+
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    Column(
+        modifier = modifier.testTag("shared_continue_watching_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Text(
+                text = title.ifBlank { "Continue Watching" },
+                style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = typography.metaText,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.testTag("shared_continue_watching_row")
+        ) {
+            items(
+                items = deduplicatedItems,
+                key = { "cw_${it.compositeId}:${it.seasonNumber ?: 0}:${it.episodeNumber ?: 0}" },
+                contentType = { "continue_watching" }
+            ) { entry ->
+                val offlineAvail = if (entry.seasonNumber != null && entry.episodeNumber != null) {
+                    offlineLookup.availabilityForEpisode(
+                        entry.providerId,
+                        entry.titleId,
+                        entry.seasonNumber,
+                        entry.episodeNumber,
+                        entry.canonicalId
+                    )
+                } else {
+                    offlineLookup.availabilityForTitle(
+                        entry.providerId,
+                        entry.titleId,
+                        entry.canonicalId,
+                        entry.kind
+                    )
+                }
+                ContinueWatchingCard(
+                    item = entry,
+                    onClick = { onResume(entry) },
+                    offlineAvailability = offlineAvail,
+                    onOpenDetail = { onOpenDetail(entry) },
+                    onRestartFromBeginning = onRestartFromBeginning?.let { fn -> { fn(entry) } },
+                    onMarkWatched = onMarkWatched?.let { fn -> { fn(entry) } },
+                    onRemoveFromContinueWatching = onRemoveFromContinueWatching?.let { fn -> { fn(entry) } },
+                    titleReaction = reactionForHistory?.invoke(entry),
+                    onSetTitleReaction = onSetHistoryTitleReaction?.let { fn -> { reaction -> fn(entry, reaction) } }
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MovieCollectionPickerBottomSheet(
@@ -1071,7 +1167,8 @@ fun MovieCollectionPickerBottomSheet(
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                Button(
+                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                    text = "Create",
                     onClick = {
                         val clean = newName.trim()
                         if (clean.isNotEmpty() && !isCreating) {
@@ -1080,11 +1177,8 @@ fun MovieCollectionPickerBottomSheet(
                             newName = ""
                         }
                     },
-                    enabled = newName.isNotBlank() && !isCreating,
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accentPrimary)
-                ) {
-                    Text("Create")
-                }
+                    enabled = newName.isNotBlank() && !isCreating
+                )
             }
         }
     }
@@ -1463,31 +1557,13 @@ fun MoviesHeroCarousel(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
+                                    com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                        text = if (item.isPlayableHint) "Watch now" else "Open details",
+                                        leadingIcon = if (item.isPlayableHint) LaterboxIcons.Play else LaterboxIcons.Movies,
                                         onClick = {
                                             if (item.isPlayableHint) onPlayClick(item) else onBannerClick(item)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = colors.accentPrimary,
-                                            contentColor = colors.onAccentPrimary
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                        modifier = Modifier.heightIn(min = 42.dp)
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(
-                                                if (item.isPlayableHint) LaterboxIcons.Play else LaterboxIcons.Movies
-                                            ),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (item.isPlayableHint) "Watch now" else "Open details",
-                                            style = typography.buttonLabel.copy(fontSize = 13.sp)
-                                        )
-                                    }
+                                        }
+                                    )
                                     OutlinedButton(
                                         onClick = { onBannerClick(item) },
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
@@ -2494,7 +2570,8 @@ fun DownloadOptionsBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Button(
+                            com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                text = buttonText,
                                 onClick = {
                                     onDownloadBatch(
                                         batchSeason,
@@ -2504,28 +2581,16 @@ fun DownloadOptionsBottomSheet(
                                     onDismiss()
                                 },
                                 enabled = !isEnqueuing && selectedEpisodes.isNotEmpty(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.accentPrimary,
-                                    contentColor = colors.onAccentPrimary
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("batch_download_confirm_button")
-                            ) {
-                                Text(
-                                    text = buttonText,
-                                    style = typography.buttonLabel,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            )
 
                             if (onRequestDownloadAll != null && scopedNumbers.isNotEmpty()) {
                                 val scopeGroupKey = activeRange?.key ?: "season_$batchSeason"
                                 val scopeGroupLabel = if (activeRange != null) "Eps ${activeRange.label}" else "Season $batchSeason"
-                                OutlinedButton(
+                                com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                    text = "Download All $scopeGroupLabel",
                                     onClick = {
                                         onRequestDownloadAll(
                                             batchSeason,
@@ -2537,19 +2602,10 @@ fun DownloadOptionsBottomSheet(
                                         onDismiss()
                                     },
                                     enabled = !isEnqueuing,
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("download_all_scope_button")
-                                ) {
-                                    Text(
-                                        text = "Download All $scopeGroupLabel",
-                                        style = typography.buttonLabel,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                )
                             }
                         }
                     }
@@ -3240,17 +3296,12 @@ fun BulkDownloadPreflightDialog(
             }
         },
         confirmButton = {
-            Button(
+            com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                text = "Queue ${preflight.eligibleEpisodes.size}",
                 onClick = { onConfirm(preflight.requiresWifiWarning) },
                 enabled = preflight.eligibleEpisodes.isNotEmpty() && preflight.hasEnoughStorage,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.accentPrimary,
-                    contentColor = colors.onAccentPrimary
-                ),
                 modifier = Modifier.testTag("bulk_download_confirm_button")
-            ) {
-                Text("Queue ${preflight.eligibleEpisodes.size}")
-            }
+            )
         },
         dismissButton = {
             TextButton(

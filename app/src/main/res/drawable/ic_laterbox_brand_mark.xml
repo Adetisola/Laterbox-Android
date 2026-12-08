@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Exact 1:1 Android VectorDrawable conversion of Laterbox-Website/public/laterbox-icon.svg -->
+    <path
+        android:fillColor="#1B1A18"
+        android:pathData="M24,0 L84,0 A24,24 0 0 1 108,24 L108,84 A24,24 0 0 1 84,108 L24,108 A24,24 0 0 1 0,84 L0,24 A24,24 0 0 1 24,0 Z" />
+    <path
+        android:fillColor="#C85A32"
+        android:pathData="M37,28 L71,28 A4,4 0 0 1 75,32 L75,54 L33,54 L33,32 A4,4 0 0 1 37,28 Z" />
+    <path
+        android:fillColor="#F8F7F3"
+        android:pathData="M43,36 L65,36 A1.5,1.5 0 0 1 65,39 L43,39 A1.5,1.5 0 0 1 43,36 Z" />
+    <path
+        android:fillColor="#E6D3CB"
+        android:pathData="M43,43 L57,43 A1.2,1.2 0 0 1 57,45.4 L43,45.4 A1.2,1.2 0 0 1 43,43 Z" />
+    <path
+        android:fillColor="#282623"
+        android:strokeColor="#3F3C37"
+        android:strokeWidth="1.5"
+        android:pathData="M31,48 L46,48 L48,54 L60,54 L62,48 L77,48 A4,4 0 0 1 81,52 L81,74 A6,6 0 0 1 75,80 L33,80 A6,6 0 0 1 27,74 L27,52 A4,4 0 0 1 31,48 Z" />
+    <path
+        android:fillColor="#F0EFEA"
+        android:pathData="M49,61 L52.5,61 L52.5,69 L59,69 L59,71.5 L49,71.5 Z" />
+</vector>
