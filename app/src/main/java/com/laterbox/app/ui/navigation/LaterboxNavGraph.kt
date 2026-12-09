@@ -1761,6 +1761,8 @@ fun LaterboxApp(
                                 onSelectSort = moviesHomeViewModel::selectSort,
                                 onResetFilters = moviesHomeViewModel::resetFilters,
                                 onLoadMoreFiltered = moviesHomeViewModel::loadMoreFiltered,
+                                onRetryFiltered = moviesHomeViewModel::retryFiltered,
+                                onRetryFilteredNextPage = moviesHomeViewModel::retryFilteredNextPage,
                                 onSelectLanguage = moviesHomeViewModel::selectLanguage,
                                 onSelectYear = moviesHomeViewModel::selectYear,
                                 onSelectRuntimeBucket = moviesHomeViewModel::selectRuntimeBucket,
@@ -2092,6 +2094,7 @@ fun LaterboxApp(
                                 onResetFilters = moviesCatalogueViewModel::resetFilters,
                                 onLoadNextPage = moviesCatalogueViewModel::loadNextPage,
                                 onRetry = moviesCatalogueViewModel::retry,
+                                onRetryNextPage = moviesCatalogueViewModel::retryNextPage,
                                 onClearSearchHistory = moviesCatalogueViewModel::clearSearchHistory,
                                 onOpenDetail = { providerId, titleId ->
                                     val cleanProvider = providerId.trim()
@@ -2212,6 +2215,7 @@ fun LaterboxApp(
                                 onDownloadSource = movieDetailViewModel::downloadSource,
                                 onDismissDownloadStatus = movieDetailViewModel::clearDownloadStatus,
                                 onRetryPlaybackCheck = movieDetailViewModel::retryPlaybackCheck,
+                                onRetryEpisodes = movieDetailViewModel::retrySeasonEpisodes,
                                 onUnlinkProviderLink = movieDetailViewModel::unlinkProviderLink,
                                 onCastMemberClick = movieDetailViewModel::openCastMember,
                                 onDismissPersonSheet = movieDetailViewModel::dismissPersonSheet,

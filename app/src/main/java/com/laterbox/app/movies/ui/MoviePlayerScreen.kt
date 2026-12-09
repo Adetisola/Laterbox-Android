@@ -2799,6 +2799,10 @@ private fun ActiveVideoPlayerContent(
         }
 
         if (playerErrorText != null) {
+            val canSwitchQuality = resolution.sources.size > 1 || remoteSources.isNotEmpty()
+            val canOpenExternalUrl = !selectedSource.isOfflineLocal &&
+                (selectedSource.url.startsWith("http://", ignoreCase = true) ||
+                    selectedSource.url.startsWith("https://", ignoreCase = true))
             PlayerMessageOverlay(
                 title = "Playback Interrupted",
                 message = playerErrorText ?: "Unable to play this video.",
@@ -2813,13 +2817,19 @@ private fun ActiveVideoPlayerContent(
                         exoPlayer.playWhenReady = true
                     }
                 },
-                secondaryLabel = if (resolution.sources.size > 1 || remoteSources.isNotEmpty()) "Switch Quality" else "Open Video Link",
-                onSecondaryClick = {
-                    if (resolution.sources.size > 1 || remoteSources.isNotEmpty()) {
-                        activeMoreSubmenu = com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.QUALITY
-                    } else {
-                        onOpenExternalUrl(selectedSource.url)
+                secondaryLabel = when {
+                    canSwitchQuality -> "Switch Quality"
+                    canOpenExternalUrl -> "Open Video Link"
+                    else -> null
+                },
+                onSecondaryClick = when {
+                    canSwitchQuality -> {
+                        { activeMoreSubmenu = com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.QUALITY }
                     }
+                    canOpenExternalUrl -> {
+                        { onOpenExternalUrl(selectedSource.url) }
+                    }
+                    else -> ({})
                 },
                 tertiaryLabel = "Back",
                 onTertiaryClick = onBackClick,

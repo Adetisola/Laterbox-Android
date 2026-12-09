@@ -519,9 +519,16 @@ class DownloadsViewModel(
         }
     }
 
+    private val inFlightTaskRetries = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     fun onRetryTask(taskId: String) {
+        if (!inFlightTaskRetries.add(taskId)) return
         viewModelScope.launch {
-            mediaRepository.retryDownload(taskId)
+            try {
+                mediaRepository.retryDownload(taskId)
+            } finally {
+                inFlightTaskRetries.remove(taskId)
+            }
         }
     }
 }

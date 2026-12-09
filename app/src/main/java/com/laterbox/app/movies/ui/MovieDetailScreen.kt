@@ -193,6 +193,7 @@ fun MovieDetailScreen(
     onDownloadSource: (PlaybackSource) -> Unit = {},
     onDismissDownloadStatus: () -> Unit = {},
     onRetryPlaybackCheck: () -> Unit = onRetry,
+    onRetryEpisodes: () -> Unit = { onSelectSeason(uiState.selectedSeasonNumber ?: 1) },
     onUnlinkProviderLink: (providerId: String, titleId: String) -> Unit = { _, _ -> },
     onCastMemberClick: (CastMember) -> Unit = {},
     onDismissPersonSheet: () -> Unit = {},
@@ -2048,11 +2049,14 @@ fun MovieDetailScreen(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 TextButton(
-                                                    onClick = {
-                                                        onSelectSeason(uiState.selectedSeasonNumber ?: 1)
-                                                    }
+                                                    onClick = onRetryEpisodes,
+                                                    enabled = !uiState.isLoadingEpisodes,
+                                                    modifier = Modifier.testTag("detail_episodes_retry_button")
                                                 ) {
-                                                    Text("Retry", color = colors.accentPrimary)
+                                                    Text(
+                                                        text = if (uiState.isLoadingEpisodes) "Retrying…" else "Retry",
+                                                        color = colors.accentPrimary
+                                                    )
                                                 }
                                             }
                                         }

@@ -1441,8 +1441,19 @@ class MovieDetailViewModel(
         return state
     }
 
+    fun retrySeasonEpisodes() {
+        val (rawProviderId, rawTitleId) = currentKey ?: return
+        val state = _uiState.value
+        if (state.isLoadingEpisodes && episodesJob?.isActive == true) return
+        val providerId = state.details?.summary?.providerId ?: rawProviderId
+        val titleId = state.details?.summary?.id ?: rawTitleId
+        val seasonNumber = state.selectedSeasonNumber ?: 1
+        loadEpisodes(providerId, titleId, seasonNumber)
+    }
+
     fun retryPlaybackCheck() {
         val (rawProviderId, rawTitleId) = currentKey ?: return
+        if (_uiState.value.isCheckingPlayback && playbackJob?.isActive == true) return
         val providerId = _uiState.value.details?.summary?.providerId ?: rawProviderId
         val titleId = _uiState.value.details?.summary?.id ?: rawTitleId
         val isSeries = _uiState.value.details?.summary?.kind == MediaKind.TV_SERIES
@@ -1475,13 +1486,22 @@ class MovieDetailViewModel(
         }
     }
 
+    private var episodesRequestSeq: Long = 0L
+
     private fun loadEpisodes(providerId: String, seriesId: String, seasonNumber: Int) {
+        val reqSeq = ++episodesRequestSeq
+        val targetKey = currentKey
         episodesJob?.cancel()
         episodeSizesJob?.cancel()
         episodesJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingEpisodes = true, episodesError = null) }
             moviesRepository.getEpisodes(providerId, seriesId, seasonNumber).fold(
                 onSuccess = { episodes ->
+                    if (reqSeq != episodesRequestSeq || currentKey != targetKey ||
+                        _uiState.value.selectedSeasonNumber != seasonNumber
+                    ) {
+                        return@fold
+                    }
                     val currentRes = _uiState.value.playbackResolution as? PlaybackResolution.Available
                     val ep1Sizes = extractProgressiveSizesMap(currentRes?.sources.orEmpty())
                     val seededEpisodes = if (ep1Sizes.isNotEmpty()) {
@@ -1504,6 +1524,11 @@ class MovieDetailViewModel(
                             episodesBySeason = mapOf(seasonNumber to seededEpisodes)
                         )
                     } else null
+                    if (reqSeq != episodesRequestSeq || currentKey != targetKey ||
+                        _uiState.value.selectedSeasonNumber != seasonNumber
+                    ) {
+                        return@fold
+                    }
                     _uiState.update { current ->
                         val nextTarget = refinedNext ?: current.nextUnwatchedTarget
                         val targetEpHint = nextTarget?.takeIf { it.first == seasonNumber }?.second
@@ -1522,12 +1547,20 @@ class MovieDetailViewModel(
                     }
                 },
                 onFailure = { err ->
+                    if (reqSeq != episodesRequestSeq || currentKey != targetKey ||
+                        _uiState.value.selectedSeasonNumber != seasonNumber
+                    ) {
+                        return@fold
+                    }
                     _uiState.update {
                         it.copy(
                             isLoadingEpisodes = false,
                             episodes = emptyList(),
                             onePieceRangeState = null,
-                            episodesError = err.message ?: "Unable to load episodes."
+                            episodesError = WatchErrorMessageMapper.toUserMessage(
+                                throwable = err,
+                                fallbackMessage = "Unable to load episodes for Season $seasonNumber."
+                            )
                         )
                     }
                 }

@@ -263,6 +263,12 @@ class MediaRepositoryImpl(
 
     override suspend fun retryDownload(taskId: String): Unit = withContext(Dispatchers.IO) {
         val task = taskDao.getEntityById(taskId) ?: return@withContext
+        val retryableStates = setOf(
+            DownloadState.FAILED.name,
+            DownloadState.CANCELLED.name,
+            DownloadState.PAUSED.name
+        )
+        if (task.status !in retryableStates) return@withContext
         taskDao.updateError(taskId, DownloadState.QUEUED.name, null, null, 0)
         task.batchId?.let { bId ->
             val batch = batchDao?.getBatchById(bId)

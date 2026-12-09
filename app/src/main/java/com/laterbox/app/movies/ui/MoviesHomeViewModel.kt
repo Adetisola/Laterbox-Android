@@ -149,6 +149,7 @@ data class MoviesHomeUiState(
     val isLoadingFiltered: Boolean = false,
     val isLoadingMoreFiltered: Boolean = false,
     val filteredError: String? = null,
+    val filteredPaginationError: String? = null,
     // Personal Library & Discovery Engine
     val recentlyViewed: List<MovieTitleSummary> = emptyList(),
     val collectionsWithCounts: List<CollectionWithCount> = emptyList(),
@@ -1336,6 +1337,10 @@ class MoviesHomeViewModel(
     }
 
     fun refresh() {
+        // Guard against duplicate rapid Retry / pull-to-refresh taps while an explicit refresh is already running.
+        if (loadJob?.isActive == true && pendingExplicitRefreshApply) {
+            return
+        }
         pendingExplicitRefreshApply = true
         val existing = activeSessionSnapshot?.takeIf { it.processSessionId == processSessionId }
         if (existing != null) {
@@ -1346,6 +1351,20 @@ class MoviesHomeViewModel(
         if (_uiState.value.isFilteredMode) {
             loadFiltered(page = 1, append = false)
         }
+    }
+
+    fun retryFiltered() {
+        val current = _uiState.value
+        if (!current.isFilteredMode || current.isLoadingFiltered) return
+        loadFiltered(page = 1, append = false)
+    }
+
+    fun retryFilteredNextPage() {
+        val current = _uiState.value
+        if (!current.isFilteredMode || current.isLoadingFiltered || current.isLoadingMoreFiltered || !current.filteredHasMore) {
+            return
+        }
+        loadFiltered(page = current.filteredPage + 1, append = true)
     }
 
     fun loadHome(forceRefresh: Boolean = false) {
@@ -4128,7 +4147,10 @@ class MoviesHomeViewModel(
             }
             _uiState.update {
                 if (append) {
-                    it.copy(isLoadingMoreFiltered = true, filteredError = null)
+                    it.copy(
+                        isLoadingMoreFiltered = true,
+                        filteredPaginationError = null
+                    )
                 } else {
                     it.copy(
                         filteredItems = emptyList(),
@@ -4136,7 +4158,8 @@ class MoviesHomeViewModel(
                         filteredHasMore = false,
                         isLoadingFiltered = true,
                         isLoadingMoreFiltered = false,
-                        filteredError = null
+                        filteredError = null,
+                        filteredPaginationError = null
                     )
                 }
             }
@@ -4191,19 +4214,35 @@ class MoviesHomeViewModel(
                             filteredHasMore = pageResult.hasMore,
                             isLoadingFiltered = false,
                             isLoadingMoreFiltered = false,
-                            filteredError = null
+                            filteredError = null,
+                            filteredPaginationError = null
                         )
                     }
                 },
                 onFailure = { error ->
                     if (reqSeq != filterRequestSeq) return@fold
+                    val userMessage = WatchErrorMessageMapper.toUserMessage(
+                        throwable = error,
+                        fallbackMessage = if (append) {
+                            "Couldn't load more matching titles."
+                        } else {
+                            "Unable to load matching titles."
+                        }
+                    )
                     _uiState.update {
-                        it.copy(
-                            isLoadingFiltered = false,
-                            isLoadingMoreFiltered = false,
-                            filteredError = error.message?.takeIf { m -> m.isNotBlank() }
-                                ?: "Unable to load matching titles."
-                        )
+                        if (append) {
+                            it.copy(
+                                isLoadingMoreFiltered = false,
+                                filteredPaginationError = userMessage
+                            )
+                        } else {
+                            it.copy(
+                                isLoadingFiltered = false,
+                                isLoadingMoreFiltered = false,
+                                filteredError = userMessage,
+                                filteredPaginationError = null
+                            )
+                        }
                     }
                 }
             )

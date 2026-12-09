@@ -40,7 +40,9 @@ data class MoviesCatalogueUiState(
     val hasMore: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
+    val isRetrying: Boolean = false,
     val errorMessage: String? = null,
+    val paginationErrorMessage: String? = null,
     val suggestions: List<SearchSuggestion> = emptyList(),
     val librarySuggestions: List<LibrarySearchSuggestion> = emptyList(),
     val isLoadingSuggestions: Boolean = false,
@@ -817,19 +819,38 @@ class MoviesCatalogueViewModel(
 
     fun loadNextPage() {
         val current = _uiState.value
+        if (current.isLoading || current.isLoadingMore || !current.hasMore || current.paginationErrorMessage != null) return
+        loadPage(page = current.page + 1, append = true)
+    }
+
+    fun retryNextPage() {
+        val current = _uiState.value
         if (current.isLoading || current.isLoadingMore || !current.hasMore) return
         loadPage(page = current.page + 1, append = true)
     }
 
+    private var retryJob: Job? = null
+
     fun retry() {
-        viewModelScope.launch {
-            val availability = moviesRepository.checkMovieBoxAvailability()
-            if (availability.status == MovieBoxAvailabilityStatus.AVAILABLE &&
-                _uiState.value.availableGenres == MoviesCatalogueUiState.DEFAULT_GENRES
-            ) {
-                refreshGenresInternal()
+        val current = _uiState.value
+        if (retryJob?.isActive == true || current.isLoading || current.isRetrying) return
+        if (current.paginationErrorMessage != null && (current.items.isNotEmpty() || current.supplementaryItems.isNotEmpty())) {
+            retryNextPage()
+            return
+        }
+        retryJob = viewModelScope.launch {
+            _uiState.update { it.copy(isRetrying = true) }
+            try {
+                val availability = moviesRepository.checkMovieBoxAvailability()
+                if (availability.status == MovieBoxAvailabilityStatus.AVAILABLE &&
+                    _uiState.value.availableGenres == MoviesCatalogueUiState.DEFAULT_GENRES
+                ) {
+                    refreshGenresInternal()
+                }
+                loadPage(page = 1, append = false)
+            } finally {
+                _uiState.update { it.copy(isRetrying = false) }
             }
-            loadPage(page = 1, append = false)
         }
     }
 
@@ -884,7 +905,10 @@ class MoviesCatalogueViewModel(
             }
             _uiState.update {
                 if (append) {
-                    it.copy(isLoadingMore = true, errorMessage = null)
+                    it.copy(
+                        isLoadingMore = true,
+                        paginationErrorMessage = null
+                    )
                 } else {
                     it.copy(
                         items = emptyList(),
@@ -892,7 +916,8 @@ class MoviesCatalogueViewModel(
                         isLoading = true,
                         isLoadingMore = false,
                         hasMore = false,
-                        errorMessage = null
+                        errorMessage = null,
+                        paginationErrorMessage = null
                     )
                 }
             }
@@ -978,21 +1003,38 @@ class MoviesCatalogueViewModel(
                             isLoading = false,
                             isLoadingMore = false,
                             errorMessage = null,
+                            paginationErrorMessage = null,
                             activeProviderNotice = pageResult.activeProviderNotice
                         )
                     }
                 },
                 onFailure = { err ->
                     if (reqSeq != pageRequestSeq) return@fold
+                    val userMsg = WatchErrorMessageMapper.toUserMessage(
+                        throwable = err,
+                        fallbackMessage = if (append) {
+                            "Couldn't load the next page of results."
+                        } else {
+                            "Unable to load catalogue results."
+                        }
+                    )
                     _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            isLoadingMore = false,
-                            movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
-                            errorMessage = err.message?.takeIf { m -> m.isNotBlank() }
-                                ?: "Unable to load catalogue results.",
-                            activeProviderNotice = null
-                        )
+                        if (append) {
+                            it.copy(
+                                isLoadingMore = false,
+                                movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
+                                paginationErrorMessage = userMsg
+                            )
+                        } else {
+                            it.copy(
+                                isLoading = false,
+                                isLoadingMore = false,
+                                movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
+                                errorMessage = userMsg,
+                                paginationErrorMessage = null,
+                                activeProviderNotice = null
+                            )
+                        }
                     }
                 }
             )

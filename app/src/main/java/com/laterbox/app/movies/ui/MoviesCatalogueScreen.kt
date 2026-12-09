@@ -120,6 +120,7 @@ fun MoviesCatalogueScreen(
     onSelectSort: (CatalogueSort) -> Unit,
     onLoadNextPage: () -> Unit,
     onRetry: () -> Unit,
+    onRetryNextPage: () -> Unit = onLoadNextPage,
     onClearSearchHistory: () -> Unit,
     onOpenDetail: (providerId: String, titleId: String) -> Unit,
     onSelectCountry: (String) -> Unit = {},
@@ -742,7 +743,8 @@ fun MoviesCatalogueScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     com.laterbox.app.ui.components.LaterboxPrimaryButton(
-                                        text = "Retry",
+                                        text = if (uiState.isLoading || uiState.isRetrying) "Retrying…" else "Retry",
+                                        enabled = !uiState.isLoading && !uiState.isRetrying,
                                         onClick = onRetry,
                                         modifier = Modifier.testTag("catalogue_retry_button")
                                     )
@@ -822,8 +824,12 @@ fun MoviesCatalogueScreen(
                                 contentType = { _, _ -> "movie_card" }
                             ) { index, item ->
                                 if (!hasSupplementary) {
-                                    LaunchedEffect(index, uiState.items.size, uiState.hasMore, uiState.isLoadingMore) {
-                                        if (index >= uiState.items.lastIndex - 3 && uiState.hasMore && !uiState.isLoadingMore) {
+                                    LaunchedEffect(index, uiState.items.size, uiState.hasMore, uiState.isLoadingMore, uiState.paginationErrorMessage) {
+                                        if (index >= uiState.items.lastIndex - 3 &&
+                                            uiState.hasMore &&
+                                            !uiState.isLoadingMore &&
+                                            uiState.paginationErrorMessage == null
+                                        ) {
                                             onLoadNextPage()
                                         }
                                     }
@@ -925,6 +931,39 @@ fun MoviesCatalogueScreen(
                                             com.laterbox.app.ui.components.PosterCardSkeleton(
                                                 modifier = Modifier.weight(1f)
                                             )
+                                        }
+                                    }
+                                }
+                            } else if (uiState.paginationErrorMessage != null) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = colors.surfacePrimary,
+                                        border = BorderStroke(1.dp, colors.borderSubtle),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp)
+                                            .testTag("catalogue_pagination_error_footer")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = uiState.paginationErrorMessage,
+                                                style = typography.metaText,
+                                                color = colors.textSecondary,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = onRetryNextPage,
+                                                modifier = Modifier.testTag("catalogue_pagination_retry_button")
+                                            ) {
+                                                Text("Retry", color = colors.accentPrimary)
+                                            }
                                         }
                                     }
                                 }

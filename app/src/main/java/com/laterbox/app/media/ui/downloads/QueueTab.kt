@@ -272,17 +272,25 @@ fun QueueTaskCard(
                 }
 
                 DownloadState.FAILED -> {
-                    val errorMsg = task.errorMessage ?: task.errorCode?.userMessage ?: "Download error"
+                    val errorMsg = when (task.errorCode) {
+                        com.laterbox.app.media.domain.model.FailureCode.INSUFFICIENT_STORAGE ->
+                            "Not enough storage space. Free up space on your device, then try again."
+                        com.laterbox.app.media.domain.model.FailureCode.CORRUPT_MEDIA ->
+                            "Downloaded file was incomplete or invalid. Tap Retry to download it again."
+                        else -> task.errorMessage ?: task.errorCode?.userMessage ?: "Download failed. Try again."
+                    }
                     Text(
                         text = "Failed: $errorMsg",
                         style = typography.bodySmall,
-                        color = colors.statusDanger
+                        color = colors.statusDanger,
+                        modifier = Modifier.testTag("queue_task_error_${task.id}")
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         com.laterbox.app.ui.components.LaterboxSecondaryButton(
                             text = "Retry",
-                            onClick = onRetryTask
+                            onClick = onRetryTask,
+                            modifier = Modifier.testTag("queue_task_retry_${task.id}")
                         )
                         TextButton(onClick = onDismissTask) {
                             Text(text = "Dismiss", color = colors.textSecondary)
@@ -294,13 +302,15 @@ fun QueueTaskCard(
                     Text(
                         text = "Download cancelled",
                         style = typography.bodySmall,
-                        color = colors.textSecondary
+                        color = colors.textSecondary,
+                        modifier = Modifier.testTag("queue_task_cancelled_${task.id}")
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         com.laterbox.app.ui.components.LaterboxSecondaryButton(
-                            text = "Retry",
-                            onClick = onRetryTask
+                            text = "Download again",
+                            onClick = onRetryTask,
+                            modifier = Modifier.testTag("queue_task_restart_${task.id}")
                         )
                         TextButton(onClick = onDismissTask) {
                             Text(text = "Dismiss", color = colors.textSecondary)

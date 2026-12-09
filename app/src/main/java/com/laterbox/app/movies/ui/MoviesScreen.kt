@@ -153,6 +153,8 @@ fun MoviesScreen(
     homeListState: LazyListState = rememberLazyListState(),
     filteredListState: LazyListState = rememberLazyListState(),
     scrollToTopSignal: Flow<Unit> = emptyFlow(),
+    onRetryFiltered: () -> Unit = onRefresh,
+    onRetryFilteredNextPage: () -> Unit = onLoadMoreFiltered,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -639,7 +641,8 @@ fun MoviesScreen(
                                                 Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                                                        .padding(horizontal = 24.dp, vertical = 28.dp)
+                                                        .testTag("discover_filtered_error"),
                                                     horizontalAlignment = Alignment.CenterHorizontally,
                                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                                 ) {
@@ -648,10 +651,18 @@ fun MoviesScreen(
                                                         style = typography.bodySecondary,
                                                         color = colors.textSecondary
                                                     )
-                                                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
-                                                        text = "Clear Filter",
-                                                        onClick = onResetFilters
-                                                    )
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                        com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                                            text = if (uiState.isLoadingFiltered) "Retrying…" else "Retry",
+                                                            enabled = !uiState.isLoadingFiltered,
+                                                            onClick = onRetryFiltered,
+                                                            modifier = Modifier.testTag("discover_filtered_retry_button")
+                                                        )
+                                                        com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                                            text = "Clear Filter",
+                                                            onClick = onResetFilters
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -713,7 +724,7 @@ fun MoviesScreen(
                                                     }
                                                 }
                                             }
-                                            if (uiState.filteredHasMore) {
+                                            if (uiState.filteredHasMore || uiState.filteredPaginationError != null) {
                                                 item(key = "discover_filtered_load_more") {
                                                     Box(
                                                         modifier = Modifier
@@ -721,20 +732,56 @@ fun MoviesScreen(
                                                             .padding(horizontal = 16.dp, vertical = 4.dp),
                                                         contentAlignment = Alignment.Center
                                                     ) {
-                                                        if (uiState.isLoadingFiltered) {
-                                                            CircularProgressIndicator(
-                                                                modifier = Modifier.size(24.dp),
-                                                                color = colors.accentPrimary,
-                                                                strokeWidth = 2.dp
-                                                            )
-                                                        } else {
-                                                            com.laterbox.app.ui.components.LaterboxSecondaryButton(
-                                                                text = "Load More",
-                                                                onClick = onLoadMoreFiltered,
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .testTag("discover_filtered_load_more_button")
-                                                            )
+                                                        when {
+                                                            uiState.isLoadingMoreFiltered -> {
+                                                                CircularProgressIndicator(
+                                                                    modifier = Modifier
+                                                                        .size(24.dp)
+                                                                        .testTag("discover_filtered_loading_more"),
+                                                                    color = colors.accentPrimary,
+                                                                    strokeWidth = 2.dp
+                                                                )
+                                                            }
+                                                            uiState.filteredPaginationError != null -> {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(12.dp),
+                                                                    color = colors.surfacePrimary,
+                                                                    border = BorderStroke(1.dp, colors.borderSubtle),
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .testTag("discover_filtered_pagination_error")
+                                                                ) {
+                                                                    Row(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically
+                                                                    ) {
+                                                                        Text(
+                                                                            text = uiState.filteredPaginationError,
+                                                                            style = typography.metaText,
+                                                                            color = colors.textSecondary,
+                                                                            modifier = Modifier.weight(1f)
+                                                                        )
+                                                                        TextButton(
+                                                                            onClick = onRetryFilteredNextPage,
+                                                                            modifier = Modifier.testTag("discover_filtered_pagination_retry_button")
+                                                                        ) {
+                                                                            Text("Retry", color = colors.accentPrimary)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                            else -> {
+                                                                com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                                                    text = "Load More",
+                                                                    onClick = onLoadMoreFiltered,
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .testTag("discover_filtered_load_more_button")
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
