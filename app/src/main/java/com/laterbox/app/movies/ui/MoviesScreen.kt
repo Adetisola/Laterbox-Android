@@ -297,60 +297,143 @@ fun MoviesScreen(
 
                 val feed = catalogueState.feed ?: uiState.feed
                 val effectiveErrorMessage = catalogueState.errorMessage ?: uiState.errorMessage
-                val showFullScreenError = !uiState.isFilteredMode &&
-                    feed == null &&
-                    effectiveErrorMessage != null &&
-                    !heroState.isLoading &&
-                    !catalogueState.isLoading &&
-                    heroState.banners.isEmpty() &&
-                    continueWatchingState.items.isEmpty()
+                val initialLoadFailedState = uiState.feedSessionState as? WatchFeedSessionState.InitialLoadFailed
+                val showLocalOnlyFreshLoadFallback = !uiState.isFilteredMode &&
+                    feed == null && (
+                        initialLoadFailedState != null || (
+                            effectiveErrorMessage != null &&
+                                !heroState.isLoading &&
+                                !catalogueState.isLoading
+                            )
+                        )
 
                 when {
-                    showFullScreenError -> {
-                        Box(
+                    showLocalOnlyFreshLoadFallback -> {
+                        val isRetryingFreshLoad = initialLoadFailedState?.isRetrying == true
+                        val offlineLookup = remember(uiState.offlineMatches) {
+                            OfflineMediaLookup.from(uiState.offlineMatches)
+                        }
+                        val topChromePadding = com.laterbox.app.ui.components.LocalLaterboxTopChromePadding.current
+                        LazyColumn(
+                            state = homeListState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
+                                .testTag("movies_fresh_load_fallback_list"),
+                            contentPadding = PaddingValues(
+                                top = topChromePadding + 12.dp,
+                                bottom = effectiveBottomPadding
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = colors.surfacePrimary,
-                                border = BorderStroke(1.dp, colors.borderSubtle),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(LaterboxIcons.Movies),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(36.dp),
-                                        tint = colors.accentPrimary
+                            if (continueWatchingState.items.isNotEmpty()) {
+                                item(key = "local_fallback_continue_watching") {
+                                    MoviesContinueWatchingSection(
+                                        continueWatchingStateFlow = continueWatchingStateFlow,
+                                        fallbackState = continueWatchingState,
+                                        customTitle = "Continue Watching",
+                                        maxItems = 12,
+                                        offlineLookup = offlineLookup,
+                                        onOpenPlayer = onOpenPlayer,
+                                        onOpenDetail = onOpenDetail,
+                                        onRestartContinueWatching = onRestartContinueWatching,
+                                        onMarkContinueWatchingWatched = onMarkContinueWatchingWatched,
+                                        onRemoveContinueWatching = onRemoveContinueWatching,
+                                        reactionForHistory = uiState::reactionForHistory,
+                                        onSetHistoryTitleReaction = onSetHistoryTitleReaction
                                     )
-                                    Text(
-                                        text = "Could not load catalogue",
-                                        style = typography.titleLarge,
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = effectiveErrorMessage.orEmpty(),
-                                        style = typography.bodySecondary,
-                                        color = colors.textSecondary
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        com.laterbox.app.ui.components.LaterboxPrimaryButton(
-                                            text = "Retry",
-                                            onClick = onRefresh,
-                                            modifier = Modifier.testTag("movies_retry_button")
+                                }
+                            }
+                            if (uiState.watchlist.isNotEmpty()) {
+                                item(key = "local_fallback_watchlist") {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.testTag("movies_home_watchlist_rail")
+                                    ) {
+                                        SectionHeaderRow(
+                                            title = "My Watchlist",
+                                            subtitle = "${uiState.watchlist.size} saved titles",
+                                            onSeeAll = onOpenWatchlist
                                         )
-                                        if (BuildConfig.DEBUG) {
-                                            com.laterbox.app.ui.components.LaterboxSecondaryButton(
-                                                text = "Fixtures",
-                                                onClick = { onToggleSampleFixtures(true) }
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            items(
+                                                items = uiState.watchlist.distinctBy { it.compositeId }.take(12),
+                                                key = { "fallback_wl_${it.compositeId}" },
+                                                contentType = { "movie_card" }
+                                            ) { item ->
+                                                val offlineAvail = offlineLookup.availabilityForTitle(item)
+                                                MoviePosterCard(
+                                                    item = item,
+                                                    onClick = { onOpenDetail(item.providerId, item.id) },
+                                                    offlineAvailability = offlineAvail,
+                                                    isInWatchlist = true,
+                                                    onToggleWatchlist = onToggleWatchlist,
+                                                    onAddToCollection = { collectionPickerTarget = it },
+                                                    isWatched = uiState.isTitleCompleted(item),
+                                                    onMarkWatched = onMarkWatched,
+                                                    onMarkUnwatched = onMarkUnwatched,
+                                                    onHideTitle = onHideTitle,
+                                                    onShareTitle = { shareSheetTarget = it },
+                                                    titleReaction = uiState.reactionFor(item),
+                                                    onSetTitleReaction = onSetTitleReaction
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "local_fallback_error_card") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = colors.surfacePrimary,
+                                        border = BorderStroke(1.dp, colors.borderSubtle),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("movies_fresh_load_error_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(22.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(LaterboxIcons.Movies),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(34.dp),
+                                                tint = colors.accentPrimary
                                             )
+                                            Text(
+                                                text = "Couldn't load your Watch feed",
+                                                style = typography.titleLarge,
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = "Your recommendations couldn't be loaded right now. Check your connection and try again.",
+                                                style = typography.bodySecondary,
+                                                color = colors.textSecondary
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                                    text = if (isRetryingFreshLoad) "Retrying…" else "Retry",
+                                                    enabled = !isRetryingFreshLoad,
+                                                    onClick = onRefresh,
+                                                    modifier = Modifier.testTag("movies_retry_button")
+                                                )
+                                                if (BuildConfig.DEBUG) {
+                                                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                                        text = "Fixtures",
+                                                        onClick = { onToggleSampleFixtures(true) }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

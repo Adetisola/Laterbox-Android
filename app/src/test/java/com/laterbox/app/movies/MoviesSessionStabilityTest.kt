@@ -336,9 +336,16 @@ class MoviesSessionStabilityTest {
             assertEquals(initialRailIds, vm.uiState.value.personalizedForYouRail.map { it.item.id })
             assertEquals(com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED, vm.homepageLayoutState.value)
 
-            // Leaving and re-entering the Watch session invalidates the session cache and promotes the updated preference layout
+            // Leaving and re-entering the Watch tab during the active session MUST preserve the established feed verbatim
             vm.onMoviesSessionExited()
             vm.onMoviesSessionEntered()
+            advanceUntilIdle()
+            executor.submit {}.get()
+            assertEquals(initialRailIds, vm.uiState.value.personalizedForYouRail.map { it.item.id })
+            assertEquals(com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED, vm.homepageLayoutState.value)
+
+            // Explicit pull-to-refresh applies the updated preference layout atomically
+            vm.refresh()
             awaitCondition(executor) {
                 vm.uiState.value.personalizedForYouRail.firstOrNull()?.item?.id == "comedy_3" &&
                     vm.homepageLayoutState.value == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED
@@ -504,7 +511,8 @@ class MoviesSessionStabilityTest {
                     userPreferencesRepository = prefs,
                     computeDispatcher = executor.asCoroutineDispatcher(),
                     userUnderstandingRepository = userRepo,
-                    hybridRecommendationCoordinator = coordinator
+                    hybridRecommendationCoordinator = coordinator,
+                    atomicCompositionCeilingMs = 600L
                 )
             )
             awaitCondition(
@@ -528,17 +536,20 @@ class MoviesSessionStabilityTest {
             overlayGate.complete(Unit)
             advanceUntilIdle()
 
-            // Active feed must remain pinned mid-session
+            // Active feed must remain pinned mid-session AND across ordinary tab switches
             assertEquals(activeIdsBeforeCloud, vm.uiState.value.personalizedForYouRail.map { it.item.id })
-
-            // Leaving and re-entering the Watch session reloads and applies the cloud overlay
             vm.onMoviesSessionExited()
             vm.onMoviesSessionEntered()
+            advanceUntilIdle()
+            assertEquals(activeIdsBeforeCloud, vm.uiState.value.personalizedForYouRail.map { it.item.id })
+
+            // Explicit pull-to-refresh fetches and atomically applies the fresh cloud overlay
+            vm.refresh()
             awaitCondition(
                 executor,
                 debugMessage = {
                     val s = vm.uiState.value
-                    "step=reentry forYou=${s.personalizedForYouRail.map { it.item.id }} loading=${s.isLoading} refreshing=${s.isRefreshing} layout=${vm.homepageLayoutState.value} err=${s.errorMessage}"
+                    "step=refresh forYou=${s.personalizedForYouRail.map { it.item.id }} loading=${s.isLoading} refreshing=${s.isRefreshing} layout=${vm.homepageLayoutState.value} err=${s.errorMessage}"
                 }
             ) {
                 vm.uiState.value.personalizedForYouRail.firstOrNull()?.item?.id == "drama_4" &&
@@ -891,9 +902,15 @@ class MoviesSessionStabilityTest {
             assertEquals(pinnedForYouBeforePassiveChange, vm.uiState.value.personalizedForYouRail.map { it.item.id })
             assertEquals(listOf("comedy_3", "drama_4"), vm.uiState.value.topRatedRail.map { it.id })
 
-            // Leaving and re-entering the Watch session reloads and promotes updated taste
+            // Leaving and re-entering the Watch tab preserves the pinned session snapshot verbatim
             vm.onMoviesSessionExited()
             vm.onMoviesSessionEntered()
+            advanceUntilIdle()
+            executor.submit {}.get()
+            assertEquals(pinnedForYouBeforePassiveChange, vm.uiState.value.personalizedForYouRail.map { it.item.id })
+
+            // Explicit pull-to-refresh applies updated taste atomically
+            vm.refresh()
             awaitCondition(executor) {
                 vm.uiState.value.personalizedForYouRail.firstOrNull()?.item?.id == "comedy_3" &&
                     vm.homepageLayoutState.value == com.laterbox.app.movies.ui.HomepageLayoutState.COMPLETE_LAYOUT_PINNED

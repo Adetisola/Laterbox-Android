@@ -268,15 +268,25 @@ class WatchFeedPersistenceRegressionTest {
             assertEquals(initialForYouCount, vm.uiState.value.personalizedForYouRail.size)
             assertNotNull(vm.uiState.value.feed)
 
-            // 3. Advance past TTL with a FAILED provider response -> all existing rails remain intact
+            // 3. Advance time well past legacy TTL and simulate tab exit/re-entry with provider offline ->
+            // ordinary tab switches NEVER invalidate or re-fetch an active-session feed!
             feedProviderMode = "FAIL"
             vm.onMoviesSessionExited()
             baseClock.addAndGet(120_000L)
             vm.onMoviesSessionEntered()
-            awaitCondition(executor, step = "step3_failed_ttl_revalidation") { homeFeedCalls.get() > initialCalls }
             advanceUntilIdle()
             executor.submit {}.get()
 
+            assertEquals("Ordinary tab return must not re-fetch even after elapsed time", initialCalls, homeFeedCalls.get())
+            assertEquals(initialSectionCount, vm.uiState.value.personalizedSections.size)
+            assertEquals(initialForYouCount, vm.uiState.value.personalizedForYouRail.size)
+            assertFalse(vm.uiState.value.feed!!.sections.isEmpty())
+
+            // Explicit pull-to-refresh against a FAILED provider -> preserves every existing section
+            vm.refresh()
+            awaitCondition(executor, step = "step3_failed_explicit_refresh") {
+                homeFeedCalls.get() > initialCalls && !vm.uiState.value.isRefreshing
+            }
             assertEquals(initialSectionCount, vm.uiState.value.personalizedSections.size)
             assertEquals(initialForYouCount, vm.uiState.value.personalizedForYouRail.size)
             assertFalse(vm.uiState.value.feed!!.sections.isEmpty())
