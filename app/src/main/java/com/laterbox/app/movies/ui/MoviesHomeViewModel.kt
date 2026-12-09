@@ -1586,9 +1586,27 @@ class MoviesHomeViewModel(
                             latestFacets = seededFacets
                         }
                     }
+                    if (latestNonTrailerHistory.isEmpty()) {
+                        val seededMovies = runCatching { moviesRepository.observeMovieWatchHistory(30).first() }
+                            .getOrDefault(emptyList())
+                        val seededEpisodes = runCatching { moviesRepository.observeEpisodeWatchHistory(30).first() }
+                            .getOrDefault(emptyList())
+                        val combinedHistory = (seededMovies + seededEpisodes).sortedByDescending { it.lastWatchedAt }
+                        if (combinedHistory.isNotEmpty()) {
+                            latestNonTrailerHistory = combinedHistory
+                        }
+                    }
+                    if (rawWatchlist.isEmpty()) {
+                        val seededWatchlist = runCatching { moviesRepository.observeWatchlist().first() }
+                            .getOrDefault(emptyList())
+                        if (seededWatchlist.isNotEmpty()) {
+                            rawWatchlist = seededWatchlist
+                        }
+                    }
                     val candidateBaseState = _uiState.value.copy(
                         feed = rawFeed,
-                        topRatedRail = effectiveTopRated
+                        topRatedRail = effectiveTopRated,
+                        watchlist = effectiveWatchlist()
                     )
                     val settledBundle = computeDiscoveryBundleOffMain(candidateBaseState)
                     ensureActive()
