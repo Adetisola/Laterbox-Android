@@ -329,3 +329,90 @@ fun LaterboxBrandedTopBar(
     }
 }
 
+/**
+ * Shared floating frosted top header for child screens (Watchlist, Liked Titles, Viewing History)
+ * providing a back button, title/optional subtitle, trailing actions, and genuine Haze backdrop blur
+ * matching [LaterboxPrimaryTopBar], [LaterboxBrandedTopBar], and [LaterboxDockedBottomBar].
+ */
+@Composable
+fun LaterboxFrostedChildTopBar(
+    title: String,
+    onBackClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    backButtonTestTag: String? = null,
+    hazeState: dev.chrisbanes.haze.HazeState? = null,
+    translucent: Boolean = true,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    val chromeModifier = if (translucent) {
+        Modifier.laterboxFrostedChrome(
+            hazeState = hazeState,
+            baseColor = colors.surfacePrimary,
+            isDark = colors.isDark
+        )
+    } else {
+        Modifier.background(colors.backgroundPrimary)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(chromeModifier)
+            .testTag("laterbox_frosted_child_top_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.base, vertical = spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LaterboxIconButton(
+                iconRes = LaterboxIcons.ArrowLeft,
+                contentDescription = "Back",
+                onClick = onBackClick,
+                modifier = if (!backButtonTestTag.isNullOrBlank()) {
+                    Modifier.testTag(backButtonTestTag)
+                } else {
+                    Modifier
+                }
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = typography.titleLarge,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = typography.metaText,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.xxs),
+                content = actions
+            )
+        }
+        if (translucent) {
+            androidx.compose.material3.HorizontalDivider(
+                thickness = spacing.hairline,
+                color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.50f else 0.68f)
+            )
+        }
+    }
+}
+
+

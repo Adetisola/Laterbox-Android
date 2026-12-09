@@ -2668,6 +2668,7 @@ fun LaterboxApp(
                                     profilePhotoUrl = accountSessionState.photoUrl ?: preferences.accountPhotoUrl,
                                     showWatchTab = moviesTvEnabled,
                                     ownNavigationBarInsets = true,
+                                    hazeState = chromeHazeState,
                                     onDestinationSelected = { dest ->
                                         val targetRoute = when (dest) {
                                             DockedNavDestination.HOME -> LaterboxDestination.Home.route
