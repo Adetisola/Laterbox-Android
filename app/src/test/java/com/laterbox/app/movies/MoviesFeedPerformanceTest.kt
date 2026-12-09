@@ -314,9 +314,13 @@ class MoviesFeedPerformanceTest {
     fun staleLoadHomeResult_cannotOverwriteNewerRefreshFeed() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = createIsolatedPrefs(context)
+        val directExecutor = java.util.concurrent.Executor { it.run() }
         val db = Room.inMemoryDatabaseBuilder(context, LaterboxDatabase::class.java)
             .allowMainThreadQueries()
+            .setQueryExecutor(directExecutor)
+            .setTransactionExecutor(directExecutor)
             .build()
+        val firstCallStarted = CompletableDeferred<Unit>()
         val oldGate = CompletableDeferred<MoviesHomeFeed>()
         val newGate = CompletableDeferred<MoviesHomeFeed>()
         var callNum = 0
@@ -340,7 +344,12 @@ class MoviesFeedPerformanceTest {
             db = db,
             onGetHome = {
                 callNum++
-                if (callNum == 1) Result.success(oldGate.await()) else Result.success(newGate.await())
+                if (callNum == 1) {
+                    firstCallStarted.complete(Unit)
+                    Result.success(oldGate.await())
+                } else {
+                    Result.success(newGate.await())
+                }
             }
         )
 
@@ -355,7 +364,7 @@ class MoviesFeedPerformanceTest {
                     override fun <T : ViewModel> create(modelClass: Class<T>): T = vm as T
                 }
             )["test_vm", MoviesHomeViewModel::class.java]
-            vm.uiState.first { !it.isLoading || it.isRefreshing || callNum >= 1 }
+            firstCallStarted.await()
             vm.refresh()
 
             newGate.complete(
