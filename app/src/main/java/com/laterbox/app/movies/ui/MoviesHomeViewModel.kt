@@ -110,6 +110,9 @@ enum class HomepageLayoutState {
 data class MoviesHomeUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val feedSessionState: WatchFeedSessionState = WatchFeedSessionState.InitialLoading(
+        WatchProcessSession.currentProcessSessionId
+    ),
     val homepageLayoutState: HomepageLayoutState = HomepageLayoutState.NOT_LOADED,
     val isContinueWatchingLoading: Boolean = false,
     val isHeroCarouselLoading: Boolean = false,
@@ -238,12 +241,42 @@ class MoviesHomeViewModel(
     private val homepageSnapshotStore: com.laterbox.app.movies.data.local.HomepageCompositionSnapshotStore? = null,
     private val coldStartRevalidationGate: java.util.concurrent.atomic.AtomicBoolean = processColdStartEiRevalidated,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
-    private val sessionRevalidationTtlMs: Long = DEFAULT_SESSION_REVALIDATION_TTL_MS
+    private val sessionRevalidationTtlMs: Long = DEFAULT_SESSION_REVALIDATION_TTL_MS,
+    private val processSessionId: String = WatchProcessSession.currentProcessSessionId,
+    private val atomicCompositionCeilingMs: Long = DEFAULT_ATOMIC_COMPOSITION_CEILING_MS
 ) : ViewModel() {
+
+    val currentProcessSessionId: String
+        get() = processSessionId
+
+    private val _feedSessionState = MutableStateFlow<WatchFeedSessionState>(
+        WatchFeedSessionState.InitialLoading(processSessionId)
+    )
+    val feedSessionState: StateFlow<WatchFeedSessionState> = _feedSessionState.asStateFlow()
+
+    private val _savedScrollAnchor = MutableStateFlow(WatchScrollAnchor(processSessionId = processSessionId))
+    val savedScrollAnchor: StateFlow<WatchScrollAnchor> = _savedScrollAnchor.asStateFlow()
+
+    fun saveScrollAnchor(firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) {
+        val safeIndex = firstVisibleItemIndex.coerceAtLeast(0)
+        val safeOffset = firstVisibleItemScrollOffset.coerceAtLeast(0)
+        val current = _savedScrollAnchor.value
+        if (current.processSessionId != processSessionId ||
+            current.firstVisibleItemIndex != safeIndex ||
+            current.firstVisibleItemScrollOffset != safeOffset
+        ) {
+            _savedScrollAnchor.value = WatchScrollAnchor(
+                processSessionId = processSessionId,
+                firstVisibleItemIndex = safeIndex,
+                firstVisibleItemScrollOffset = safeOffset
+            )
+        }
+    }
 
     private val _uiState = MutableStateFlow(
         MoviesHomeUiState(
             isLoading = true,
+            feedSessionState = WatchFeedSessionState.InitialLoading(processSessionId),
             isContinueWatchingLoading = true,
             isHeroCarouselLoading = true,
             isCatalogueRowsLoading = true
@@ -354,10 +387,154 @@ class MoviesHomeViewModel(
     @Volatile private var hasEstablishedSessionFeed: Boolean = false
     @Volatile private var pendingExplicitRefreshApply: Boolean = false
     @Volatile private var pendingSessionSnapshot: StagedSessionSnapshot? = null
+    @Volatile private var activeSessionSnapshot: WatchSessionSnapshot? = null
     @Volatile private var activeCloudCandidateIds: List<String>? = null
     @Volatile private var activeAccountScope: String = ""
     @Volatile private var snapshotPersistJob: Job? = null
     private val sessionExposureCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun logWatchSession(event: String, detail: String = "") {
+        if (!BuildConfig.DEBUG) return
+        runCatching {
+            val suffix = if (detail.isBlank()) "" else " $detail"
+            android.util.Log.d("WatchFeedSession", "session=$processSessionId event=$event$suffix")
+        }
+    }
+
+    private fun hasActiveSessionSnapshot(): Boolean {
+        val snap = activeSessionSnapshot ?: return false
+        return snap.processSessionId == processSessionId && snap.isValidComplete()
+    }
+
+    private fun updateFeedSessionState(newState: WatchFeedSessionState) {
+        _feedSessionState.value = newState
+        _uiState.update { current ->
+            if (current.feedSessionState == newState) current
+            else current.copy(feedSessionState = newState)
+        }
+    }
+
+    private fun buildAtomicWatchSnapshot(
+        scope: String,
+        feed: MoviesHomeFeed,
+        topRatedRail: List<MovieTitleSummary>,
+        bundle: ComputedDiscoveryBundle,
+        overlay: com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay?,
+        excludedKeys: Set<String>
+    ): WatchSessionSnapshot {
+        val staged = buildStagedSnapshot(
+            bundle = bundle,
+            overlay = overlay,
+            feed = feed,
+            topRatedRail = topRatedRail.ifEmpty { null }
+        )
+        val rawState = applyDiscoveryBundle(
+            current = _uiState.value.copy(
+                feed = feed,
+                topRatedRail = topRatedRail
+            ),
+            bundle = bundle,
+            overlay = overlay
+        )
+        val filteredState = if (excludedKeys.isEmpty()) {
+            rawState
+        } else {
+            excludeKeysFromDiscoveryState(excludedKeys, rawState)
+        }
+        return WatchSessionSnapshot(
+            processSessionId = processSessionId,
+            accountScope = scope,
+            composedAtMs = clockMs(),
+            signature = bundle.signature,
+            feed = feed,
+            rankedHeroBanners = filteredState.rankedHeroBanners,
+            eiHeroPicks = filteredState.eiHeroPicks,
+            topRatedRail = filteredState.topRatedRail,
+            recentlyAddedRail = filteredState.recentlyAddedRail,
+            personalizedSections = filteredState.personalizedSections,
+            becauseYouWatchedGroups = filteredState.becauseYouWatchedGroups,
+            personalizedForYouRail = filteredState.personalizedForYouRail,
+            isPersonalizationActive = filteredState.isPersonalizationActive,
+            newEpisodesRail = filteredState.newEpisodesRail,
+            recommendedDiscoveriesRail = filteredState.recommendedDiscoveriesRail,
+            popularInInterestsRail = filteredState.popularInInterestsRail,
+            availableLanguages = filteredState.availableLanguages,
+            surprisePick = filteredState.surprisePick,
+            homepagePlan = staged.homepagePlan ?: filteredState.homepagePlan,
+            activeV3Composition = staged.activeV3Composition ?: filteredState.activeV3Composition,
+            hasCloudOverlay = overlay != null
+        )
+    }
+
+    private fun applyWatchSnapshotToUiState(
+        current: MoviesHomeUiState,
+        snapshot: WatchSessionSnapshot,
+        sessionState: WatchFeedSessionState,
+        layoutState: HomepageLayoutState,
+        isRefreshing: Boolean = false,
+        errorMessage: String? = null,
+        actionErrorMessage: String? = current.actionErrorMessage
+    ): MoviesHomeUiState = current.copy(
+        isLoading = false,
+        isRefreshing = isRefreshing,
+        feedSessionState = sessionState,
+        homepageLayoutState = layoutState,
+        isHeroCarouselLoading = false,
+        isCatalogueRowsLoading = false,
+        feed = snapshot.feed,
+        rankedHeroBanners = snapshot.rankedHeroBanners,
+        eiHeroPicks = snapshot.eiHeroPicks,
+        topRatedRail = snapshot.topRatedRail,
+        recentlyAddedRail = snapshot.recentlyAddedRail,
+        personalizedSections = snapshot.personalizedSections,
+        becauseYouWatchedGroups = snapshot.becauseYouWatchedGroups,
+        personalizedForYouRail = snapshot.personalizedForYouRail,
+        isPersonalizationActive = snapshot.isPersonalizationActive,
+        newEpisodesRail = snapshot.newEpisodesRail,
+        recommendedDiscoveriesRail = snapshot.recommendedDiscoveriesRail,
+        popularInInterestsRail = snapshot.popularInInterestsRail,
+        availableLanguages = snapshot.availableLanguages,
+        surprisePick = snapshot.surprisePick,
+        homepagePlan = snapshot.homepagePlan,
+        activeV3Composition = snapshot.activeV3Composition,
+        errorMessage = errorMessage,
+        actionErrorMessage = actionErrorMessage
+    )
+
+    private fun syncActiveSnapshotFromCurrentUiState() {
+        val existing = activeSessionSnapshot ?: return
+        if (existing.processSessionId != processSessionId) return
+        val cur = _uiState.value
+        val curFeed = cur.feed ?: return
+        val updated = existing.copy(
+            feed = curFeed,
+            rankedHeroBanners = cur.rankedHeroBanners,
+            eiHeroPicks = cur.eiHeroPicks,
+            topRatedRail = cur.topRatedRail,
+            recentlyAddedRail = cur.recentlyAddedRail,
+            personalizedSections = cur.personalizedSections,
+            becauseYouWatchedGroups = cur.becauseYouWatchedGroups,
+            personalizedForYouRail = cur.personalizedForYouRail,
+            isPersonalizationActive = cur.isPersonalizationActive,
+            newEpisodesRail = cur.newEpisodesRail,
+            recommendedDiscoveriesRail = cur.recommendedDiscoveriesRail,
+            popularInInterestsRail = cur.popularInInterestsRail,
+            availableLanguages = cur.availableLanguages,
+            surprisePick = cur.surprisePick,
+            homepagePlan = cur.homepagePlan,
+            activeV3Composition = cur.activeV3Composition
+        )
+        activeSessionSnapshot = updated
+        val nextSessionState = when (val curSession = _feedSessionState.value) {
+            is WatchFeedSessionState.Ready -> WatchFeedSessionState.Ready(updated)
+            is WatchFeedSessionState.Refreshing -> WatchFeedSessionState.Refreshing(updated)
+            is WatchFeedSessionState.ReadyWithRefreshError -> WatchFeedSessionState.ReadyWithRefreshError(updated, curSession.message)
+            else -> curSession
+        }
+        if (nextSessionState != _feedSessionState.value) {
+            updateFeedSessionState(nextSessionState)
+        }
+    }
 
     private fun isLayoutPinnedForSession(): Boolean =
         _homepageLayoutState.value == HomepageLayoutState.COMPLETE_LAYOUT_PINNED &&
@@ -378,7 +555,7 @@ class MoviesHomeViewModel(
         val scope = activeAccountScope.ifBlank { return }
         val snap = com.laterbox.app.movies.data.local.PersistedHomepageCompositionSnapshot(
             accountScope = scope,
-            sessionId = state.homepagePlan?.sessionId ?: "pinned_session",
+            sessionId = processSessionId,
             personalizationEnabled = state.cloudPersonalizationConsent && remoteExperienceIntelligenceEnabled,
             generatedAtMs = System.currentTimeMillis(),
             feed = feed,
@@ -418,26 +595,22 @@ class MoviesHomeViewModel(
 
     fun onMoviesSessionEntered() {
         isMoviesSessionActive = true
-        if (pendingSessionSnapshot != null) {
-            promoteWarmOverlayOnArrival = false
-            promotePendingSessionSnapshot(allowDuringPinned = true)
-            return
-        }
-        if (warmCacheJob?.isActive == true) {
-            promoteWarmOverlayOnArrival = true
-            return
-        }
-        val currentFeed = _uiState.value.feed
-        if (currentFeed != null && lastFeedLoadedAtMs > 0L) {
-            val elapsedMs = (clockMs() - lastFeedLoadedAtMs).coerceAtLeast(0L)
-            if (elapsedMs >= sessionRevalidationTtlMs) {
-                revalidateStaleFeedInBackground()
-            }
-        }
+        val activeSnap = activeSessionSnapshot
+        logWatchSession(
+            event = "watch_entered",
+            detail = "state=${_feedSessionState.value::class.simpleName} sections=${activeSnap?.populatedSectionCount() ?: 0}"
+        )
+        // Strict active-session preservation: ordinary tab navigation or app foregrounding
+        // NEVER invalidates, rebuilds, or replaces a healthy current-session Watch feed.
     }
 
     fun onMoviesSessionExited() {
         isMoviesSessionActive = false
+        val activeSnap = activeSessionSnapshot
+        logWatchSession(
+            event = "watch_exited",
+            detail = "state=${_feedSessionState.value::class.simpleName} preservedSections=${activeSnap?.populatedSectionCount() ?: 0}"
+        )
     }
 
     private fun revalidateStaleFeedInBackground() {
@@ -942,6 +1115,7 @@ class MoviesHomeViewModel(
                     .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
                     .keys
                 excludeKeysFromStagedSnapshot(excludedForStage)
+                syncActiveSnapshotFromCurrentUiState()
                 syncSectionFlowsFromUiState()
                 scheduleDiscoveryRecompute(immediate = false)
             }
@@ -996,13 +1170,17 @@ class MoviesHomeViewModel(
                     val prevScope = activeAccountScope
                     activeAccountScope = scope
                     if (prevScope.isNotBlank() && prevScope != scope) {
+                        logWatchSession("account_switched", "from=$prevScope to=$scope")
+                        loadGeneration.incrementAndGet()
                         cloudDiscoveryJob?.cancel()
                         discoveryJob?.cancel()
                         loadJob?.cancel()
                         backgroundRevalidationJob?.cancel()
+                        warmCacheJob?.cancel()
                         topRatedJob?.cancel()
                         newestJob?.cancel()
                         lastFeedLoadedAtMs = 0L
+                        activeSessionSnapshot = null
                         pendingSessionSnapshot = null
                         _hasPendingSessionRefresh.value = false
                         hasEstablishedSessionFeed = false
@@ -1010,12 +1188,19 @@ class MoviesHomeViewModel(
                         lastComputedSignature = null
                         lastPublishedDiscoverySignature = null
                         lastComputedBundle = null
+                        _savedScrollAnchor.value = WatchScrollAnchor(processSessionId = processSessionId)
                         updateHomepageLayoutState(HomepageLayoutState.NOT_LOADED)
+                        updateFeedSessionState(WatchFeedSessionState.InitialLoading(processSessionId))
                         runCatching { homepageSnapshotStore?.clearScopeSnapshot(prevScope) }
                         _uiState.update {
                             it.copy(
                                 isLoading = true,
+                                isRefreshing = false,
+                                isHeroCarouselLoading = true,
+                                isCatalogueRowsLoading = true,
+                                feedSessionState = WatchFeedSessionState.InitialLoading(processSessionId),
                                 feed = null,
+                                errorMessage = null,
                                 rankedHeroBanners = emptyList(),
                                 eiHeroPicks = emptyList(),
                                 becauseYouWatchedGroups = emptyList(),
@@ -1152,7 +1337,11 @@ class MoviesHomeViewModel(
 
     fun refresh() {
         pendingExplicitRefreshApply = true
-        updateHomepageLayoutState(HomepageLayoutState.EXPLICIT_REFRESHING)
+        val existing = activeSessionSnapshot?.takeIf { it.processSessionId == processSessionId }
+        if (existing != null) {
+            updateHomepageLayoutState(HomepageLayoutState.EXPLICIT_REFRESHING)
+            updateFeedSessionState(WatchFeedSessionState.Refreshing(existing))
+        }
         loadHome(forceRefresh = true)
         if (_uiState.value.isFilteredMode) {
             loadFiltered(page = 1, append = false)
@@ -1160,19 +1349,24 @@ class MoviesHomeViewModel(
     }
 
     fun loadHome(forceRefresh: Boolean = false) {
-        if (!forceRefresh && isLayoutPinnedForSession() && _uiState.value.feed != null) {
+        val existingSnapshot = activeSessionSnapshot?.takeIf {
+            it.processSessionId == processSessionId && it.isValidComplete()
+        }
+        if (!forceRefresh && existingSnapshot != null && !pendingExplicitRefreshApply) {
+            logWatchSession(
+                event = "load_skipped_active_snapshot",
+                detail = "sections=${existingSnapshot.populatedSectionCount()}"
+            )
             return
         }
         val myLoadGen = loadGeneration.incrementAndGet()
         val wasExplicitRefresh = forceRefresh || pendingExplicitRefreshApply
         loadJob?.cancel()
         backgroundRevalidationJob?.cancel()
+        warmCacheJob?.cancel()
         topRatedJob?.cancel()
         newestJob?.cancel()
         loadJob = viewModelScope.launch {
-            if (wasExplicitRefresh) {
-                updateHomepageLayoutState(HomepageLayoutState.EXPLICIT_REFRESHING)
-            }
             var scopeNow = activeAccountScope
             if (scopeNow.isBlank()) {
                 scopeNow = runCatching { userPreferencesRepository.userPreferencesFlow.first().accountScope }
@@ -1180,91 +1374,158 @@ class MoviesHomeViewModel(
                 activeAccountScope = scopeNow
             }
 
-            val expectedPersonalization =
-                _uiState.value.cloudPersonalizationConsent && remoteExperienceIntelligenceEnabled
+            val isInitialSessionLoad = existingSnapshot == null
+            logWatchSession(
+                event = "load_start",
+                detail = "gen=$myLoadGen initial=$isInitialSessionLoad explicit=$wasExplicitRefresh scope=$scopeNow"
+            )
 
-            // Session-scoped in-memory cache: a fresh Discover session always requests a fresh feed
-            // from the primary provider rather than silently repopulating an old persisted snapshot.
-            val swrPaintedFresh = false
-            val swrHasCached = _uiState.value.feed != null
-            if (!swrHasCached || wasExplicitRefresh) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = !swrHasCached,
-                        isRefreshing = swrHasCached && wasExplicitRefresh,
-                        isHeroCarouselLoading = !swrHasCached,
-                        isCatalogueRowsLoading = !swrHasCached,
-                        errorMessage = if (swrHasCached) null else it.errorMessage,
-                        actionErrorMessage = if (wasExplicitRefresh) null else it.actionErrorMessage
+            if (existingSnapshot != null) {
+                updateHomepageLayoutState(HomepageLayoutState.EXPLICIT_REFRESHING)
+                val refreshingState = WatchFeedSessionState.Refreshing(existingSnapshot)
+                _feedSessionState.value = refreshingState
+                _uiState.update { current ->
+                    current.copy(
+                        isLoading = false,
+                        isRefreshing = true,
+                        feedSessionState = refreshingState,
+                        actionErrorMessage = null
+                    )
+                }
+                syncSectionFlowsFromUiState()
+            } else {
+                val previousFailed = _feedSessionState.value as? WatchFeedSessionState.InitialLoadFailed
+                val nextState: WatchFeedSessionState = if (previousFailed != null) {
+                    previousFailed.copy(isRetrying = true)
+                } else {
+                    WatchFeedSessionState.InitialLoading(processSessionId)
+                }
+                _feedSessionState.value = nextState
+                _uiState.update { current ->
+                    current.copy(
+                        isLoading = previousFailed == null,
+                        isRefreshing = previousFailed != null,
+                        feedSessionState = nextState,
+                        isHeroCarouselLoading = previousFailed == null,
+                        isCatalogueRowsLoading = previousFailed == null,
+                        feed = null,
+                        rankedHeroBanners = emptyList(),
+                        eiHeroPicks = emptyList(),
+                        topRatedRail = emptyList(),
+                        recentlyAddedRail = emptyList(),
+                        personalizedSections = emptyList(),
+                        becauseYouWatchedGroups = emptyList(),
+                        personalizedForYouRail = emptyList(),
+                        newEpisodesRail = emptyList(),
+                        recommendedDiscoveriesRail = emptyList(),
+                        popularInInterestsRail = emptyList(),
+                        homepagePlan = null,
+                        activeV3Composition = null,
+                        surprisePick = null,
+                        errorMessage = previousFailed?.message,
+                        actionErrorMessage = null
                     )
                 }
                 syncSectionFlowsFromUiState()
             }
 
-            // Priority 1: Resolve primary hero/home feed cleanly.
-            val effectiveForceRefresh = wasExplicitRefresh || (swrHasCached && !swrPaintedFresh)
-            val result = if (swrPaintedFresh && !wasExplicitRefresh) {
-                Result.success(_uiState.value.feed!!)
-            } else {
-                moviesRepository.getHomeFeed(forceRefresh = effectiveForceRefresh)
-            }
+            // Strict new-session isolation: ALWAYS request a fresh primary feed from the live
+            // provider (forceRefresh = true) so a previous process session's Room disk cache
+            // can NEVER appear on initial load, loading placeholder, or failure fallback.
+            val result = moviesRepository.getHomeFeed(forceRefresh = true)
             ensureActive()
-            if (myLoadGen != loadGeneration.get()) return@launch
+            if (myLoadGen != loadGeneration.get() || activeAccountScope != scopeNow) {
+                logWatchSession("load_discarded_stale_gen", "gen=$myLoadGen currentGen=${loadGeneration.get()}")
+                return@launch
+            }
 
             result.fold(
                 onSuccess = { rawFeed ->
-                    val existingPopulatedFeed = _uiState.value.feed?.takeIf {
-                        it.sections.isNotEmpty() || it.featuredBanners.isNotEmpty()
+                    val rawIsEmpty = rawFeed.sections.none { it.items.isNotEmpty() } &&
+                        rawFeed.featuredBanners.isEmpty()
+                    if (rawIsEmpty) {
+                        pendingExplicitRefreshApply = false
+                        if (existingSnapshot != null) {
+                            logWatchSession(
+                                "reject_empty_refresh",
+                                "gen=$myLoadGen preservedSections=${existingSnapshot.populatedSectionCount()}"
+                            )
+                            val errMsg = "Couldn't refresh your Watch feed right now."
+                            val errState = WatchFeedSessionState.ReadyWithRefreshError(existingSnapshot, errMsg)
+                            _feedSessionState.value = errState
+                            _homepageLayoutState.value = HomepageLayoutState.COMPLETE_LAYOUT_PINNED
+                            _uiState.update { current ->
+                                applyWatchSnapshotToUiState(
+                                    current = current,
+                                    snapshot = existingSnapshot,
+                                    sessionState = errState,
+                                    layoutState = HomepageLayoutState.COMPLETE_LAYOUT_PINNED,
+                                    isRefreshing = false,
+                                    errorMessage = null,
+                                    actionErrorMessage = errMsg
+                                )
+                            }
+                            syncSectionFlowsFromUiState()
+                            return@launch
+                        } else {
+                            logWatchSession("initial_load_empty_failed", "gen=$myLoadGen")
+                            val errMsg = "Your recommendations couldn't be loaded right now. Check your connection and try again."
+                            val failedState = WatchFeedSessionState.InitialLoadFailed(
+                                processSessionId = processSessionId,
+                                message = errMsg,
+                                isRetrying = false
+                            )
+                            _feedSessionState.value = failedState
+                            _homepageLayoutState.value = HomepageLayoutState.NOT_LOADED
+                            _uiState.update { current ->
+                                current.copy(
+                                    isLoading = false,
+                                    isRefreshing = false,
+                                    feedSessionState = failedState,
+                                    homepageLayoutState = HomepageLayoutState.NOT_LOADED,
+                                    isHeroCarouselLoading = false,
+                                    isCatalogueRowsLoading = false,
+                                    feed = null,
+                                    rankedHeroBanners = emptyList(),
+                                    eiHeroPicks = emptyList(),
+                                    topRatedRail = emptyList(),
+                                    recentlyAddedRail = emptyList(),
+                                    personalizedSections = emptyList(),
+                                    becauseYouWatchedGroups = emptyList(),
+                                    personalizedForYouRail = emptyList(),
+                                    newEpisodesRail = emptyList(),
+                                    recommendedDiscoveriesRail = emptyList(),
+                                    popularInInterestsRail = emptyList(),
+                                    homepagePlan = null,
+                                    activeV3Composition = null,
+                                    surprisePick = null,
+                                    errorMessage = errMsg
+                                )
+                            }
+                            syncSectionFlowsFromUiState()
+                            return@launch
+                        }
                     }
-                    val feed = if (rawFeed.sections.isEmpty() && rawFeed.featuredBanners.isEmpty() && existingPopulatedFeed != null) {
-                        existingPopulatedFeed
-                    } else {
-                        rawFeed
-                    }
+
                     discoveryGeneration.incrementAndGet()
                     discoveryJob?.cancel()
 
-                    val cachedBundle = computeDiscoveryBundleOffMain(_uiState.value.copy(feed = feed))
-                    ensureActive()
-                    if (myLoadGen != loadGeneration.get()) return@launch
-                    val cachedOverlay = if (remoteExperienceIntelligenceEnabled && _uiState.value.cloudPersonalizationConsent) {
-                        resolveCachedOverlaySafely(cachedBundle.candidatePool, _uiState.value.hiddenMediaKeys)
-                    } else {
+                    // Bounded atomic composition: resolve secondary rails + fresh Cloud EI together
+                    // BEFORE publishing to UI so partial/incomplete layouts never paint or pin.
+                    // Use Dispatchers.IO for bounded waits so virtual test clocks never prematurely
+                    // abort live OkHttp/MockWebServer calls.
+                    val boundedRailTimeoutMs: Long? = if (wasExplicitRefresh && existingSnapshot != null) {
                         null
-                    }
-                    ensureActive()
-                    if (myLoadGen != loadGeneration.get()) return@launch
-
-                    // Paint feed + cached/deterministic layout immediately so UI never blocks waiting on
-                    // slower secondary rails or cloud composition latency.
-                    if (!wasExplicitRefresh) {
-                        _uiState.update { current ->
-                            applyDiscoveryBundle(
-                                current = current.copy(feed = feed),
-                                bundle = cachedBundle,
-                                overlay = cachedOverlay
-                            ).copy(
-                                isLoading = false,
-                                isRefreshing = false,
-                                isHeroCarouselLoading = false,
-                                isCatalogueRowsLoading = false,
-                                feed = feed,
-                                errorMessage = null
-                            )
-                        }
-                        updateHomepageLayoutState(HomepageLayoutState.COMPOSITION_RESOLVING)
-                        syncSectionFlowsFromUiState()
                     } else {
-                        updateHomepageLayoutState(HomepageLayoutState.EXPLICIT_REFRESHING)
+                        (atomicCompositionCeilingMs / 2L).coerceAtLeast(250L)
+                    }
+                    val boundedEiTimeoutMs: Long? = if (wasExplicitRefresh && existingSnapshot != null) {
+                        null
+                    } else {
+                        (atomicCompositionCeilingMs - (boundedRailTimeoutMs ?: 0L)).coerceAtLeast(250L)
                     }
 
-                    // Bounded initial settle for initial cold-start; explicit pull-to-refresh awaits
-                    // repository/HTTP timeouts cleanly. Use Dispatchers.IO for bounded waits so
-                    // TestCoroutineScheduler virtual clock never cancels in-flight OkHttp calls prematurely,
-                    // and isolate topRated from newest so a topRated failure/delay never blocks newest.
-                    suspend fun kotlinx.coroutines.CoroutineScope.resolveSettled(
-                        boundedRailTimeoutMs: Long?
-                    ): Triple<List<MovieTitleSummary>, ComputedDiscoveryBundle, com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay?> {
+                    val (topRated, newest) = coroutineScope {
                         val topRatedDeferred = async(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
                             runCatching {
                                 moviesRepository.getCatalogue(
@@ -1285,116 +1546,177 @@ class MoviesHomeViewModel(
                                 ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
                             }.getOrDefault(emptyList())
                         }
-                        val newest = if (boundedRailTimeoutMs != null) {
+                        val resolvedNewest = if (boundedRailTimeoutMs != null) {
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 kotlinx.coroutines.withTimeoutOrNull(boundedRailTimeoutMs) { newestDeferred.await() }
                             }.orEmpty()
                         } else {
                             newestDeferred.await()
                         }
-                        if (newest.isNotEmpty()) {
-                            latestNewestPool = newest
-                        }
-                        val topRated = if (boundedRailTimeoutMs != null) {
+                        val resolvedTopRated = if (boundedRailTimeoutMs != null) {
                             withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 kotlinx.coroutines.withTimeoutOrNull(boundedRailTimeoutMs) { topRatedDeferred.await() }
                             }.orEmpty()
                         } else {
                             topRatedDeferred.await()
                         }
-                        val settledState = _uiState.value.copy(
-                            feed = feed,
-                            topRatedRail = topRated.ifEmpty { _uiState.value.topRatedRail }
-                        )
-                        val settledBundle = computeDiscoveryBundleOffMain(settledState)
-                        val coordinator = hybridRecommendationCoordinator
-                        val overlay = if (remoteExperienceIntelligenceEnabled &&
-                            settledState.cloudPersonalizationConsent &&
-                            coordinator != null &&
-                            settledBundle.candidatePool.isNotEmpty()
-                        ) {
-                            if (cachedOverlay != null && !wasExplicitRefresh) {
-                                cachedOverlay
-                            } else {
-                                runCatching {
-                                    coordinator.fetchHybridOverlay(
-                                        candidatePool = settledBundle.candidatePool,
-                                        watchHistory = latestNonTrailerHistory,
-                                        watchlist = effectiveWatchlist(),
-                                        hiddenMediaKeys = settledState.hiddenMediaKeys,
-                                        sessionExposureCounts = sessionExposureCounts.toMap(),
-                                        recentSearchHints = settledState.recentSearches.take(8),
-                                        forceRefresh = wasExplicitRefresh
-                                    )
-                                }.getOrNull() ?: cachedOverlay
-                            }
-                        } else {
-                            cachedOverlay
-                        }
-                        return Triple(topRated, settledBundle, overlay)
-                    }
-
-                    val settled = if (wasExplicitRefresh) {
-                        kotlinx.coroutines.coroutineScope { resolveSettled(boundedRailTimeoutMs = null) }
-                    } else {
-                        withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            kotlinx.coroutines.withTimeoutOrNull(1_800L) {
-                                resolveSettled(boundedRailTimeoutMs = 900L)
-                            }
-                        }
+                        resolvedTopRated to resolvedNewest
                     }
                     ensureActive()
-                    if (myLoadGen != loadGeneration.get()) return@launch
+                    if (myLoadGen != loadGeneration.get() || activeAccountScope != scopeNow) {
+                        logWatchSession("load_discarded_after_secondary", "gen=$myLoadGen")
+                        return@launch
+                    }
 
-                    if (settled != null) {
-                        val (topRated, settledBundle, settledOverlay) = settled
-                        _uiState.update { current ->
-                            applyDiscoveryBundle(
-                                current = current.copy(
-                                    feed = feed,
-                                    topRatedRail = topRated.ifEmpty { current.topRatedRail }
-                                ),
-                                bundle = settledBundle,
-                                overlay = settledOverlay
-                            ).copy(
-                                isLoading = false,
-                                isRefreshing = false,
-                                isHeroCarouselLoading = false,
-                                isCatalogueRowsLoading = false,
-                                feed = feed,
-                                errorMessage = null
-                            )
+                    if (newest.isNotEmpty()) {
+                        latestNewestPool = newest
+                    }
+                    val effectiveTopRated = topRated.ifEmpty {
+                        if (existingSnapshot != null) existingSnapshot.topRatedRail else emptyList()
+                    }
+                    val candidateBaseState = _uiState.value.copy(
+                        feed = rawFeed,
+                        topRatedRail = effectiveTopRated
+                    )
+                    val settledBundle = computeDiscoveryBundleOffMain(candidateBaseState)
+                    ensureActive()
+                    if (myLoadGen != loadGeneration.get() || activeAccountScope != scopeNow) {
+                        logWatchSession("load_discarded_after_bundle", "gen=$myLoadGen")
+                        return@launch
+                    }
+
+                    // Fresh Cloud EI overlay: never hydrate previous-session disk EI cache on a
+                    // new process session. If Cloud EI fails or exceeds its bounded ceiling, we
+                    // gracefully publish the complete deterministic fresh feed atomically.
+                    val coordinator = hybridRecommendationCoordinator
+                    val settledOverlay = if (remoteExperienceIntelligenceEnabled &&
+                        candidateBaseState.cloudPersonalizationConsent &&
+                        coordinator != null &&
+                        settledBundle.candidatePool.isNotEmpty()
+                    ) {
+                        val fetchBlock: suspend () -> com.laterbox.app.intelligence.HybridHomeDiscoveryOverlay? = {
+                            runCatching {
+                                coordinator.fetchHybridOverlay(
+                                    candidatePool = settledBundle.candidatePool,
+                                    watchHistory = latestNonTrailerHistory,
+                                    watchlist = effectiveWatchlist(),
+                                    hiddenMediaKeys = candidateBaseState.hiddenMediaKeys,
+                                    sessionExposureCounts = sessionExposureCounts.toMap(),
+                                    recentSearchHints = candidateBaseState.recentSearches.take(8),
+                                    forceRefresh = true
+                                )
+                            }.getOrNull()
                         }
-                    } else if (wasExplicitRefresh) {
-                        _uiState.update { current ->
-                            applyDiscoveryBundle(
-                                current = current.copy(feed = feed),
-                                bundle = cachedBundle,
-                                overlay = cachedOverlay
-                            ).copy(
-                                isLoading = false,
-                                isRefreshing = false,
-                                isHeroCarouselLoading = false,
-                                isCatalogueRowsLoading = false,
-                                feed = feed,
-                                errorMessage = null
+                        if (boundedEiTimeoutMs != null) {
+                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                kotlinx.coroutines.withTimeoutOrNull(boundedEiTimeoutMs) { fetchBlock() }
+                            }
+                        } else {
+                            fetchBlock()
+                        }
+                    } else {
+                        null
+                    }
+                    ensureActive()
+                    if (myLoadGen != loadGeneration.get() || activeAccountScope != scopeNow) {
+                        logWatchSession("load_discarded_after_ei", "gen=$myLoadGen")
+                        return@launch
+                    }
+
+                    val excludedNow = _uiState.value.hiddenMediaKeys + _uiState.value.titleReactions
+                        .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
+                        .keys
+
+                    val candidateSnapshot = buildAtomicWatchSnapshot(
+                        scope = scopeNow,
+                        feed = rawFeed,
+                        topRatedRail = effectiveTopRated,
+                        bundle = settledBundle,
+                        overlay = settledOverlay,
+                        excludedKeys = excludedNow
+                    )
+
+                    if (!candidateSnapshot.isValidComplete() || candidateSnapshot.processSessionId != processSessionId) {
+                        pendingExplicitRefreshApply = false
+                        if (existingSnapshot != null) {
+                            logWatchSession(
+                                "reject_incomplete_candidate",
+                                "gen=$myLoadGen preservedSections=${existingSnapshot.populatedSectionCount()}"
                             )
+                            val errMsg = "Couldn't refresh your Watch feed right now."
+                            val errState = WatchFeedSessionState.ReadyWithRefreshError(existingSnapshot, errMsg)
+                            _feedSessionState.value = errState
+                            _homepageLayoutState.value = HomepageLayoutState.COMPLETE_LAYOUT_PINNED
+                            _uiState.update { current ->
+                                applyWatchSnapshotToUiState(
+                                    current = current,
+                                    snapshot = existingSnapshot,
+                                    sessionState = errState,
+                                    layoutState = HomepageLayoutState.COMPLETE_LAYOUT_PINNED,
+                                    isRefreshing = false,
+                                    errorMessage = null,
+                                    actionErrorMessage = errMsg
+                                )
+                            }
+                            syncSectionFlowsFromUiState()
+                            return@launch
+                        } else {
+                            logWatchSession("initial_load_incomplete_failed", "gen=$myLoadGen")
+                            val errMsg = "Your recommendations couldn't be loaded right now. Check your connection and try again."
+                            val failedState = WatchFeedSessionState.InitialLoadFailed(
+                                processSessionId = processSessionId,
+                                message = errMsg,
+                                isRetrying = false
+                            )
+                            _feedSessionState.value = failedState
+                            _homepageLayoutState.value = HomepageLayoutState.NOT_LOADED
+                            _uiState.update { current ->
+                                current.copy(
+                                    isLoading = false,
+                                    isRefreshing = false,
+                                    feedSessionState = failedState,
+                                    homepageLayoutState = HomepageLayoutState.NOT_LOADED,
+                                    isHeroCarouselLoading = false,
+                                    isCatalogueRowsLoading = false,
+                                    feed = null,
+                                    errorMessage = errMsg
+                                )
+                            }
+                            syncSectionFlowsFromUiState()
+                            return@launch
                         }
                     }
 
+                    // Atomic publication: single snapshot becomes authoritative for the active process session.
+                    val readyState = WatchFeedSessionState.Ready(candidateSnapshot)
+                    activeSessionSnapshot = candidateSnapshot
                     hasEstablishedSessionFeed = true
                     lastFeedLoadedAtMs = clockMs()
+                    lastPublishedDiscoverySignature = candidateSnapshot.signature
                     pendingExplicitRefreshApply = false
                     pendingSessionSnapshot = null
                     _hasPendingSessionRefresh.value = false
-                    updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
+                    _feedSessionState.value = readyState
+                    _homepageLayoutState.value = HomepageLayoutState.COMPLETE_LAYOUT_PINNED
+                    _uiState.update { current ->
+                        applyWatchSnapshotToUiState(
+                            current = current,
+                            snapshot = candidateSnapshot,
+                            sessionState = readyState,
+                            layoutState = HomepageLayoutState.COMPLETE_LAYOUT_PINNED,
+                            isRefreshing = false,
+                            errorMessage = null,
+                            actionErrorMessage = null
+                        )
+                    }
                     syncSectionFlowsFromUiState()
                     persistCurrentLayoutSnapshotAsync()
-                    if (settled == null) {
-                        warmNextLaunchCachesInBackground(scopeNow)
-                    }
+                    logWatchSession(
+                        event = "publish_atomic_snapshot",
+                        detail = "gen=$myLoadGen sections=${candidateSnapshot.populatedSectionCount()} cloudOverlay=${candidateSnapshot.hasCloudOverlay}"
+                    )
 
-                    val missingHeroMovies = feed.featuredBanners.filter {
+                    val missingHeroMovies = rawFeed.featuredBanners.filter {
                         it.kind == MediaKind.MOVIE && (it.durationMinutes == null || it.durationMinutes <= 0)
                     }
                     if (missingHeroMovies.isNotEmpty()) {
@@ -1438,40 +1760,67 @@ class MoviesHomeViewModel(
                             _uiState.update { current ->
                                 if (current.feed == null) current else current.copy(feed = updatedFeed)
                             }
+                            syncActiveSnapshotFromCurrentUiState()
                             syncSectionFlowsFromUiState()
                             persistCurrentLayoutSnapshotAsync()
                         }
                     }
                 },
                 onFailure = { error ->
-                    if (myLoadGen != loadGeneration.get()) return@launch
-                    val preservedFeed = _uiState.value.feed
+                    if (myLoadGen != loadGeneration.get() || activeAccountScope != scopeNow) return@launch
                     val msg = error.message?.takeIf { m -> m.isNotBlank() }
-                        ?: "Could not load Movies & TV discovery feed."
+                        ?: "Your recommendations couldn't be loaded right now. Check your connection and try again."
                     pendingExplicitRefreshApply = false
-                    if (preservedFeed != null) {
-                        updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
+                    if (existingSnapshot != null) {
+                        logWatchSession(
+                            "refresh_failed_preserved_snapshot",
+                            "gen=$myLoadGen preservedSections=${existingSnapshot.populatedSectionCount()}"
+                        )
+                        val errState = WatchFeedSessionState.ReadyWithRefreshError(existingSnapshot, msg)
+                        _feedSessionState.value = errState
+                        _homepageLayoutState.value = HomepageLayoutState.COMPLETE_LAYOUT_PINNED
                         _uiState.update { current ->
-                            current.copy(
-                                isLoading = false,
+                            applyWatchSnapshotToUiState(
+                                current = current,
+                                snapshot = existingSnapshot,
+                                sessionState = errState,
+                                layoutState = HomepageLayoutState.COMPLETE_LAYOUT_PINNED,
                                 isRefreshing = false,
-                                isHeroCarouselLoading = false,
-                                isCatalogueRowsLoading = false,
-                                feed = preservedFeed,
-                                movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
-                                errorMessage = msg,
+                                errorMessage = null,
                                 actionErrorMessage = msg
-                            )
+                            ).copy(movieBoxAvailability = moviesRepository.movieBoxAvailability.value)
                         }
                     } else {
-                        updateHomepageLayoutState(HomepageLayoutState.NOT_LOADED)
+                        logWatchSession("initial_load_failed_local_only", "gen=$myLoadGen")
+                        val failedState = WatchFeedSessionState.InitialLoadFailed(
+                            processSessionId = processSessionId,
+                            message = msg,
+                            isRetrying = false
+                        )
+                        _feedSessionState.value = failedState
+                        _homepageLayoutState.value = HomepageLayoutState.NOT_LOADED
                         _uiState.update { current ->
                             current.copy(
                                 isLoading = false,
                                 isRefreshing = false,
+                                feedSessionState = failedState,
+                                homepageLayoutState = HomepageLayoutState.NOT_LOADED,
                                 isHeroCarouselLoading = false,
                                 isCatalogueRowsLoading = false,
                                 feed = null,
+                                rankedHeroBanners = emptyList(),
+                                eiHeroPicks = emptyList(),
+                                topRatedRail = emptyList(),
+                                recentlyAddedRail = emptyList(),
+                                personalizedSections = emptyList(),
+                                becauseYouWatchedGroups = emptyList(),
+                                personalizedForYouRail = emptyList(),
+                                newEpisodesRail = emptyList(),
+                                recommendedDiscoveriesRail = emptyList(),
+                                popularInInterestsRail = emptyList(),
+                                homepagePlan = null,
+                                activeV3Composition = null,
+                                surprisePick = null,
                                 movieBoxAvailability = moviesRepository.movieBoxAvailability.value,
                                 errorMessage = msg
                             )
@@ -2150,6 +2499,7 @@ class MoviesHomeViewModel(
             ensureActive()
             _uiState.update { it.copy(surprisePick = surprise) }
             pendingSessionSnapshot = pendingSessionSnapshot?.copy(surprisePick = surprise)
+            syncActiveSnapshotFromCurrentUiState()
             syncSectionFlowsFromUiState()
         }
     }
@@ -2378,6 +2728,7 @@ class MoviesHomeViewModel(
             recomputeSurpriseOnly()
         }
         recordRecommendationClickFeedback(item, action = "hide")
+        syncActiveSnapshotFromCurrentUiState()
         syncSectionFlowsFromUiState()
         if (isLayoutPinnedForSession()) {
             persistCurrentLayoutSnapshotAsync()
@@ -2621,6 +2972,7 @@ class MoviesHomeViewModel(
             if (clearedSurprise) {
                 recomputeSurpriseOnly()
             }
+            syncActiveSnapshotFromCurrentUiState()
             syncSectionFlowsFromUiState()
             if (isLayoutPinnedForSession()) {
                 persistCurrentLayoutSnapshotAsync()
@@ -3625,6 +3977,11 @@ class MoviesHomeViewModel(
             }
             if (myGen != discoveryGeneration.get()) return@launch
             val snapshot = _uiState.value
+            // Never publish or mutate discovery rails before an authoritative feed exists
+            // (prevents partial or stale rails during InitialLoading or InitialLoadFailed).
+            if (snapshot.feed == null) {
+                return@launch
+            }
             val bundle = computeDiscoveryBundleOffMain(snapshot)
             ensureActive()
             if (myGen != discoveryGeneration.get()) return@launch
@@ -3632,53 +3989,25 @@ class MoviesHomeViewModel(
             if (bundle.signature == lastPublishedDiscoverySignature && !pendingExplicitRefreshApply) {
                 return@launch
             }
-            if (!immediate && pendingSessionSnapshot?.signature == bundle.signature && _hasPendingSessionRefresh.value) {
+
+            val shouldStage = hasActiveSessionSnapshot() && !pendingExplicitRefreshApply
+            if (shouldStage) {
+                // Active session is strictly pinned: never overwrite activeSessionSnapshot or
+                // stage a partial deterministic layout that could strip Cloud EI sections on
+                // tab re-entry. Only flag that fresh signals are available for the next explicit refresh.
+                _hasPendingSessionRefresh.value = true
+                logWatchSession("passive_signal_deferred", "sig=${bundle.signature}")
                 return@launch
             }
 
-            val cachedOverlay = resolveCachedOverlaySafely(bundle.candidatePool, snapshot.hiddenMediaKeys)
+            // Explicit personalization/consent recompute on the current active feed:
+            val cachedOverlay = if (remoteExperienceIntelligenceEnabled && snapshot.cloudPersonalizationConsent) {
+                resolveCachedOverlaySafely(bundle.candidatePool, snapshot.hiddenMediaKeys)
+            } else {
+                null
+            }
             ensureActive()
             if (myGen != discoveryGeneration.get()) return@launch
-
-            val shouldStage = isLayoutPinnedForSession() || (
-                !immediate &&
-                    hasEstablishedSessionFeed &&
-                    snapshot.feed != null &&
-                    !pendingExplicitRefreshApply
-                )
-
-            if (shouldStage) {
-                if (_uiState.value.feed !== snapshot.feed) {
-                    scheduleDiscoveryRecompute(immediate = false)
-                    return@launch
-                }
-                val prevStaged = pendingSessionSnapshot
-                val rebuilt = buildStagedSnapshot(
-                    bundle = bundle,
-                    overlay = cachedOverlay,
-                    feed = prevStaged?.feed ?: snapshot.feed,
-                    topRatedRail = prevStaged?.topRatedRail
-                )
-                pendingSessionSnapshot = if (cachedOverlay == null && prevStaged?.hasCloudOverlay == true) {
-                    rebuilt.copy(
-                        becauseYouWatchedGroups = prevStaged.becauseYouWatchedGroups,
-                        personalizedForYouRail = prevStaged.personalizedForYouRail,
-                        recentlyAddedRail = prevStaged.recentlyAddedRail,
-                        surprisePick = prevStaged.surprisePick ?: rebuilt.surprisePick,
-                        eiHeroPicks = prevStaged.eiHeroPicks,
-                        hasCloudOverlay = true
-                    )
-                } else {
-                    rebuilt
-                }
-                val excludedNow = _uiState.value.hiddenMediaKeys + _uiState.value.titleReactions
-                    .filterValues { it == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE }
-                    .keys
-                excludeKeysFromStagedSnapshot(excludedNow)
-                _hasPendingSessionRefresh.value = true
-                scheduleCloudOverlayRefresh(bundle.candidatePool, applyLiveToActive = false)
-                return@launch
-            }
 
             var applied = false
             _uiState.update { current ->
@@ -3700,21 +4029,23 @@ class MoviesHomeViewModel(
                 return@launch
             }
             val wasExplicit = pendingExplicitRefreshApply
-            if (pendingSessionSnapshot?.hasCloudOverlay != true || wasExplicit) {
-                pendingSessionSnapshot = null
-                _hasPendingSessionRefresh.value = false
-            }
+            pendingSessionSnapshot = null
+            _hasPendingSessionRefresh.value = false
             pendingExplicitRefreshApply = false
             if (_uiState.value.feed != null && wasExplicit) {
                 hasEstablishedSessionFeed = true
+                lastPublishedDiscoverySignature = bundle.signature
+                syncActiveSnapshotFromCurrentUiState()
                 updateHomepageLayoutState(HomepageLayoutState.COMPLETE_LAYOUT_PINNED)
                 persistCurrentLayoutSnapshotAsync()
             }
             syncSectionFlowsFromUiState()
-            scheduleCloudOverlayRefresh(
-                candidatePool = bundle.candidatePool,
-                applyLiveToActive = wasExplicit
-            )
+            if (wasExplicit && remoteExperienceIntelligenceEnabled && _uiState.value.cloudPersonalizationConsent) {
+                scheduleCloudOverlayRefresh(
+                    candidatePool = bundle.candidatePool,
+                    applyLiveToActive = true
+                )
+            }
         }
     }
 
@@ -3919,6 +4250,7 @@ class MoviesHomeViewModel(
 
     companion object {
         const val DEFAULT_SESSION_REVALIDATION_TTL_MS: Long = 5L * 60L * 1000L
+        const val DEFAULT_ATOMIC_COMPOSITION_CEILING_MS: Long = 4_500L
         private val processColdStartEiRevalidated = java.util.concurrent.atomic.AtomicBoolean(false)
         private val HOME_MULTI_SPACE_REGEX = Regex("\\s+")
         private val YEAR_REGEX = Regex("\\d{4}")

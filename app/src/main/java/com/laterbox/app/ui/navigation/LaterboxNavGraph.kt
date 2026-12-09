@@ -165,6 +165,7 @@ fun LaterboxApp(
     val reducedMotion = rememberReducedMotion()
 
     // Root-shell ViewModels only; screen/sheet ViewModels are scoped to their destinations/overlays.
+    val rootViewModelStoreOwner = checkNotNull(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner.current)
     val homeViewModel: HomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
     val inboxViewModel: InboxViewModel = viewModel(factory = AppViewModelProvider.Factory)
     val settingsViewModel: SettingsViewModel = viewModel(factory = AppViewModelProvider.Factory)
@@ -1582,7 +1583,10 @@ fun LaterboxApp(
 
                         // Movies & TV Discovery Home
                         composable(LaterboxDestination.Movies.route) {
-                            val moviesHomeViewModel: com.laterbox.app.movies.ui.MoviesHomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
+                            val moviesHomeViewModel: com.laterbox.app.movies.ui.MoviesHomeViewModel = viewModel(
+                                viewModelStoreOwner = rootViewModelStoreOwner,
+                                factory = AppViewModelProvider.Factory
+                            )
                             val moviesLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                             androidx.compose.runtime.DisposableEffect(moviesLifecycleOwner, moviesHomeViewModel) {
                                 val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -1599,6 +1603,41 @@ fun LaterboxApp(
                                 }
                             }
                             val moviesUiState by moviesHomeViewModel.uiState.collectAsStateWithLifecycle()
+                            val savedWatchScrollAnchor by moviesHomeViewModel.savedScrollAnchor.collectAsStateWithLifecycle()
+                            LaunchedEffect(
+                                moviesHomeListState,
+                                moviesUiState.feedSessionState.activeSnapshotOrNull() != null
+                            ) {
+                                val activeSnapshot = moviesUiState.feedSessionState.activeSnapshotOrNull()
+                                if (activeSnapshot != null &&
+                                    savedWatchScrollAnchor.processSessionId == activeSnapshot.processSessionId &&
+                                    moviesHomeListState.firstVisibleItemIndex == 0 &&
+                                    moviesHomeListState.firstVisibleItemScrollOffset == 0 &&
+                                    (savedWatchScrollAnchor.firstVisibleItemIndex > 0 || savedWatchScrollAnchor.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    val totalItems = moviesHomeListState.layoutInfo.totalItemsCount
+                                    val clampedIndex = if (totalItems > 0) {
+                                        savedWatchScrollAnchor.firstVisibleItemIndex.coerceIn(0, totalItems - 1)
+                                    } else {
+                                        savedWatchScrollAnchor.firstVisibleItemIndex
+                                    }
+                                    runCatching {
+                                        moviesHomeListState.scrollToItem(
+                                            clampedIndex,
+                                            savedWatchScrollAnchor.firstVisibleItemScrollOffset
+                                        )
+                                    }
+                                }
+                            }
+                            LaunchedEffect(moviesHomeListState, moviesHomeViewModel) {
+                                androidx.compose.runtime.snapshotFlow {
+                                    moviesHomeListState.firstVisibleItemIndex to moviesHomeListState.firstVisibleItemScrollOffset
+                                }.collect { (idx, offset) ->
+                                    if (moviesHomeViewModel.feedSessionState.value.activeSnapshotOrNull() != null) {
+                                        moviesHomeViewModel.saveScrollAnchor(idx, offset)
+                                    }
+                                }
+                            }
                             val markingWatchedState by moviesHomeViewModel.markingWatchedState.collectAsStateWithLifecycle()
                             LaunchedEffect(markingWatchedState) {
                                 when (val state = markingWatchedState) {
@@ -1820,7 +1859,10 @@ fun LaterboxApp(
 
                         // First-class Watchlist destination accessible from Watch contextual dock and Profile Library
                         composable(LaterboxDestination.MoviesWatchlist.route) {
-                            val watchlistVm: com.laterbox.app.movies.ui.MoviesHomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
+                            val watchlistVm: com.laterbox.app.movies.ui.MoviesHomeViewModel = viewModel(
+                                viewModelStoreOwner = rootViewModelStoreOwner,
+                                factory = AppViewModelProvider.Factory
+                            )
                             val watchlistUiState by watchlistVm.uiState.collectAsStateWithLifecycle()
                             com.laterbox.app.movies.ui.MoviesWatchlistScreen(
                                 watchlist = watchlistUiState.watchlist,
