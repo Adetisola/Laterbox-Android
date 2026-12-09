@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,8 +58,12 @@ import com.laterbox.app.movies.domain.model.OfflineAvailabilityIndex
 import com.laterbox.app.movies.domain.model.OfflineMediaAvailability
 import com.laterbox.app.movies.domain.model.OfflineMediaMatch
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
+import com.laterbox.app.ui.components.LaterboxFrostedChildTopBar
+import com.laterbox.app.ui.components.LaterboxHazeHelper
 import com.laterbox.app.ui.components.LaterboxIconButton
 import com.laterbox.app.ui.components.LaterboxIcons
+import com.laterbox.app.ui.components.laterboxBackdropSource
+import com.laterbox.app.ui.components.rememberLaterboxHazeState
 import com.laterbox.app.ui.theme.LaterboxTheme
 import java.text.DateFormat
 import java.util.Date
@@ -268,73 +274,21 @@ fun MoviesViewingHistoryScreen(
         )
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.backgroundPrimary)
-            .navigationBarsPadding()
-            .testTag("movies_viewing_history_screen")
-    ) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.ArrowLeft,
-                    contentDescription = "Back",
-                    onClick = navigateUpHierarchy
-                )
-                Column {
-                    val headerTitle = when {
-                        activeSeasonGroup != null && activeSeriesGroup != null ->
-                            "${activeSeriesGroup.title} · ${activeSeasonGroup.label}"
-                        activeSeriesGroup != null -> activeSeriesGroup.title
-                        else -> "History"
-                    }
-                    Text(
-                        text = headerTitle,
-                        style = typography.wordmark,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+    val topBarHazeState = rememberLaterboxHazeState()
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val topBarHeightDp = with(density) {
+        if (topBarHeightPx > 0) topBarHeightPx.toDp() else 56.dp
+    }
 
-            if (activeSeriesGroup != null) {
-                TextButton(
-                    onClick = { onOpenDetail(activeSeriesGroup.providerId, activeSeriesGroup.titleId) },
-                    modifier = Modifier.testTag("viewing_history_series_view_details")
-                ) {
-                    Text("View details", color = colors.accentPrimary)
-                }
-            } else {
-                val canClear = when (selectedTab) {
-                    ViewingHistoryTab.RECENTLY_VIEWED -> recentlyViewed.isNotEmpty()
-                    ViewingHistoryTab.HIDDEN -> false
-                    else -> items.isNotEmpty()
-                }
-                if (canClear) {
-                    TextButton(
-                        onClick = { showClearDialog = true },
-                        modifier = Modifier.testTag("viewing_history_clear_button")
-                    ) {
-                        Text("Clear", color = colors.statusDanger)
-                    }
-                }
-            }
-        }
+    val headerTitle = when {
+        activeSeasonGroup != null && activeSeriesGroup != null ->
+            "${activeSeriesGroup.title} · ${activeSeasonGroup.label}"
+        activeSeriesGroup != null -> activeSeriesGroup.title
+        else -> "History"
+    }
 
-        // Scrollable Filter Tabs (shown at top level)
+    val filterTabsRow: @Composable () -> Unit = {
         if (activeSeriesGroup == null) {
             LazyRow(
                 modifier = Modifier
@@ -373,71 +327,120 @@ fun MoviesViewingHistoryScreen(
                 }
             }
         }
+    }
 
-        if (isLoading && items.isEmpty() && recentlyViewed.isEmpty() && hiddenTitles.isEmpty()) {
-            com.laterbox.app.ui.components.ViewingHistorySkeletonList(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("viewing_history_skeleton")
-            )
-        } else when (selectedTab) {
-            ViewingHistoryTab.RECENTLY_VIEWED -> {
-                if (recentlyViewed.isEmpty()) {
-                    ViewingHistoryEmptyState(
-                        title = "No recently viewed titles",
-                        subtitle = "Titles whose detail pages you open appear here."
-                    )
-                } else {
-                    LazyColumn(
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundPrimary)
+            .navigationBarsPadding()
+            .testTag("movies_viewing_history_screen")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .laterboxBackdropSource(topBarHazeState)
+        ) {
+            if (isLoading && items.isEmpty() && recentlyViewed.isEmpty() && hiddenTitles.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topBarHeightDp)
+                ) {
+                    filterTabsRow()
+                    com.laterbox.app.ui.components.ViewingHistorySkeletonList(
                         modifier = Modifier
                             .fillMaxSize()
-                            .testTag("viewing_history_recent_list"),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(recentlyViewed, key = { "recent_${it.compositeId}" }) { summary ->
-                            RecentlyViewedRowCard(
-                                item = summary,
-                                offlineAvailability = offlineLookup.availabilityForTitle(summary),
-                                onOpenDetail = { onOpenDetail(summary.providerId, summary.id) },
-                                onRemove = { pendingRemoveViewed = summary }
+                            .testTag("viewing_history_skeleton")
+                    )
+                }
+            } else when (selectedTab) {
+                ViewingHistoryTab.RECENTLY_VIEWED -> {
+                    if (recentlyViewed.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topBarHeightDp)
+                        ) {
+                            filterTabsRow()
+                            ViewingHistoryEmptyState(
+                                title = "No recently viewed titles",
+                                subtitle = "Titles whose detail pages you open appear here."
                             )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("viewing_history_recent_list"),
+                            contentPadding = PaddingValues(top = topBarHeightDp + 4.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            item(key = "viewing_history_recent_tabs") {
+                                filterTabsRow()
+                            }
+                            items(recentlyViewed, key = { "recent_${it.compositeId}" }) { summary ->
+                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    RecentlyViewedRowCard(
+                                        item = summary,
+                                        offlineAvailability = offlineLookup.availabilityForTitle(summary),
+                                        onOpenDetail = { onOpenDetail(summary.providerId, summary.id) },
+                                        onRemove = { pendingRemoveViewed = summary }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-            ViewingHistoryTab.HIDDEN -> {
-                if (hiddenTitles.isEmpty()) {
-                    ViewingHistoryEmptyState(
-                        title = "No hidden titles",
-                        subtitle = "Titles you choose to hide from Home or Catalogue can be restored here."
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("viewing_history_hidden_list"),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(hiddenTitles, key = { "hidden_${it.compositeId}" }) { item ->
-                            HiddenTitleRowCard(
-                                item = item,
-                                onOpenDetail = { onOpenDetail(item.providerId, item.titleId) },
-                                onUnhide = { onUnhideTitle(item.providerId, item.titleId) }
+                ViewingHistoryTab.HIDDEN -> {
+                    if (hiddenTitles.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topBarHeightDp)
+                        ) {
+                            filterTabsRow()
+                            ViewingHistoryEmptyState(
+                                title = "No hidden titles",
+                                subtitle = "Titles you choose to hide from Home or Catalogue can be restored here."
                             )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("viewing_history_hidden_list"),
+                            contentPadding = PaddingValues(top = topBarHeightDp + 4.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            item(key = "viewing_history_hidden_tabs") {
+                                filterTabsRow()
+                            }
+                            items(hiddenTitles, key = { "hidden_${it.compositeId}" }) { item ->
+                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    HiddenTitleRowCard(
+                                        item = item,
+                                        onOpenDetail = { onOpenDetail(item.providerId, item.titleId) },
+                                        onUnhide = { onUnhideTitle(item.providerId, item.titleId) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-            else -> {
+                else -> {
                 when {
                     activeSeasonGroup != null -> {
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("viewing_history_season_episodes_list"),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = topBarHeightDp + 10.dp,
+                                bottom = 16.dp
+                            ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(
@@ -482,7 +485,12 @@ fun MoviesViewingHistoryScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("viewing_history_seasons_list"),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = topBarHeightDp + 10.dp,
+                                bottom = 16.dp
+                            ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(
@@ -512,7 +520,12 @@ fun MoviesViewingHistoryScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("viewing_history_series_episodes_list"),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = topBarHeightDp + 10.dp,
+                                bottom = 16.dp
+                            ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(
@@ -553,94 +566,106 @@ fun MoviesViewingHistoryScreen(
                         }
                     }
                     topLevelEntries.isEmpty() -> {
-                        ViewingHistoryEmptyState(
-                            title = when (selectedTab) {
-                                ViewingHistoryTab.ALL -> "No viewing history yet"
-                                ViewingHistoryTab.MOVIES -> "No movies watched yet"
-                                ViewingHistoryTab.EPISODES -> "No episodes watched yet"
-                                ViewingHistoryTab.TRAILERS -> "No trailers watched yet"
-                                else -> "No viewing history yet"
-                            },
-                            subtitle = "Titles and trailers you watch in Movies & TV will show up here."
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topBarHeightDp)
+                        ) {
+                            filterTabsRow()
+                            ViewingHistoryEmptyState(
+                                title = when (selectedTab) {
+                                    ViewingHistoryTab.ALL -> "No viewing history yet"
+                                    ViewingHistoryTab.MOVIES -> "No movies watched yet"
+                                    ViewingHistoryTab.EPISODES -> "No episodes watched yet"
+                                    ViewingHistoryTab.TRAILERS -> "No trailers watched yet"
+                                    else -> "No viewing history yet"
+                                },
+                                subtitle = "Titles and trailers you watch in Movies & TV will show up here."
+                            )
+                        }
                     }
                     else -> {
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("viewing_history_list"),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(top = topBarHeightDp + 4.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            item(key = "viewing_history_main_tabs") {
+                                filterTabsRow()
+                            }
                             items(
                                 items = topLevelEntries,
                                 key = { it.stableKey }
                             ) { entry ->
-                                when (entry) {
-                                    is ViewingHistoryTopLevelEntry.Individual -> {
-                                        val item = entry.item
-                                        val itemOffline = when {
-                                            item.isTrailer -> OfflineMediaAvailability.NONE
-                                            item.seasonNumber != null && item.episodeNumber != null ->
-                                                offlineLookup.availabilityForEpisode(
-                                                    item.providerId,
-                                                    item.titleId,
-                                                    item.seasonNumber,
-                                                    item.episodeNumber,
-                                                    item.canonicalId
-                                                )
-                                            else ->
-                                                offlineLookup.availabilityForTitle(
-                                                    item.providerId,
-                                                    item.titleId,
-                                                    item.canonicalId,
-                                                    item.kind
-                                                )
-                                        }
-                                        ViewingHistoryRowCard(
-                                            item = item,
-                                            offlineAvailability = itemOffline,
-                                            onOpen = {
-                                                if (item.isTrailer) {
-                                                    onOpenDetail(item.providerId, item.titleId)
-                                                } else {
-                                                    onOpenPlayer(
+                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    when (entry) {
+                                        is ViewingHistoryTopLevelEntry.Individual -> {
+                                            val item = entry.item
+                                            val itemOffline = when {
+                                                item.isTrailer -> OfflineMediaAvailability.NONE
+                                                item.seasonNumber != null && item.episodeNumber != null ->
+                                                    offlineLookup.availabilityForEpisode(
                                                         item.providerId,
                                                         item.titleId,
                                                         item.seasonNumber,
-                                                        item.episodeNumber
+                                                        item.episodeNumber,
+                                                        item.canonicalId
                                                     )
+                                                else ->
+                                                    offlineLookup.availabilityForTitle(
+                                                        item.providerId,
+                                                        item.titleId,
+                                                        item.canonicalId,
+                                                        item.kind
+                                                    )
+                                            }
+                                            ViewingHistoryRowCard(
+                                                item = item,
+                                                offlineAvailability = itemOffline,
+                                                onOpen = {
+                                                    if (item.isTrailer) {
+                                                        onOpenDetail(item.providerId, item.titleId)
+                                                    } else {
+                                                        onOpenPlayer(
+                                                            item.providerId,
+                                                            item.titleId,
+                                                            item.seasonNumber,
+                                                            item.episodeNumber
+                                                        )
+                                                    }
+                                                },
+                                                onOpenDetail = {
+                                                    onOpenDetail(item.providerId, item.titleId)
+                                                },
+                                                onDelete = {
+                                                    val key = item.historyKey.ifBlank { item.compositeId }
+                                                    onDeleteItem(key)
                                                 }
-                                            },
-                                            onOpenDetail = {
-                                                onOpenDetail(item.providerId, item.titleId)
-                                            },
-                                            onDelete = {
-                                                val key = item.historyKey.ifBlank { item.compositeId }
-                                                onDeleteItem(key)
-                                            }
-                                        )
-                                    }
-                                    is ViewingHistoryTopLevelEntry.SeriesGroup -> {
-                                        val series = entry.series
-                                        val seriesOffline = offlineLookup.availabilityForTitle(
-                                            providerId = series.providerId,
-                                            titleId = series.titleId,
-                                            canonicalId = series.latestEpisode.canonicalId,
-                                            kind = series.kind,
-                                            knownTotalEpisodes = series.knownTotalEpisodes
-                                        )
-                                        ViewingHistorySeriesCard(
-                                            series = series,
-                                            offlineAvailability = seriesOffline,
-                                            onOpenSeries = {
-                                                selectedSeriesKey = series.seriesKey
-                                                selectedSeasonKey = null
-                                            },
-                                            onOpenDetail = {
-                                                onOpenDetail(series.providerId, series.titleId)
-                                            }
-                                        )
+                                            )
+                                        }
+                                        is ViewingHistoryTopLevelEntry.SeriesGroup -> {
+                                            val series = entry.series
+                                            val seriesOffline = offlineLookup.availabilityForTitle(
+                                                providerId = series.providerId,
+                                                titleId = series.titleId,
+                                                canonicalId = series.latestEpisode.canonicalId,
+                                                kind = series.kind,
+                                                knownTotalEpisodes = series.knownTotalEpisodes
+                                            )
+                                            ViewingHistorySeriesCard(
+                                                series = series,
+                                                offlineAvailability = seriesOffline,
+                                                onOpenSeries = {
+                                                    selectedSeriesKey = series.seriesKey
+                                                    selectedSeasonKey = null
+                                                },
+                                                onOpenDetail = {
+                                                    onOpenDetail(series.providerId, series.titleId)
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -649,6 +674,40 @@ fun MoviesViewingHistoryScreen(
                 }
             }
         }
+        }
+
+        LaterboxFrostedChildTopBar(
+            title = headerTitle,
+            onBackClick = navigateUpHierarchy,
+            hazeState = topBarHazeState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .then(LaterboxHazeHelper.measureHeight { topBarHeightPx = it }),
+            actions = {
+                if (activeSeriesGroup != null) {
+                    TextButton(
+                        onClick = { onOpenDetail(activeSeriesGroup.providerId, activeSeriesGroup.titleId) },
+                        modifier = Modifier.testTag("viewing_history_series_view_details")
+                    ) {
+                        Text("View details", color = colors.accentPrimary)
+                    }
+                } else {
+                    val canClear = when (selectedTab) {
+                        ViewingHistoryTab.RECENTLY_VIEWED -> recentlyViewed.isNotEmpty()
+                        ViewingHistoryTab.HIDDEN -> false
+                        else -> items.isNotEmpty()
+                    }
+                    if (canClear) {
+                        TextButton(
+                            onClick = { showClearDialog = true },
+                            modifier = Modifier.testTag("viewing_history_clear_button")
+                        ) {
+                            Text("Clear", color = colors.statusDanger)
+                        }
+                    }
+                }
+            }
+        )
     }
 }
 

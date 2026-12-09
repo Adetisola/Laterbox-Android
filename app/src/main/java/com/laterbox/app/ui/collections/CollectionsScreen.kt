@@ -113,29 +113,18 @@ fun CollectionsScreen(
         "Shelves for your library"
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.backgroundPrimary)
-            .testTag("collections_screen")
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            LaterboxPrimaryTopBar(
-                title = "Collections",
-                subtitle = subtitleText,
-                onQuickSaveClick = onAddLinkClick,
-                showAssistant = assistantEnabled && onAssistantClick != null,
-                onAssistantClick = onAssistantClick,
-                onNotificationsClick = onNotificationsClick,
-                unreadNotificationsCount = unreadNotificationsCount,
-                onSettingsClick = onSettingsClick
-            )
+    val topBarHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
 
+    val collectionsControlsHeader: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             // Search + View Mode Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = spacing.base, vertical = spacing.xs),
+                    .padding(vertical = spacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(spacing.xs)
             ) {
@@ -172,7 +161,7 @@ fun CollectionsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = spacing.base, vertical = spacing.xxs),
+                        .padding(vertical = spacing.xxs),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -187,36 +176,72 @@ fun CollectionsScreen(
                     )
                 }
             }
+        }
+    }
 
-            Spacer(modifier = Modifier.height(spacing.xs))
-
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundPrimary)
+            .testTag("collections_screen")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .let { mod ->
+                    with(com.laterbox.app.ui.components.LaterboxHazeHelper) {
+                        mod.applyBackdropSource(topBarHazeState)
+                    }
+                }
+        ) {
             when {
                 uiState.isLoading -> {
-                    CollectionsSkeletonGrid(
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    )
+                            .fillMaxSize()
+                            .padding(top = topBarHeightDp)
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = spacing.base)) { collectionsControlsHeader() }
+                        CollectionsSkeletonGrid(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                    }
                 }
 
                 uiState.isEmpty -> {
-                    EmptyStateView(
-                        title = "No collections yet.",
-                        subtitle = "Create shelves like \"Design Inspiration\", \"Weekend Reading\", or \"Weekend Watch\" to organize links and titles.",
-                        actionText = "Create first collection",
-                        onActionClick = onOpenCreateDialog,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topBarHeightDp)
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = spacing.base)) { collectionsControlsHeader() }
+                        EmptyStateView(
+                            title = "No collections yet.",
+                            subtitle = "Create shelves like \"Design Inspiration\", \"Weekend Reading\", or \"Weekend Watch\" to organize links and titles.",
+                            actionText = "Create first collection",
+                            onActionClick = onOpenCreateDialog,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 uiState.isSearchEmpty -> {
-                    EmptyStateView(
-                        title = "No matching collections",
-                        subtitle = "Nothing matching \"${uiState.searchQuery}\"",
-                        actionText = "Clear search",
-                        onActionClick = onClearSearch,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topBarHeightDp)
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = spacing.base)) { collectionsControlsHeader() }
+                        EmptyStateView(
+                            title = "No matching collections",
+                            subtitle = "Nothing matching \"${uiState.searchQuery}\"",
+                            actionText = "Clear search",
+                            onActionClick = onClearSearch,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 uiState.viewMode == CollectionsViewMode.LIST -> {
@@ -225,15 +250,17 @@ fun CollectionsScreen(
                         contentPadding = PaddingValues(
                             start = spacing.base,
                             end = spacing.base,
-                            top = spacing.xs,
+                            top = topBarHeightDp + spacing.xs,
                             bottom = bottomChromePadding
                         ),
                         verticalArrangement = Arrangement.spacedBy(spacing.sm),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
+                            .fillMaxSize()
                             .testTag("collections_list")
                     ) {
+                        item(key = "collections_list_header_controls", contentType = "header_controls") {
+                            collectionsControlsHeader()
+                        }
                         items(
                             items = uiState.collections,
                             key = { "list_${it.collection.id}" },
@@ -256,16 +283,22 @@ fun CollectionsScreen(
                         contentPadding = PaddingValues(
                             start = spacing.base,
                             end = spacing.base,
-                            top = spacing.xs,
+                            top = topBarHeightDp + spacing.xs,
                             bottom = bottomChromePadding
                         ),
                         horizontalArrangement = Arrangement.spacedBy(spacing.sm),
                         verticalArrangement = Arrangement.spacedBy(spacing.sm),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
+                            .fillMaxSize()
                             .testTag("collections_grid")
                     ) {
+                        item(
+                            key = "collections_grid_header_controls",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                            contentType = "header_controls"
+                        ) {
+                            collectionsControlsHeader()
+                        }
                         items(
                             items = uiState.collections,
                             key = { "grid_${it.collection.id}" },
@@ -282,6 +315,24 @@ fun CollectionsScreen(
                 }
             }
         }
+
+        LaterboxPrimaryTopBar(
+            title = "Collections",
+            subtitle = subtitleText,
+            onQuickSaveClick = onAddLinkClick,
+            showAssistant = assistantEnabled && onAssistantClick != null,
+            onAssistantClick = onAssistantClick,
+            onNotificationsClick = onNotificationsClick,
+            unreadNotificationsCount = unreadNotificationsCount,
+            onSettingsClick = onSettingsClick,
+            translucent = true,
+            hazeState = topBarHazeState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .then(
+                    com.laterbox.app.ui.components.LaterboxHazeHelper.measureHeight { topBarHeightPx = it }
+                )
+        )
 
         // Create Collection Dialog
         if (uiState.showCreateDialog) {

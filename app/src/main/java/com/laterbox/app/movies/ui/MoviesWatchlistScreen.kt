@@ -133,48 +133,21 @@ fun MoviesWatchlistScreen(
         )
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.backgroundPrimary)
-            .testTag("movies_watchlist_screen")
-    ) {
-        if (showHeader) {
-            // Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.ArrowLeft,
-                    contentDescription = "Back",
-                    onClick = onBackClick,
-                    modifier = Modifier.testTag("watchlist_back_button")
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Watchlist",
-                        style = typography.sheetTitle,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "${filteredItems.size} saved title${if (filteredItems.size == 1) "" else "s"}",
-                        style = typography.metaText,
-                        color = colors.textSecondary
-                    )
-                }
-            }
-        }
+    val topBarHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val topBarHeightDp = if (showHeader) {
+        if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 60.dp
+    } else {
+        0.dp
+    }
 
-        // Filter Chips (All / Movies / TV Series / Short Dramas)
+    val filterChipsRow: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             WatchlistKindFilter.entries.forEach { option ->
@@ -202,96 +175,158 @@ fun MoviesWatchlistScreen(
                 }
             }
         }
+    }
 
-        when {
-            isLoading && watchlist.isEmpty() -> {
-                MediaCatalogueSkeletonGrid(
-                    columns = 2,
-                    rows = 3,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("movies_watchlist_skeleton")
-                )
-            }
-
-            filteredItems.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp)
-                        .testTag("movies_watchlist_empty_state"),
-                    contentAlignment = Alignment.Center
-                ) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundPrimary)
+            .testTag("movies_watchlist_screen")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .let { mod ->
+                    if (showHeader) {
+                        with(com.laterbox.app.ui.components.LaterboxHazeHelper) {
+                            mod.applyBackdropSource(topBarHazeState)
+                        }
+                    } else {
+                        mod
+                    }
+                }
+        ) {
+            when {
+                isLoading && watchlist.isEmpty() -> {
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topBarHeightDp)
                     ) {
-                        Icon(
-                            painter = painterResource(LaterboxIcons.Bookmark),
-                            contentDescription = null,
-                            tint = colors.textTertiary,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Text(
-                            text = if (watchlist.isEmpty()) "Your watchlist is empty" else "No matching saved titles",
-                            style = typography.titleLarge,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = if (watchlist.isEmpty()) {
-                                "Bookmark movies and TV series from discovery or detail pages to watch later."
-                            } else {
-                                "Try switching filters or exploring more titles."
-                            },
-                            style = typography.bodySecondary,
-                            color = colors.textSecondary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        com.laterbox.app.ui.components.LaterboxPrimaryButton(
-                            text = "Explore Movies & TV",
-                            onClick = onExploreClick,
-                            modifier = Modifier.testTag("watchlist_explore_cta")
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) { filterChipsRow() }
+                        MediaCatalogueSkeletonGrid(
+                            columns = 2,
+                            rows = 3,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("movies_watchlist_skeleton")
                         )
                     }
                 }
-            }
 
-            else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomChromePadding),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("movies_watchlist_grid")
-                ) {
-                    items(filteredItems, key = { "wl_grid_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
-                        val offlineAvail = offlineLookup.availabilityForTitle(item)
-                        MoviePosterCard(
-                            item = item,
-                            onClick = { onOpenDetail(item.providerId, item.id) },
-                            modifier = Modifier.fillMaxWidth(),
-                            offlineAvailability = offlineAvail,
-                            isInWatchlist = true,
-                            isWatched = item.stableMediaKey in completedTitleIds ||
-                                item.compositeId in completedTitleIds ||
-                                (!item.canonicalId.isNullOrBlank() && item.canonicalId in completedTitleIds),
-                            onToggleWatchlist = onToggleWatchlist,
-                            onAddToCollection = { collectionPickerTarget = it },
-                            onMarkWatched = onMarkWatched,
-                            onMarkUnwatched = onMarkUnwatched,
-                            onHideTitle = onHideTitle,
-                            onShareTitle = { shareSheetTarget = it },
-                            titleReaction = titleReactions[item.stableMediaKey]
-                                ?: item.canonicalId?.let { titleReactions[it] }
-                                ?: titleReactions[item.compositeId],
-                            onSetTitleReaction = onSetTitleReaction,
-                            menuButtonTestTag = "watchlist_card_menu_${item.id}"
-                        )
+                filteredItems.isEmpty() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topBarHeightDp)
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) { filterChipsRow() }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp)
+                                .testTag("movies_watchlist_empty_state"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(LaterboxIcons.Bookmark),
+                                    contentDescription = null,
+                                    tint = colors.textTertiary,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = if (watchlist.isEmpty()) "Your watchlist is empty" else "No matching saved titles",
+                                    style = typography.titleLarge,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = if (watchlist.isEmpty()) {
+                                        "Bookmark movies and TV series from discovery or detail pages to watch later."
+                                    } else {
+                                        "Try switching filters or exploring more titles."
+                                    },
+                                    style = typography.bodySecondary,
+                                    color = colors.textSecondary
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                    text = "Explore Movies & TV",
+                                    onClick = onExploreClick,
+                                    modifier = Modifier.testTag("watchlist_explore_cta")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = topBarHeightDp + 6.dp,
+                            bottom = bottomChromePadding
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("movies_watchlist_grid")
+                    ) {
+                        item(
+                            key = "watchlist_filter_chips",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                            contentType = "filter_chips"
+                        ) {
+                            filterChipsRow()
+                        }
+                        items(filteredItems, key = { "wl_grid_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                            val offlineAvail = offlineLookup.availabilityForTitle(item)
+                            MoviePosterCard(
+                                item = item,
+                                onClick = { onOpenDetail(item.providerId, item.id) },
+                                modifier = Modifier.fillMaxWidth(),
+                                offlineAvailability = offlineAvail,
+                                isInWatchlist = true,
+                                isWatched = item.stableMediaKey in completedTitleIds ||
+                                    item.compositeId in completedTitleIds ||
+                                    (!item.canonicalId.isNullOrBlank() && item.canonicalId in completedTitleIds),
+                                onToggleWatchlist = onToggleWatchlist,
+                                onAddToCollection = { collectionPickerTarget = it },
+                                onMarkWatched = onMarkWatched,
+                                onMarkUnwatched = onMarkUnwatched,
+                                onHideTitle = onHideTitle,
+                                onShareTitle = { shareSheetTarget = it },
+                                titleReaction = titleReactions[item.stableMediaKey]
+                                    ?: item.canonicalId?.let { titleReactions[it] }
+                                    ?: titleReactions[item.compositeId],
+                                onSetTitleReaction = onSetTitleReaction,
+                                menuButtonTestTag = "watchlist_card_menu_${item.id}"
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        if (showHeader) {
+            com.laterbox.app.ui.components.LaterboxFrostedChildTopBar(
+                title = "Watchlist",
+                subtitle = "${filteredItems.size} saved title${if (filteredItems.size == 1) "" else "s"}",
+                onBackClick = onBackClick,
+                backButtonTestTag = "watchlist_back_button",
+                hazeState = topBarHazeState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .then(
+                        com.laterbox.app.ui.components.LaterboxHazeHelper.measureHeight { topBarHeightPx = it }
+                    )
+            )
         }
     }
 }

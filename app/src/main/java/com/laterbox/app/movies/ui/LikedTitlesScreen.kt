@@ -20,15 +20,24 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.laterbox.app.data.local.entity.TitleReaction
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.ui.components.LaterboxFrostedChildTopBar
 import com.laterbox.app.ui.components.LaterboxIconButton
 import com.laterbox.app.ui.components.LaterboxIcons
+import com.laterbox.app.ui.components.laterboxBackdropSource
+import com.laterbox.app.ui.components.rememberLaterboxHazeState
 import com.laterbox.app.ui.theme.LaterboxTheme
 
 @Composable
@@ -42,88 +51,89 @@ fun LikedTitlesScreen(
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
+    val topBarHazeState = rememberLaterboxHazeState()
+    val density = LocalDensity.current
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 56.dp
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
             .navigationBarsPadding()
             .testTag("liked_titles_screen")
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.base, vertical = spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .fillMaxSize()
+                .laterboxBackdropSource(topBarHazeState)
         ) {
-            LaterboxIconButton(
-                iconRes = LaterboxIcons.ArrowLeft,
-                contentDescription = "Back",
-                onClick = onBackClick,
-                modifier = Modifier.testTag("liked_titles_back_button")
-            )
-            Text(
-                text = "Liked titles",
-                style = typography.titleLarge,
-                color = colors.textPrimary
-            )
+            if (likedTitles.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topBarHeightDp)
+                        .padding(spacing.xl),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = LaterboxIcons.ThumbsUp),
+                            contentDescription = null,
+                            modifier = Modifier.size(32.dp),
+                            tint = colors.textTertiary
+                        )
+                        Text(
+                            text = "No liked titles yet",
+                            style = typography.titleLarge,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "Titles you like while browsing Watch will appear here.",
+                            style = typography.bodySecondary,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = spacing.base,
+                        end = spacing.base,
+                        top = topBarHeightDp + spacing.sm,
+                        bottom = spacing.xxl
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(likedTitles, key = { it.stableMediaKey }) { item ->
+                        MoviePosterCard(
+                            item = item,
+                            onClick = { onOpenDetail(item.providerId, item.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                            titleReaction = TitleReaction.LIKE,
+                            onSetTitleReaction = { target, reaction ->
+                                if (reaction == null) onUnlikeTitle(target)
+                            }
+                        )
+                    }
+                }
+            }
         }
 
-        if (likedTitles.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(spacing.xl),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(id = LaterboxIcons.ThumbsUp),
-                        contentDescription = null,
-                        modifier = Modifier.size(32.dp),
-                        tint = colors.textTertiary
-                    )
-                    Text(
-                        text = "No liked titles yet",
-                        style = typography.titleLarge,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Titles you like while browsing Watch will appear here.",
-                        style = typography.bodySecondary,
-                        color = colors.textSecondary
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = spacing.base,
-                    end = spacing.base,
-                    top = spacing.sm,
-                    bottom = spacing.xxl
-                ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                items(likedTitles, key = { it.stableMediaKey }) { item ->
-                    MoviePosterCard(
-                        item = item,
-                        onClick = { onOpenDetail(item.providerId, item.id) },
-                        modifier = Modifier.fillMaxWidth(),
-                        titleReaction = TitleReaction.LIKE,
-                        onSetTitleReaction = { target, reaction ->
-                            if (reaction == null) onUnlikeTitle(target)
-                        }
-                    )
-                }
-            }
-        }
+        LaterboxFrostedChildTopBar(
+            title = "Liked titles",
+            onBackClick = onBackClick,
+            backButtonTestTag = "liked_titles_back_button",
+            hazeState = topBarHazeState,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { topBarHeightPx = it.height }
+        )
     }
 }

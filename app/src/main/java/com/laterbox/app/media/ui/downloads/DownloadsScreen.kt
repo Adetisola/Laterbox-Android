@@ -415,41 +415,65 @@ internal fun DownloadsScreenContent(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.backgroundPrimary)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = if (showHeader) 0.dp else topChromePadding)
-        ) {
-            val summaryLine = buildString {
-                if (activeQueueCount > 0) {
-                    append("$activeQueueCount active · ")
-                }
-                append("${uiState.assets.size} saved")
-                if (uiState.totalStorageBytes > 0L) {
-                    append(" · ${formatBytes(uiState.totalStorageBytes)}")
-                }
-            }
-            if (showHeader) {
-                com.laterbox.app.ui.components.LaterboxBrandedTopBar(
-                    translucent = true,
-                    hazeState = null
+    val standaloneTopBarHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+    val localDensity = androidx.compose.ui.platform.LocalDensity.current
+    var standaloneTopBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val effectiveTopChromePadding = if (showHeader) {
+        if (standaloneTopBarHeightPx > 0) with(localDensity) { standaloneTopBarHeightPx.toDp() } else 60.dp
+    } else {
+        topChromePadding
+    }
+
+    val summaryLine = buildString {
+        if (activeQueueCount > 0) {
+            append("$activeQueueCount active · ")
+        }
+        append("${uiState.assets.size} saved")
+        if (uiState.totalStorageBytes > 0L) {
+            append(" · ${formatBytes(uiState.totalStorageBytes)}")
+        }
+    }
+
+    val summaryActionsRow: @Composable () -> Unit = {
+        if (showHeader) {
+            Text(
+                text = "Downloads · $summaryLine",
+                style = typography.metaText,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = spacing.xs),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = summaryLine,
+                    style = typography.metaText,
+                    color = colors.textSecondary,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xs)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = colors.surfacePrimary,
                         border = BorderStroke(spacing.hairline, colors.borderSubtle),
                         modifier = Modifier
+                            .heightIn(min = spacing.minTouchTarget)
                             .clip(RoundedCornerShape(18.dp))
                             .clickable { showStorageSheet = true }
                             .testTag("downloads_storage_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -466,81 +490,38 @@ internal fun DownloadsScreenContent(
                             )
                         }
                     }
-
                     LaterboxIconButton(
                         iconRes = LaterboxIcons.Search,
                         contentDescription = "Search downloads",
                         selected = isSearchVisible,
                         onClick = { isSearchVisible = !isSearchVisible }
                     )
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Settings,
-                        contentDescription = "Settings",
-                        onClick = onSettingsClick
-                    )
                 }
-                Text(
-                    text = "Downloads · $summaryLine",
-                    style = typography.metaText,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = spacing.base, vertical = 4.dp)
-                )
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.base, vertical = spacing.xs),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = summaryLine,
-                        style = typography.metaText,
-                        color = colors.textSecondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = colors.surfacePrimary,
-                            border = BorderStroke(spacing.hairline, colors.borderSubtle),
-                            modifier = Modifier
-                                .heightIn(min = spacing.minTouchTarget)
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable { showStorageSheet = true }
-                                .testTag("downloads_storage_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(LaterboxIcons.Folder),
-                                    contentDescription = "Open storage usage",
-                                    tint = colors.accentPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Storage",
-                                    style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.textPrimary
-                                )
-                            }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.backgroundPrimary)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .let { mod ->
+                    if (showHeader) {
+                        with(com.laterbox.app.ui.components.LaterboxHazeHelper) {
+                            mod.applyBackdropSource(standaloneTopBarHazeState)
                         }
-                        LaterboxIconButton(
-                            iconRes = LaterboxIcons.Search,
-                            contentDescription = "Search downloads",
-                            selected = isSearchVisible,
-                            onClick = { isSearchVisible = !isSearchVisible }
-                        )
+                    } else {
+                        mod
                     }
                 }
+        ) {
+            val hasFixedTopPanel = isSearchVisible || uiState.isQueueSelectionMode || uiState.isSelectionMode
+            if (hasFixedTopPanel) {
+                Spacer(modifier = Modifier.height(effectiveTopChromePadding))
             }
 
             // Expandable Search Bar
@@ -726,6 +707,12 @@ internal fun DownloadsScreenContent(
                 uiState.searchQuery.isBlank()
 
             if (isCompletelyEmpty) {
+                if (!hasFixedTopPanel) {
+                    Spacer(modifier = Modifier.height(effectiveTopChromePadding))
+                }
+                Box(modifier = Modifier.padding(horizontal = spacing.base)) {
+                    summaryActionsRow()
+                }
                 EmptyStateView(
                     title = "No downloads yet",
                     subtitle = "Saved movies, series episodes, and downloads will appear here with offline access and live progress.",
@@ -739,9 +726,17 @@ internal fun DownloadsScreenContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("downloads_unified_list"),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomChromePadding),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (hasFixedTopPanel) 8.dp else effectiveTopChromePadding + 4.dp,
+                        bottom = bottomChromePadding
+                    ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item(key = "downloads_summary_bar", contentType = "summary_bar") {
+                        summaryActionsRow()
+                    }
                     // 1. Active Queue Section on top
                     if (uiState.queueTasks.isNotEmpty()) {
                         item(key = "queue_section_header", contentType = "section_header") {
@@ -988,6 +983,58 @@ internal fun DownloadsScreenContent(
                         }
                     }
                 }
+            }
+        }
+
+        if (showHeader) {
+            com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+                translucent = true,
+                hazeState = standaloneTopBarHazeState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .then(
+                        com.laterbox.app.ui.components.LaterboxHazeHelper.measureHeight { standaloneTopBarHeightPx = it }
+                    )
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.surfacePrimary,
+                    border = BorderStroke(spacing.hairline, colors.borderSubtle),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { showStorageSheet = true }
+                        .testTag("downloads_storage_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(LaterboxIcons.Folder),
+                            contentDescription = "Open storage usage",
+                            tint = colors.accentPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Storage",
+                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Search,
+                    contentDescription = "Search downloads",
+                    selected = isSearchVisible,
+                    onClick = { isSearchVisible = !isSearchVisible }
+                )
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Settings,
+                    contentDescription = "Settings",
+                    onClick = onSettingsClick
+                )
             }
         }
     }

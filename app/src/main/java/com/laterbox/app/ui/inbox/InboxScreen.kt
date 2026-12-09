@@ -112,8 +112,13 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.TextButton
 import com.laterbox.app.ui.components.LaterboxConfirmDialog
+import com.laterbox.app.ui.components.LaterboxHazeHelper
+import com.laterbox.app.ui.components.laterboxBackdropSource
+import com.laterbox.app.ui.components.laterboxFrostedChrome
+import com.laterbox.app.ui.components.rememberLaterboxHazeState
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -284,403 +289,402 @@ fun InboxScreen(
         )
     }
 
+    val topBarHazeState = rememberLaterboxHazeState()
+    var topChromeExpandedHeightPx by remember { mutableIntStateOf(0) }
+    val chromeDensity = LocalDensity.current
+    val topChromeHeightDp = with(chromeDensity) {
+        if (topChromeExpandedHeightPx > 0) topChromeExpandedHeightPx.toDp() else 176.dp
+    }
+    val bottomChromePadding = LaterboxTheme.bottomChromePadding
+
+    val inboxTopChromeContent: @Composable () -> Unit = {
+        if (uiState.isSelectionMode) {
+            // Contextual Selection Toolbar inside the frosted chrome surface
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.base, vertical = spacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Close,
+                    contentDescription = "Cancel selection",
+                    onClick = onClearSelection
+                )
+                Spacer(modifier = Modifier.width(spacing.xs))
+                Text(
+                    text = "${uiState.selectedCount} selected",
+                    style = typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onSelectAll,
+                    contentPadding = PaddingValues(horizontal = spacing.xs)
+                ) {
+                    Text(
+                        text = "Select all",
+                        style = typography.buttonLabel.copy(color = colors.accentPrimary)
+                    )
+                }
+
+                val selectedLinks = remember(uiState.links, uiState.selectedLinkIds) {
+                    uiState.links.filter { it.id in uiState.selectedLinkIds }
+                }
+                val readCount = selectedLinks.count { it.isRead }
+                val allRead = selectedLinks.isNotEmpty() && readCount == selectedLinks.size
+
+                LaterboxIconButton(
+                    iconRes = if (allRead) LaterboxIcons.ViewList else LaterboxIcons.Check,
+                    contentDescription = if (allRead) "Mark as unread" else "Mark as read",
+                    onClick = onToggleReadSelected
+                )
+                Spacer(modifier = Modifier.width(spacing.xs))
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Archive,
+                    contentDescription = "Archive selected",
+                    onClick = onArchiveSelected
+                )
+                Spacer(modifier = Modifier.width(spacing.xs))
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Delete,
+                    contentDescription = "Delete selected",
+                    onClick = { showDeleteConfirmDialog = true }
+                )
+            }
+        } else {
+            val subtitleText = when (uiState.activeTabScope) {
+                InboxTabScope.UNREAD -> if (uiState.unreadInboxCount > 0) "${uiState.unreadInboxCount} unread waiting" else "All caught up"
+                InboxTabScope.ARCHIVE -> if (uiState.archivedLinksCount > 0) "${uiState.archivedLinksCount} archived items" else "Saved archive"
+                InboxTabScope.ALL -> if (uiState.unreadInboxCount > 0) "${uiState.unreadInboxCount} unread · For later, whenever you're ready" else "For later, whenever you're ready"
+            }
+            com.laterbox.app.ui.components.LaterboxPrimaryTopBar(
+                title = "Inbox",
+                subtitle = subtitleText,
+                onQuickSaveClick = onAddLinkClick,
+                showAssistant = showAssistantButton,
+                onAssistantClick = onAssistantClick,
+                unreadNotificationsCount = uiState.unreadNotificationCount,
+                onNotificationsClick = onNotificationHistoryClick,
+                onSettingsClick = onSettingsClick,
+                translucent = false
+            )
+
+            // Collapsible scope & search controls: scroll away cleanly while frosted top bar stays pinned
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val clampedOffset = if (placeable.height > 0) {
+                            headerOffsetPx.roundToInt().coerceIn(-placeable.height, 0)
+                        } else {
+                            0
+                        }
+                        val currentHeight = (placeable.height + clampedOffset).coerceAtLeast(0)
+                        layout(placeable.width, currentHeight) {
+                            placeable.place(0, clampedOffset)
+                        }
+                    }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { size ->
+                            val nextH = size.height.toFloat()
+                            headerHeightPx = nextH
+                            if (nextH > 0f) {
+                                headerOffsetPx = headerOffsetPx.coerceIn(-nextH, 0f)
+                            }
+                        }
+                ) {
+                    // Unified Unread | All | Archive Scope Switcher
+                    val scopeOptions = remember(uiState.unreadInboxCount, uiState.archivedLinksCount) {
+                        InboxTabScope.entries.map { scope ->
+                            val label = when (scope) {
+                                InboxTabScope.UNREAD -> if (uiState.unreadInboxCount > 0) "Unread (${uiState.unreadInboxCount})" else "Unread"
+                                InboxTabScope.ALL -> "All"
+                                InboxTabScope.ARCHIVE -> if (uiState.archivedLinksCount > 0) "Archive (${uiState.archivedLinksCount})" else "Archive"
+                            }
+                            label
+                        }
+                    }
+                    com.laterbox.app.ui.components.LaterboxSegmentedControl(
+                        options = scopeOptions,
+                        selectedIndex = InboxTabScope.entries.indexOf(uiState.activeTabScope).coerceAtLeast(0),
+                        onOptionSelected = { index ->
+                            InboxTabScope.entries.getOrNull(index)?.let(onSelectTabScope)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.base, vertical = spacing.xxs)
+                            .testTag("inbox_scope_segmented_control")
+                    )
+
+                    // Search Row: [Search Field (weight 1f)] [Date Filter Button] [View Toggle Button]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.base, vertical = spacing.xs),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Search Input Field
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(LaterboxShapeTokens.InputField)
+                                .background(colors.surfacePrimary)
+                                .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
+                                .padding(horizontal = spacing.md),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = LaterboxIcons.Search),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = colors.textSecondary
+                                )
+                                Spacer(modifier = Modifier.width(spacing.sm))
+
+                                val inboxSearchController = com.laterbox.app.ui.components.rememberSyncedTextFieldController(uiState.searchQuery)
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (inboxSearchController.text.isEmpty()) {
+                                        Text(
+                                            text = "Search links, titles, notes...",
+                                            style = typography.bodySecondary,
+                                            color = colors.textSecondary.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = inboxSearchController.text,
+                                        onValueChange = { next ->
+                                            inboxSearchController.onLocalTextChange(next, onSearchQueryChange)
+                                        },
+                                        singleLine = true,
+                                        textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
+                                        cursorBrush = SolidColor(colors.accentPrimary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = {
+                                            keyboardController?.hide()
+                                            onSearchSubmit(inboxSearchController.text)
+                                        }),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                if (inboxSearchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(LaterboxShapeTokens.IconButton)
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = "Clear search",
+                                                onClick = { inboxSearchController.clearLocal(onClearSearch) }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = LaterboxIcons.Close),
+                                            contentDescription = "Clear search",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = colors.textSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(spacing.xs))
+
+                        // Date Filter Toggle Button
+                        LaterboxIconButton(
+                            iconRes = LaterboxIcons.Filter,
+                            contentDescription = "Filter by date",
+                            selected = uiState.activeDateRangeFilter != DateRangeFilter.ALL,
+                            onClick = { showDateFilterRow = !showDateFilterRow }
+                        )
+
+                        Spacer(modifier = Modifier.width(spacing.xs))
+
+                        // View Mode Toggle button (Hero -> Compact -> Editorial) right beside search
+                        val viewToggleDesc = when (uiState.viewMode) {
+                            InboxViewMode.HERO -> "Hero view (tap for compact)"
+                            InboxViewMode.COMPACT -> "Compact view (tap for editorial)"
+                            InboxViewMode.EDITORIAL -> "Editorial view (tap for hero)"
+                        }
+                        LaterboxIconButton(
+                            iconRes = if (uiState.viewMode == InboxViewMode.COMPACT) LaterboxIcons.ViewCard else LaterboxIcons.ViewList,
+                            contentDescription = viewToggleDesc,
+                            selected = uiState.viewMode != InboxViewMode.HERO,
+                            onClick = {
+                                pendingViewModeAnchor =
+                                    listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                                onToggleViewMode()
+                            }
+                        )
+                    }
+
+                    // Expandable Date Filter Chips Row
+                    AnimatedVisibility(
+                        visible = showDateFilterRow || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = spacing.base, vertical = spacing.xxs),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                        ) {
+                            DateRangeFilter.entries.forEach { filter ->
+                                FilterChip(
+                                    text = filter.label,
+                                    isSelected = uiState.activeDateRangeFilter == filter,
+                                    onClick = { onFilterDateRange(filter) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sticky Content Type & Triage Filter Chips Row (transparent over frosted chrome)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.base, vertical = spacing.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    text = "All",
+                    isSelected = uiState.activeFilterType == null && uiState.activeQuickFilter == InboxQuickFilter.ALL,
+                    onClick = {
+                        onFilterContentType(null)
+                        if (uiState.activeQuickFilter != InboxQuickFilter.ALL) {
+                            onFilterQuickFilter(InboxQuickFilter.ALL)
+                        }
+                    }
+                )
+                if (uiState.activeTabScope == InboxTabScope.ALL) {
+                    FilterChip(
+                        text = InboxQuickFilter.UNREAD.label,
+                        isSelected = uiState.activeQuickFilter == InboxQuickFilter.UNREAD,
+                        onClick = { onFilterQuickFilter(InboxQuickFilter.UNREAD) }
+                    )
+                }
+                FilterChip(
+                    text = InboxQuickFilter.MEDIA_READY.label,
+                    isSelected = uiState.activeQuickFilter == InboxQuickFilter.MEDIA_READY,
+                    onClick = { onFilterQuickFilter(InboxQuickFilter.MEDIA_READY) }
+                )
+                FilterChip(
+                    text = InboxQuickFilter.SCHEDULED.label,
+                    isSelected = uiState.activeQuickFilter == InboxQuickFilter.SCHEDULED,
+                    onClick = { onFilterQuickFilter(InboxQuickFilter.SCHEDULED) }
+                )
+                FilterChip(
+                    text = "Articles",
+                    isSelected = uiState.activeFilterType == ContentType.ARTICLE,
+                    onClick = { onFilterContentType(ContentType.ARTICLE) }
+                )
+                FilterChip(
+                    text = "Videos",
+                    isSelected = uiState.activeFilterType == ContentType.VIDEO,
+                    onClick = { onFilterContentType(ContentType.VIDEO) }
+                )
+                FilterChip(
+                    text = "Discussions",
+                    isSelected = uiState.activeFilterType == ContentType.DISCUSSION,
+                    onClick = { onFilterContentType(ContentType.DISCUSSION) }
+                )
+                FilterChip(
+                    text = "Products",
+                    isSelected = uiState.activeFilterType == ContentType.PRODUCT,
+                    onClick = { onFilterContentType(ContentType.PRODUCT) }
+                )
+                FilterChip(
+                    text = "Websites",
+                    isSelected = uiState.activeFilterType == ContentType.WEBSITE,
+                    onClick = { onFilterContentType(ContentType.WEBSITE) }
+                )
+                if (uiState.activeTabScope != InboxTabScope.ARCHIVE && uiState.readInboxCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(LaterboxShapeTokens.Chip)
+                            .background(colors.accentContainer.copy(alpha = 0.7f))
+                            .border(spacing.hairline, colors.accentPrimary.copy(alpha = 0.35f), LaterboxShapeTokens.Chip)
+                            .clickable(role = Role.Button, onClick = onArchiveAllRead)
+                            .padding(horizontal = spacing.md)
+                            .testTag("inbox_archive_read_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Archive read (${uiState.readInboxCount})",
+                            style = typography.uiMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                            color = colors.accentPrimary
+                        )
+                    }
+                }
+            }
+
+            if (isScrolled && !uiState.isSelectionMode) {
+                Spacer(modifier = Modifier.width(spacing.xs))
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Search,
+                    contentDescription = "Search",
+                    onClick = {
+                        scrollJob?.cancel()
+                        scrollJob = coroutineScope.launch {
+                            headerOffsetPx = 0f
+                            listState.animateScrollToItem(0)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
             .nestedScroll(nestedScrollConnection)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (uiState.isSelectionMode) {
-                // Contextual Selection Toolbar
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = colors.surfaceElevated,
-                    shadowElevation = 3.dp,
-                    border = BorderStroke(spacing.hairline, colors.borderSubtle)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = spacing.base, vertical = spacing.sm),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        LaterboxIconButton(
-                            iconRes = LaterboxIcons.Close,
-                            contentDescription = "Cancel selection",
-                            onClick = onClearSelection
-                        )
-                        Spacer(modifier = Modifier.width(spacing.xs))
-                        Text(
-                            text = "${uiState.selectedCount} selected",
-                            style = typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = colors.textPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            onClick = onSelectAll,
-                            contentPadding = PaddingValues(horizontal = spacing.xs)
-                        ) {
-                            Text(
-                                text = "Select all",
-                                style = typography.buttonLabel.copy(color = colors.accentPrimary)
-                            )
-                        }
-
-                        val selectedLinks = remember(uiState.links, uiState.selectedLinkIds) {
-                            uiState.links.filter { it.id in uiState.selectedLinkIds }
-                        }
-                        val readCount = selectedLinks.count { it.isRead }
-                        val allRead = selectedLinks.isNotEmpty() && readCount == selectedLinks.size
-
-                        LaterboxIconButton(
-                            iconRes = if (allRead) LaterboxIcons.ViewList else LaterboxIcons.Check,
-                            contentDescription = if (allRead) "Mark as unread" else "Mark as read",
-                            onClick = onToggleReadSelected
-                        )
-                        Spacer(modifier = Modifier.width(spacing.xs))
-                        LaterboxIconButton(
-                            iconRes = LaterboxIcons.Archive,
-                            contentDescription = "Archive selected",
-                            onClick = onArchiveSelected
-                        )
-                        Spacer(modifier = Modifier.width(spacing.xs))
-                        LaterboxIconButton(
-                            iconRes = LaterboxIcons.Delete,
-                            contentDescription = "Delete selected",
-                            onClick = { showDeleteConfirmDialog = true }
-                        )
-                    }
-                }
-            } else {
-                // Collapsible Header: scrolls away cleanly as user scrolls down without recursive height jitter
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clipToBounds()
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            val clampedOffset = if (placeable.height > 0) {
-                                headerOffsetPx.roundToInt().coerceIn(-placeable.height, 0)
-                            } else {
-                                0
-                            }
-                            val currentHeight = (placeable.height + clampedOffset).coerceAtLeast(0)
-                            layout(placeable.width, currentHeight) {
-                                placeable.place(0, clampedOffset)
-                            }
-                        }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onSizeChanged { size ->
-                                val nextH = size.height.toFloat()
-                                headerHeightPx = nextH
-                                if (nextH > 0f) {
-                                    headerOffsetPx = headerOffsetPx.coerceIn(-nextH, 0f)
-                                }
-                            }
-                    ) {
-                        val subtitleText = when (uiState.activeTabScope) {
-                            InboxTabScope.UNREAD -> if (uiState.unreadInboxCount > 0) "${uiState.unreadInboxCount} unread waiting" else "All caught up"
-                            InboxTabScope.ARCHIVE -> if (uiState.archivedLinksCount > 0) "${uiState.archivedLinksCount} archived items" else "Saved archive"
-                            InboxTabScope.ALL -> if (uiState.unreadInboxCount > 0) "${uiState.unreadInboxCount} unread · For later, whenever you're ready" else "For later, whenever you're ready"
-                        }
-                        com.laterbox.app.ui.components.LaterboxPrimaryTopBar(
-                            title = "Inbox",
-                            subtitle = subtitleText,
-                            onQuickSaveClick = onAddLinkClick,
-                            showAssistant = showAssistantButton,
-                            onAssistantClick = onAssistantClick,
-                            unreadNotificationsCount = uiState.unreadNotificationCount,
-                            onNotificationsClick = onNotificationHistoryClick,
-                            onSettingsClick = onSettingsClick
-                        )
-
-                        // Unified Unread | All | Archive Scope Switcher
-                        val scopeOptions = remember(uiState.unreadInboxCount, uiState.archivedLinksCount) {
-                            InboxTabScope.entries.map { scope ->
-                                val label = when (scope) {
-                                    InboxTabScope.UNREAD -> if (uiState.unreadInboxCount > 0) "Unread (${uiState.unreadInboxCount})" else "Unread"
-                                    InboxTabScope.ALL -> "All"
-                                    InboxTabScope.ARCHIVE -> if (uiState.archivedLinksCount > 0) "Archive (${uiState.archivedLinksCount})" else "Archive"
-                                }
-                                label
-                            }
-                        }
-                        com.laterbox.app.ui.components.LaterboxSegmentedControl(
-                            options = scopeOptions,
-                            selectedIndex = InboxTabScope.entries.indexOf(uiState.activeTabScope).coerceAtLeast(0),
-                            onOptionSelected = { index ->
-                                InboxTabScope.entries.getOrNull(index)?.let(onSelectTabScope)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = spacing.base, vertical = spacing.xxs)
-                                .testTag("inbox_scope_segmented_control")
-                        )
-
-                        // Search Row: [Search Field (weight 1f)] [Date Filter Button] [View Toggle Button]
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = spacing.base, vertical = spacing.xs),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Search Input Field
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(LaterboxShapeTokens.InputField)
-                                    .background(colors.surfacePrimary)
-                                    .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
-                                    .padding(horizontal = spacing.md),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = LaterboxIcons.Search),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = colors.textSecondary
-                                    )
-                                    Spacer(modifier = Modifier.width(spacing.sm))
-
-                                    val inboxSearchController = com.laterbox.app.ui.components.rememberSyncedTextFieldController(uiState.searchQuery)
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        if (inboxSearchController.text.isEmpty()) {
-                                            Text(
-                                                text = "Search links, titles, notes...",
-                                                style = typography.bodySecondary,
-                                                color = colors.textSecondary.copy(alpha = 0.7f)
-                                            )
-                                        }
-                                        BasicTextField(
-                                            value = inboxSearchController.text,
-                                            onValueChange = { next ->
-                                                inboxSearchController.onLocalTextChange(next, onSearchQueryChange)
-                                            },
-                                            singleLine = true,
-                                            textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
-                                            cursorBrush = SolidColor(colors.accentPrimary),
-                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                            keyboardActions = KeyboardActions(onSearch = {
-                                                keyboardController?.hide()
-                                                onSearchSubmit(inboxSearchController.text)
-                                            }),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-
-                                    if (inboxSearchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(LaterboxShapeTokens.IconButton)
-                                                .clickable(
-                                                    role = Role.Button,
-                                                    onClickLabel = "Clear search",
-                                                    onClick = { inboxSearchController.clearLocal(onClearSearch) }
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(id = LaterboxIcons.Close),
-                                                contentDescription = "Clear search",
-                                                modifier = Modifier.size(16.dp),
-                                                tint = colors.textSecondary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(spacing.xs))
-
-                            // Date Filter Toggle Button
-                            LaterboxIconButton(
-                                iconRes = LaterboxIcons.Filter,
-                                contentDescription = "Filter by date",
-                                selected = uiState.activeDateRangeFilter != DateRangeFilter.ALL,
-                                onClick = { showDateFilterRow = !showDateFilterRow }
-                            )
-
-                            Spacer(modifier = Modifier.width(spacing.xs))
-
-                            // View Mode Toggle button (Hero -> Compact -> Editorial) right beside search
-                            val viewToggleDesc = when (uiState.viewMode) {
-                                InboxViewMode.HERO -> "Hero view (tap for compact)"
-                                InboxViewMode.COMPACT -> "Compact view (tap for editorial)"
-                                InboxViewMode.EDITORIAL -> "Editorial view (tap for hero)"
-                            }
-                            LaterboxIconButton(
-                                iconRes = if (uiState.viewMode == InboxViewMode.COMPACT) LaterboxIcons.ViewCard else LaterboxIcons.ViewList,
-                                contentDescription = viewToggleDesc,
-                                selected = uiState.viewMode != InboxViewMode.HERO,
-                                onClick = {
-                                    pendingViewModeAnchor =
-                                        listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-                                    onToggleViewMode()
-                                }
-                            )
-                        }
-
-                        // Expandable Date Filter Chips Row
-                        AnimatedVisibility(
-                            visible = showDateFilterRow || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = spacing.base, vertical = spacing.xxs),
-                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                            ) {
-                                DateRangeFilter.entries.forEach { filter ->
-                                    FilterChip(
-                                        text = filter.label,
-                                        isSelected = uiState.activeDateRangeFilter == filter,
-                                        onClick = { onFilterDateRange(filter) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Sticky Content Type & Triage Filter Chips Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.backgroundPrimary)
-                    .padding(horizontal = spacing.base, vertical = spacing.xs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(spacing.xs),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        text = "All",
-                        isSelected = uiState.activeFilterType == null && uiState.activeQuickFilter == InboxQuickFilter.ALL,
-                        onClick = {
-                            onFilterContentType(null)
-                            if (uiState.activeQuickFilter != InboxQuickFilter.ALL) {
-                                onFilterQuickFilter(InboxQuickFilter.ALL)
-                            }
-                        }
-                    )
-                    if (uiState.activeTabScope == InboxTabScope.ALL) {
-                        FilterChip(
-                            text = InboxQuickFilter.UNREAD.label,
-                            isSelected = uiState.activeQuickFilter == InboxQuickFilter.UNREAD,
-                            onClick = { onFilterQuickFilter(InboxQuickFilter.UNREAD) }
-                        )
-                    }
-                    FilterChip(
-                        text = InboxQuickFilter.MEDIA_READY.label,
-                        isSelected = uiState.activeQuickFilter == InboxQuickFilter.MEDIA_READY,
-                        onClick = { onFilterQuickFilter(InboxQuickFilter.MEDIA_READY) }
-                    )
-                    FilterChip(
-                        text = InboxQuickFilter.SCHEDULED.label,
-                        isSelected = uiState.activeQuickFilter == InboxQuickFilter.SCHEDULED,
-                        onClick = { onFilterQuickFilter(InboxQuickFilter.SCHEDULED) }
-                    )
-                    FilterChip(
-                        text = "Articles",
-                        isSelected = uiState.activeFilterType == ContentType.ARTICLE,
-                        onClick = { onFilterContentType(ContentType.ARTICLE) }
-                    )
-                    FilterChip(
-                        text = "Videos",
-                        isSelected = uiState.activeFilterType == ContentType.VIDEO,
-                        onClick = { onFilterContentType(ContentType.VIDEO) }
-                    )
-                    FilterChip(
-                        text = "Discussions",
-                        isSelected = uiState.activeFilterType == ContentType.DISCUSSION,
-                        onClick = { onFilterContentType(ContentType.DISCUSSION) }
-                    )
-                    FilterChip(
-                        text = "Products",
-                        isSelected = uiState.activeFilterType == ContentType.PRODUCT,
-                        onClick = { onFilterContentType(ContentType.PRODUCT) }
-                    )
-                    FilterChip(
-                        text = "Websites",
-                        isSelected = uiState.activeFilterType == ContentType.WEBSITE,
-                        onClick = { onFilterContentType(ContentType.WEBSITE) }
-                    )
-                    if (uiState.activeTabScope != InboxTabScope.ARCHIVE && uiState.readInboxCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(LaterboxShapeTokens.Chip)
-                                .background(colors.accentContainer.copy(alpha = 0.7f))
-                                .border(spacing.hairline, colors.accentPrimary.copy(alpha = 0.35f), LaterboxShapeTokens.Chip)
-                                .clickable(role = Role.Button, onClick = onArchiveAllRead)
-                                .padding(horizontal = spacing.md)
-                                .testTag("inbox_archive_read_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Archive read (${uiState.readInboxCount})",
-                                style = typography.uiMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                                color = colors.accentPrimary
-                            )
-                        }
-                    }
-                }
-
-                if (isScrolled && !uiState.isSelectionMode) {
-                    Spacer(modifier = Modifier.width(spacing.xs))
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Search,
-                        contentDescription = "Search",
-                        onClick = {
-                            scrollJob?.cancel()
-                            scrollJob = coroutineScope.launch {
-                                headerOffsetPx = 0f
-                                listState.animateScrollToItem(0)
-                            }
-                        }
-                    )
-                    Spacer(modifier = Modifier.width(spacing.xs))
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Settings,
-                        contentDescription = "Settings",
-                        onClick = onSettingsClick
-                    )
-                }
-            }
-
-            val bottomChromePadding = LaterboxTheme.bottomChromePadding
-
-            // Main Content Area with Pull-to-Refresh
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .laterboxBackdropSource(topBarHazeState)
+        ) {
+            // Main Content Area with Pull-to-Refresh (scrolls full-bleed beneath floating frosted chrome)
             PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,
                 onRefresh = onRefresh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                modifier = Modifier.fillMaxSize()
             ) {
                 when {
                     uiState.isLoading -> {
                         InboxSkeletonList(
                             isHero = uiState.viewMode == InboxViewMode.HERO,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topChromeHeightDp)
                         )
                     }
 
@@ -689,7 +693,7 @@ fun InboxScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(bottom = bottomChromePadding),
+                                .padding(top = topChromeHeightDp, bottom = bottomChromePadding),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -740,7 +744,7 @@ fun InboxScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(bottom = bottomChromePadding),
+                                .padding(top = topChromeHeightDp, bottom = bottomChromePadding),
                             verticalArrangement = Arrangement.Center
                         ) {
                             EmptyStateView(
@@ -790,7 +794,7 @@ fun InboxScreen(
                             contentPadding = PaddingValues(
                                 start = spacing.base,
                                 end = spacing.base,
-                                top = 0.dp,
+                                top = topChromeHeightDp + spacing.xs,
                                 bottom = listBottomClearance
                             )
                         ) {
@@ -952,6 +956,33 @@ fun InboxScreen(
                     }
                 }
             }
+        }
+
+        // Floating Frosted Top Chrome (samples backdrop source directly behind it)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .laterboxFrostedChrome(
+                    hazeState = topBarHazeState,
+                    baseColor = colors.surfacePrimary,
+                    isDark = colors.isDark
+                )
+                .then(
+                    LaterboxHazeHelper.measureHeight { measured ->
+                        if (headerOffsetPx == 0f || topChromeExpandedHeightPx == 0) {
+                            topChromeExpandedHeightPx = measured
+                        }
+                    }
+                )
+        ) {
+            inboxTopChromeContent()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(colors.borderSubtle.copy(alpha = 0.55f))
+            )
         }
 
         // Jump to Top (positioned cleanly above bottom chrome bar, hidden while keyboard is open)
