@@ -264,7 +264,80 @@ class DownloadsScreenTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("asset_playback_progress_video_prog_1", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("02:05 / 10:00", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("asset_thumbnail_progress_video_prog_1", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("02:05", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun downloadsScreen_usesSingleContextualHeaderSearch_andDownloadedHeadingRow() {
+        val sampleAsset = MediaAsset(
+            id = "dl_movie_1",
+            savedLinkId = null,
+            sourcePlatform = "MovieBox",
+            originalSourceUrl = "https://example.com/movie.mp4",
+            title = "Arrival",
+            mimeType = "video/mp4",
+            mediaType = MediaType.VIDEO,
+            localPath = "arrival.mp4",
+            exportedUri = null,
+            fileSize = 512L * 1024L * 1024L,
+            durationMs = 6_000_000L,
+            width = 1920,
+            height = 1080,
+            qualityLabel = "1080p",
+            checksum = "chk_1",
+            createdAt = 1_000L
+        )
+        var capturedQuery = ""
+
+        composeTestRule.setContent {
+            LaterboxTheme {
+                DownloadsScreenContent(
+                    uiState = DownloadsUiState(
+                        assets = listOf(sampleAsset),
+                        totalStorageBytes = sampleAsset.fileSize,
+                        libraryEntries = listOf(DownloadLibraryEntry.SingleAsset(sampleAsset))
+                    ),
+                    onSettingsClick = {},
+                    onOpenLinkDetail = {},
+                    onMenuClick = null,
+                    onSearchQueryChange = { capturedQuery = it },
+                    onCategorySelected = {},
+                    onTabSelected = {},
+                    onToggleAssetSelection = {},
+                    onSelectAllAssets = {},
+                    onClearSelection = {},
+                    onDeleteSelectedAssets = {},
+                    onExportSelectedAssets = {},
+                    onOpenAsset = {},
+                    onExportAsset = {},
+                    onDeleteAsset = {},
+                    onToggleTaskSelection = {},
+                    onSelectAllTasks = {},
+                    onClearTaskSelection = {},
+                    onCancelSelectedTasks = {},
+                    onRetrySelectedTasks = {},
+                    onDismissSelectedTasks = {},
+                    onOverrideCellular = {},
+                    onPauseTask = {},
+                    onResumeTask = {},
+                    onCancelTask = {},
+                    onRetryTask = {},
+                    onDismissTask = {},
+                    showHeader = true
+                )
+            }
+        }
+
+        // Renamed heading "Downloaded" + Storage button in one top row, no "Completed Library"
+        composeTestRule.onNodeWithTag("downloads_downloaded_heading").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("downloads_summary_metadata").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("downloads_storage_button").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Completed Library").assertDoesNotExist()
+
+        // Single header search button expands the Downloads search input
+        composeTestRule.onNodeWithTag("downloads_header_search_button").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("downloads_expandable_search_bar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("downloads_search_input").assertIsDisplayed()
     }
 }

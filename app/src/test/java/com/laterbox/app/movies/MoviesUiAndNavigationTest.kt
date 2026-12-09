@@ -2361,10 +2361,9 @@ class MoviesUiAndNavigationTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("asset_subtitle_status_asset_sub_ui", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("1/2 subtitles (1 failed)", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("retry_subtitles_asset_sub_ui").performClick()
-        assertEquals("asset_sub_ui", retriedAssetId)
+        // Subtitle failure badges and retry chips were relocated from download cards into the player subtitle popover.
+        composeTestRule.onNodeWithTag("asset_subtitle_status_asset_sub_ui", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("retry_subtitles_asset_sub_ui", useUnmergedTree = true).assertDoesNotExist()
 
         // Open LocalVideoPlayerScreen with offline subtitle tracks -> subtitles sheet exposes offline tracks via unified More menu
         composeTestRule.runOnIdle { showLocalPlayer = true }

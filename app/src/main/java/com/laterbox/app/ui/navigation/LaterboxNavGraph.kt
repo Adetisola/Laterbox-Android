@@ -1400,6 +1400,7 @@ fun LaterboxApp(
                             val downloadsTopBarHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
                             val downloadsDensity = LocalDensity.current
                             var downloadsTopBarHeightPx by remember { mutableIntStateOf(0) }
+                            var isDownloadsSearchExpanded by rememberSaveable { mutableStateOf(false) }
                             val downloadsTopBarHeightDp = if (downloadsTopBarHeightPx > 0) {
                                 with(downloadsDensity) { downloadsTopBarHeightPx.toDp() }
                             } else {
@@ -1469,7 +1470,9 @@ fun LaterboxApp(
                                         listState = downloadsListState,
                                         scrollToTopSignal = scrollToTopByRoute[LaterboxDestination.Downloads.route] ?: kotlinx.coroutines.flow.emptyFlow(),
                                         showHeader = false,
-                                        topChromePadding = downloadsTopBarHeightDp
+                                        topChromePadding = downloadsTopBarHeightDp,
+                                        isSearchExpanded = isDownloadsSearchExpanded,
+                                        onSearchExpandedChange = { isDownloadsSearchExpanded = it }
                                     )
                                 }
                                 com.laterbox.app.ui.components.LaterboxBrandedTopBar(
@@ -1481,13 +1484,18 @@ fun LaterboxApp(
                                     actions = {
                                         com.laterbox.app.ui.components.LaterboxIconButton(
                                             iconRes = LaterboxIcons.Search,
-                                            contentDescription = "Search movies and TV",
+                                            contentDescription = if (isDownloadsSearchExpanded) {
+                                                "Close downloads search"
+                                            } else {
+                                                "Search downloads"
+                                            },
+                                            tint = if (isDownloadsSearchExpanded) colors.accentPrimary else colors.textPrimary,
                                             onClick = {
-                                                navController.navigate(
-                                                    LaterboxDestination.MoviesCatalogue.createRoute(
-                                                        focusSearch = true
-                                                    )
-                                                )
+                                                val next = !isDownloadsSearchExpanded
+                                                isDownloadsSearchExpanded = next
+                                                if (!next) {
+                                                    downloadsViewModel.onSearchQueryChange("")
+                                                }
                                             },
                                             modifier = Modifier.testTag("downloads_search_button")
                                         )

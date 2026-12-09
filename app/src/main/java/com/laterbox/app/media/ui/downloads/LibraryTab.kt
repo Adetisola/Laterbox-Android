@@ -155,6 +155,54 @@ fun LibraryAssetCard(
                         modifier = Modifier.size(28.dp)
                     )
                 }
+
+                // Overlay playback timestamp & progress bar at the bottom edge of the thumbnail
+                if (asset.mediaType == MediaType.VIDEO &&
+                    playbackProgress != null &&
+                    playbackProgress.durationMs > 0L &&
+                    playbackProgress.positionMs > 0L
+                ) {
+                    val fraction = (playbackProgress.positionMs.toFloat() / playbackProgress.durationMs.toFloat())
+                        .coerceIn(0f, 1f)
+                    val label = if (fraction >= 0.95f) {
+                        "Watched"
+                    } else {
+                        formatPlaybackDuration(playbackProgress.positionMs)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                                )
+                            )
+                            .testTag("asset_thumbnail_progress_${asset.id}")
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = label,
+                                style = typography.caption.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.5.dp),
+                                color = colors.accentPrimary,
+                                trackColor = Color.White.copy(alpha = 0.28f)
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.width(spacing.md))
@@ -179,16 +227,23 @@ fun LibraryAssetCard(
                 }
                 Spacer(modifier = Modifier.height(spacing.xxs))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val fileExt = asset.mimeType.substringAfterLast('/', asset.mediaType.name)
+                        .uppercase(java.util.Locale.US)
+                    val resLabel = asset.versionTag?.takeIf { it.isNotBlank() }
+                        ?: asset.qualityLabel?.takeIf { it.isNotBlank() }
+                        ?: asset.height?.takeIf { it > 0 }?.let { "${it}p" }
                     val metaLine = buildString {
-                        append("${asset.mediaType.name} · ${formatBytes(asset.fileSize)}")
-                        if (!asset.versionTag.isNullOrBlank()) {
-                            append(" · ${asset.versionTag}")
+                        append("$fileExt · ${formatBytes(asset.fileSize)}")
+                        if (!resLabel.isNullOrBlank()) {
+                            append(" · $resLabel")
                         }
                     }
                     Text(
                         text = metaLine,
                         style = typography.bodySmall,
-                        color = colors.textSecondary
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (isNew) {
                         Spacer(modifier = Modifier.width(spacing.xs))
@@ -204,70 +259,6 @@ fun LibraryAssetCard(
                             text = "Missing",
                             variant = LaterboxBadgeVariant.DANGER
                         )
-                    }
-                }
-                if (asset.mediaType == MediaType.VIDEO &&
-                    playbackProgress != null &&
-                    playbackProgress.durationMs > 0L &&
-                    playbackProgress.positionMs > 0L
-                ) {
-                    val fraction = (playbackProgress.positionMs.toFloat() / playbackProgress.durationMs.toFloat())
-                        .coerceIn(0f, 1f)
-                    val label = if (fraction >= 0.95f) {
-                        "Watched"
-                    } else {
-                        "${formatPlaybackDuration(playbackProgress.positionMs)} / ${formatPlaybackDuration(playbackProgress.durationMs)}"
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("asset_playback_progress_${asset.id}")
-                    ) {
-                        Text(
-                            text = label,
-                            style = typography.metaText,
-                            color = colors.accentPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(LaterboxTheme.shapes.Badge),
-                            color = colors.accentPrimary,
-                            trackColor = colors.surfaceSecondary
-                        )
-                    }
-                }
-                if (subtitleSummary != null && subtitleSummary.totalCount > 0 && subtitleSummary.hasFailures) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        LaterboxBadge(
-                            text = subtitleSummary.formatBadgeText(),
-                            variant = LaterboxBadgeVariant.WARNING,
-                            modifier = Modifier.testTag("asset_subtitle_status_${asset.id}")
-                        )
-                        if (onRetrySubtitles != null) {
-                            Surface(
-                                onClick = { if (!isRetryingSubtitles) onRetrySubtitles() },
-                                shape = LaterboxTheme.shapes.Badge,
-                                color = colors.accentContainer,
-                                modifier = Modifier.testTag("retry_subtitles_${asset.id}")
-                            ) {
-                                Text(
-                                    text = if (isRetryingSubtitles) "Retrying..." else "Retry subs",
-                                    style = typography.bodySmall,
-                                    color = colors.accentPrimary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }

@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -178,6 +180,13 @@ fun WatchContainerScreen(
     val density = androidx.compose.ui.platform.LocalDensity.current
     var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
+    var isDownloadsSearchExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(selectedSegment) {
+        if (selectedSegment != WatchTabSegment.DOWNLOADS) {
+            isDownloadsSearchExpanded = false
+        }
+    }
 
     Box(
         modifier = modifier
@@ -271,7 +280,10 @@ fun WatchContainerScreen(
                         onSubtitleStyleChange = onSubtitleStyleChange,
                         listState = downloadsListState,
                         scrollToTopSignal = downloadsScrollToTopSignal,
-                        showHeader = false
+                        showHeader = false,
+                        topChromePadding = topBarHeightDp,
+                        isSearchExpanded = isDownloadsSearchExpanded,
+                        onSearchExpandedChange = { isDownloadsSearchExpanded = it }
                     )
                 }
                 WatchTabSegment.WATCHLIST -> {
@@ -311,16 +323,34 @@ fun WatchContainerScreen(
             actions = {
                 LaterboxIconButton(
                     iconRes = LaterboxIcons.Search,
-                    contentDescription = "Search movies and TV",
+                    contentDescription = when (selectedSegment) {
+                        WatchTabSegment.DOWNLOADS -> "Search downloads"
+                        WatchTabSegment.WATCHLIST -> "Search watchlist"
+                        WatchTabSegment.DISCOVER -> "Search movies and TV"
+                    },
+                    selected = selectedSegment == WatchTabSegment.DOWNLOADS && isDownloadsSearchExpanded,
                     onClick = {
-                        if (onOpenSearch != null) {
-                            onOpenSearch()
-                        } else {
-                            val genreArg = moviesUiState.selectedGenre.takeUnless { it == "All" }
-                            onOpenCatalogue(moviesUiState.selectedKind, genreArg)
+                        when (selectedSegment) {
+                            WatchTabSegment.DOWNLOADS -> {
+                                isDownloadsSearchExpanded = !isDownloadsSearchExpanded
+                            }
+                            WatchTabSegment.DISCOVER, WatchTabSegment.WATCHLIST -> {
+                                if (onOpenSearch != null) {
+                                    onOpenSearch()
+                                } else {
+                                    val genreArg = moviesUiState.selectedGenre.takeUnless { it == "All" }
+                                    onOpenCatalogue(moviesUiState.selectedKind, genreArg)
+                                }
+                            }
                         }
                     },
-                    modifier = Modifier.testTag("movies_search_button")
+                    modifier = Modifier.testTag(
+                        if (selectedSegment == WatchTabSegment.DOWNLOADS) {
+                            "downloads_header_search_button"
+                        } else {
+                            "movies_search_button"
+                        }
+                    )
                 )
                 LaterboxIconButton(
                     iconRes = LaterboxIcons.Bell,

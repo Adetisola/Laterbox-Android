@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -97,7 +98,9 @@ fun DownloadsScreen(
     listState: LazyListState = rememberLazyListState(),
     scrollToTopSignal: Flow<Unit> = emptyFlow(),
     showHeader: Boolean = true,
-    topChromePadding: androidx.compose.ui.unit.Dp = 0.dp
+    topChromePadding: androidx.compose.ui.unit.Dp = 0.dp,
+    isSearchExpanded: Boolean? = null,
+    onSearchExpandedChange: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -111,6 +114,8 @@ fun DownloadsScreen(
         onMenuClick = onMenuClick,
         showHeader = showHeader,
         topChromePadding = topChromePadding,
+        isSearchExpanded = isSearchExpanded,
+        onSearchExpandedChange = onSearchExpandedChange,
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onCategorySelected = viewModel::onCategorySelected,
         onTabSelected = viewModel::onTabSelected,
@@ -273,6 +278,8 @@ internal fun DownloadsScreenContent(
     scrollToTopSignal: Flow<Unit> = emptyFlow(),
     showHeader: Boolean = true,
     topChromePadding: androidx.compose.ui.unit.Dp = 0.dp,
+    isSearchExpanded: Boolean? = null,
+    onSearchExpandedChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -280,6 +287,8 @@ internal fun DownloadsScreenContent(
     val spacing = LaterboxTheme.spacing
     val bottomChromePadding = maxOf(24.dp, LaterboxTheme.bottomChromePadding + 16.dp)
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val searchFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
 
     LaunchedEffect(scrollToTopSignal, listState) {
         scrollToTopSignal.collect {
@@ -287,7 +296,24 @@ internal fun DownloadsScreenContent(
         }
     }
 
-    var isSearchVisible by remember { mutableStateOf(false) }
+    var localSearchVisible by remember { mutableStateOf(false) }
+    val isSearchVisible = isSearchExpanded ?: localSearchVisible
+    val setSearchVisible: (Boolean) -> Unit = { visible ->
+        if (onSearchExpandedChange != null) {
+            onSearchExpandedChange(visible)
+        } else {
+            localSearchVisible = visible
+        }
+    }
+    LaunchedEffect(isSearchVisible) {
+        if (isSearchVisible) {
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        } else {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
     var showStorageSheet by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var pendingDeleteAsset by remember { mutableStateOf<MediaAsset?>(null) }
@@ -435,66 +461,60 @@ internal fun DownloadsScreenContent(
     }
 
     val summaryActionsRow: @Composable () -> Unit = {
-        if (showHeader) {
-            Text(
-                text = "Downloads · $summaryLine",
-                style = typography.metaText,
-                color = colors.textSecondary,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-        } else {
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = spacing.xs),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = spacing.xs),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .weight(1f)
+                    .padding(end = spacing.sm)
             ) {
+                Text(
+                    text = "Downloaded",
+                    style = typography.titleSmall.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("downloads_downloaded_heading")
+                )
                 Text(
                     text = summaryLine,
                     style = typography.metaText,
                     color = colors.textSecondary,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("downloads_summary_metadata")
                 )
+            }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = colors.surfacePrimary,
+                border = BorderStroke(spacing.hairline, colors.borderSubtle),
+                modifier = Modifier
+                    .heightIn(min = spacing.minTouchTarget)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { showStorageSheet = true }
+                    .testTag("downloads_storage_button")
+            ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = colors.surfacePrimary,
-                        border = BorderStroke(spacing.hairline, colors.borderSubtle),
-                        modifier = Modifier
-                            .heightIn(min = spacing.minTouchTarget)
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { showStorageSheet = true }
-                            .testTag("downloads_storage_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(LaterboxIcons.Folder),
-                                contentDescription = "Open storage usage",
-                                tint = colors.accentPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Storage",
-                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textPrimary
-                            )
-                        }
-                    }
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Search,
-                        contentDescription = "Search downloads",
-                        selected = isSearchVisible,
-                        onClick = { isSearchVisible = !isSearchVisible }
+                    Icon(
+                        painter = painterResource(LaterboxIcons.Folder),
+                        contentDescription = "Open storage usage",
+                        tint = colors.accentPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Storage",
+                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
                     )
                 }
             }
@@ -524,16 +544,33 @@ internal fun DownloadsScreenContent(
                 Spacer(modifier = Modifier.height(effectiveTopChromePadding))
             }
 
-            // Expandable Search Bar
+            // Expandable Search Bar (controlled exclusively by the shared branded top header search action)
             AnimatedVisibility(
                 visible = isSearchVisible,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
+                var searchFieldValue by remember {
+                    mutableStateOf(
+                        androidx.compose.ui.text.input.TextFieldValue(
+                            text = uiState.searchQuery,
+                            selection = androidx.compose.ui.text.TextRange(uiState.searchQuery.length)
+                        )
+                    )
+                }
+                LaunchedEffect(uiState.searchQuery, isSearchVisible) {
+                    if (searchFieldValue.text != uiState.searchQuery || isSearchVisible) {
+                        searchFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+                            text = uiState.searchQuery,
+                            selection = androidx.compose.ui.text.TextRange(uiState.searchQuery.length)
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = spacing.base, vertical = spacing.xs),
+                        .padding(horizontal = spacing.base, vertical = spacing.xs)
+                        .testTag("downloads_expandable_search_bar"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -558,48 +595,59 @@ internal fun DownloadsScreenContent(
                             )
                             Spacer(modifier = Modifier.width(spacing.sm))
 
-                            val downloadsSearchController = com.laterbox.app.ui.components.rememberSyncedTextFieldController(uiState.searchQuery)
                             Box(modifier = Modifier.weight(1f)) {
-                                if (downloadsSearchController.text.isEmpty()) {
+                                if (searchFieldValue.text.isEmpty()) {
                                     Text(
-                                        text = "Search title, format, platform...",
+                                        text = "Search downloads...",
                                         style = typography.bodySecondary,
                                         color = colors.textSecondary.copy(alpha = 0.7f)
                                     )
                                 }
                                 BasicTextField(
-                                    value = downloadsSearchController.text,
+                                    value = searchFieldValue,
                                     onValueChange = { next ->
-                                        downloadsSearchController.onLocalTextChange(next, onSearchQueryChange)
+                                        searchFieldValue = next
+                                        if (next.text != uiState.searchQuery) {
+                                            onSearchQueryChange(next.text)
+                                        }
                                     },
                                     singleLine = true,
                                     textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
                                     cursorBrush = SolidColor(colors.accentPrimary),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                     keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(searchFocusRequester)
+                                        .testTag("downloads_search_input")
                                 )
                             }
 
-                            if (downloadsSearchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(LaterboxShapeTokens.IconButton)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = "Clear search",
-                                            onClick = { downloadsSearchController.clearLocal { onSearchQueryChange("") } }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = LaterboxIcons.Close),
-                                        contentDescription = "Clear search",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = colors.textSecondary
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(LaterboxShapeTokens.IconButton)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = if (searchFieldValue.text.isNotEmpty()) "Clear search" else "Close search",
+                                        onClick = {
+                                            if (searchFieldValue.text.isNotEmpty()) {
+                                                searchFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
+                                                onSearchQueryChange("")
+                                            } else {
+                                                setSearchVisible(false)
+                                            }
+                                        }
                                     )
-                                }
+                                    .testTag("downloads_search_clear_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = LaterboxIcons.Close),
+                                    contentDescription = if (searchFieldValue.text.isNotEmpty()) "Clear search" else "Close search",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.textSecondary
+                                )
                             }
                         }
                     }
@@ -832,46 +880,26 @@ internal fun DownloadsScreenContent(
                         }
                     }
 
-                    // 3. Sticky Library Category Filters
+                    // 3. Sticky Library Category Filters (single horizontal quick-filter strip)
                     stickyHeader(key = "library_filter_chips", contentType = "filter_chips") {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             color = colors.backgroundPrimary
                         ) {
-                            Column {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = spacing.xs),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Completed Library",
-                                        style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.textPrimary
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(vertical = spacing.xs),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                            ) {
+                                DownloadsFilterCategory.entries.forEach { category ->
+                                    LaterboxFilterChip(
+                                        text = category.label,
+                                        isSelected = uiState.selectedCategory == category,
+                                        onClick = { onCategorySelected(category) },
+                                        modifier = Modifier.testTag("downloads_filter_${category.name.lowercase()}")
                                     )
-                                    Text(
-                                        text = "${uiState.assets.size} items",
-                                        style = typography.metaText,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(vertical = spacing.xs),
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                                ) {
-                                    DownloadsFilterCategory.entries.forEach { category ->
-                                        LaterboxFilterChip(
-                                            text = category.label,
-                                            isSelected = uiState.selectedCategory == category,
-                                            onClick = { onCategorySelected(category) },
-                                            modifier = Modifier.testTag("downloads_filter_${category.name.lowercase()}")
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -996,39 +1024,12 @@ internal fun DownloadsScreenContent(
                         com.laterbox.app.ui.components.LaterboxHazeHelper.measureHeight { standaloneTopBarHeightPx = it }
                     )
             ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = colors.surfacePrimary,
-                    border = BorderStroke(spacing.hairline, colors.borderSubtle),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { showStorageSheet = true }
-                        .testTag("downloads_storage_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(LaterboxIcons.Folder),
-                            contentDescription = "Open storage usage",
-                            tint = colors.accentPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Storage",
-                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary
-                        )
-                    }
-                }
-
                 LaterboxIconButton(
                     iconRes = LaterboxIcons.Search,
                     contentDescription = "Search downloads",
                     selected = isSearchVisible,
-                    onClick = { isSearchVisible = !isSearchVisible }
+                    onClick = { setSearchVisible(!isSearchVisible) },
+                    modifier = Modifier.testTag("downloads_header_search_button")
                 )
                 LaterboxIconButton(
                     iconRes = LaterboxIcons.Settings,

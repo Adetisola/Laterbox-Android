@@ -276,9 +276,9 @@ class Phase2To8AcceptanceTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("asset_subtitle_status_asset_sub_fail", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("retry_subtitles_asset_sub_fail", useUnmergedTree = true).performClick()
-        assertTrue(retried)
+        // Failed subtitle badges and retry chips now live in the player subtitle popover, not on download cards.
+        composeRule.onNodeWithTag("asset_subtitle_status_asset_sub_fail", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("retry_subtitles_asset_sub_fail", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
