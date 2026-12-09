@@ -122,16 +122,10 @@ class UserUnderstandingEngine(
     ): Double {
         if (isExcluded(item, layer)) return 0.0
 
-        val attributeTokens = buildSet {
-            addAll(profile.base.normalizedGenres)
-            addAll(profile.base.subgenres)
-            addAll(profile.base.themes)
-            addAll(profile.base.tones)
-            profile.base.regionCluster?.let { add(it.lowercase(Locale.US)) }
-        }
-
-        val longTermScore = matchWeights(attributeTokens, layer.longTermFacetWeights)
-        val recentScore = matchWeights(attributeTokens, layer.recentBehavioralWeights)
+        val base = profile.base
+        val regionLower = base.regionCluster?.lowercase(Locale.US)
+        val longTermScore = matchProfileWeights(base, regionLower, layer.longTermFacetWeights)
+        val recentScore = matchProfileWeights(base, regionLower, layer.recentBehavioralWeights)
         val explicitBoost = if (item.stableMediaKey in layer.explicitLikedMediaKeys || item.compositeId in layer.explicitLikedMediaKeys) 0.25 else 0.0
 
         return (longTermScore * 0.55 + recentScore * 0.45 + explicitBoost).coerceIn(0.0, 1.0)
@@ -152,11 +146,20 @@ class UserUnderstandingEngine(
         if (isExcluded(item, layer)) return 1.0
         var penalty = 0.0
 
-        // Penalize genre/theme patterns associated with explicit dislikes
-        val tokens = profile.base.normalizedGenres + profile.base.themes
-        if (tokens.isNotEmpty() && layer.negativeAttributeNudges.isNotEmpty()) {
-            val negMatch = tokens.mapNotNull { layer.negativeAttributeNudges[it] }.maxOrNull() ?: 0.0
-            val posMatch = tokens.mapNotNull { layer.longTermFacetWeights[it] }.maxOrNull() ?: 0.0
+        // Penalize genre/theme patterns associated with explicit dislikes (zero intermediate allocations)
+        val negNudges = layer.negativeAttributeNudges
+        if (negNudges.isNotEmpty()) {
+            val longTerm = layer.longTermFacetWeights
+            var negMatch = 0.0
+            var posMatch = 0.0
+            for (g in profile.base.normalizedGenres) {
+                negNudges[g]?.let { if (it > negMatch) negMatch = it }
+                longTerm[g]?.let { if (it > posMatch) posMatch = it }
+            }
+            for (t in profile.base.themes) {
+                negNudges[t]?.let { if (it > negMatch) negMatch = it }
+                longTerm[t]?.let { if (it > posMatch) posMatch = it }
+            }
             // Explicit negative outweighs weak inferred preference
             if (negMatch > posMatch * 0.8) {
                 penalty += min(0.75, negMatch)
@@ -185,10 +188,93 @@ class UserUnderstandingEngine(
         return raw.takeIf { it.isNotBlank() }
     }
 
-    private fun matchWeights(tokens: Set<String>, weights: Map<String, Double>): Double {
-        if (tokens.isEmpty() || weights.isEmpty()) return 0.0
-        val maxPossible = weights.values.sortedDescending().take(3).sum().coerceAtLeast(0.5)
-        val matched = tokens.sumOf { weights[it] ?: 0.0 }
+    private fun matchProfileWeights(
+        base: com.laterbox.app.movies.domain.engine.MediaContentProfile,
+        regionLower: String?,
+        weights: Map<String, Double>
+    ): Double {
+        if (weights.isEmpty()) return 0.0
+        val maxPossible = top3WeightSum(weights).coerceAtLeast(0.5)
+        var matched = 0.0
+        // Deduplicate across the 5 small disjoint/nearly-disjoint sets only when a token hits weights
+        var hitCount = 0
+        var seen: HashSet<String>? = null
+        fun accumulate(set: Set<String>) {
+            for (token in set) {
+                val w = weights[token] ?: continue
+                if (hitCount == 0) {
+                    matched += w
+                    hitCount = 1
+                } else {
+                    if (seen == null) {
+                        seen = HashSet(8)
+                    }
+                    if (seen!!.add(token)) {
+                        matched += w
+                    }
+                }
+            }
+        }
+        // Fast path: accumulate normalizedGenres, subgenres, themes, tones, region without allocating a merged Set
+        if (seen == null) {
+            // Track first hit token cleanly to prevent double-counting if token appears in two sets
+            var firstToken: String? = null
+            fun accumulateFast(set: Set<String>) {
+                for (token in set) {
+                    val w = weights[token] ?: continue
+                    if (firstToken == null) {
+                        firstToken = token
+                        matched += w
+                    } else if (seen == null) {
+                        if (token != firstToken) {
+                            seen = HashSet<String>(8).apply {
+                                add(firstToken!!)
+                                add(token)
+                            }
+                            matched += w
+                        }
+                    } else if (seen!!.add(token)) {
+                        matched += w
+                    }
+                }
+            }
+            accumulateFast(base.normalizedGenres)
+            accumulateFast(base.subgenres)
+            accumulateFast(base.themes)
+            accumulateFast(base.tones)
+            if (regionLower != null) {
+                val w = weights[regionLower]
+                if (w != null && regionLower != firstToken && (seen == null || seen!!.add(regionLower))) {
+                    matched += w
+                }
+            }
+        }
         return (matched / maxPossible).coerceIn(0.0, 1.0)
+    }
+
+    private fun top3WeightSum(weights: Map<String, Double>): Double {
+        var top1 = Double.NEGATIVE_INFINITY
+        var top2 = Double.NEGATIVE_INFINITY
+        var top3 = Double.NEGATIVE_INFINITY
+        var count = 0
+        for (v in weights.values) {
+            count++
+            if (v >= top1) {
+                top3 = top2
+                top2 = top1
+                top1 = v
+            } else if (v >= top2) {
+                top3 = top2
+                top2 = v
+            } else if (v > top3) {
+                top3 = v
+            }
+        }
+        return when {
+            count >= 3 -> top1 + top2 + top3
+            count == 2 -> top1 + top2
+            count == 1 -> top1
+            else -> 0.0
+        }
     }
 }

@@ -56,20 +56,56 @@ data class MatchEvaluation(
 
 object MediaMatcher {
 
+    private val DIACRITICS_REGEX = Regex("\\p{M}+")
+    private val IMDB_ID_REGEX = Regex("^tt\\d{5,}$")
+
     fun normalizeTitle(rawTitle: String): String {
-        val decomposed = Normalizer.normalize(rawTitle.trim(), Normalizer.Form.NFKD)
-            .replace(Regex("\\p{M}+"), "")
-            .lowercase(Locale.US)
-        return decomposed
-            .replace("&", " and ")
-            .replace(Regex("[^a-z0-9]+"), " ")
-            .trim()
+        val trimmed = rawTitle.trim()
+        if (trimmed.isEmpty()) return ""
+        var asciiOnly = true
+        for (i in trimmed.indices) {
+            if (trimmed[i].code >= 128) {
+                asciiOnly = false
+                break
+            }
+        }
+        val source = if (asciiOnly) {
+            trimmed
+        } else {
+            Normalizer.normalize(trimmed, Normalizer.Form.NFKD).replace(DIACRITICS_REGEX, "")
+        }
+        val sb = StringBuilder(source.length + 8)
+        var pendingSpace = false
+        for (i in source.indices) {
+            val ch = source[i]
+            when {
+                ch == '&' -> {
+                    if (sb.isNotEmpty()) sb.append(' ')
+                    sb.append("and")
+                    pendingSpace = true
+                }
+                ch in 'a'..'z' || ch in '0'..'9' -> {
+                    if (pendingSpace && sb.isNotEmpty()) sb.append(' ')
+                    sb.append(ch)
+                    pendingSpace = false
+                }
+                ch in 'A'..'Z' -> {
+                    if (pendingSpace && sb.isNotEmpty()) sb.append(' ')
+                    sb.append((ch.code + 32).toChar())
+                    pendingSpace = false
+                }
+                else -> {
+                    if (sb.isNotEmpty()) pendingSpace = true
+                }
+            }
+        }
+        return sb.toString()
     }
 
     fun normalizeImdbId(raw: String?): String? {
         val clean = raw?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() && it != "null" }
             ?: return null
-        return clean.takeIf { Regex("^tt\\d{5,}$").matches(it) }
+        return clean.takeIf { IMDB_ID_REGEX.matches(it) }
     }
 
     fun normalizeTvMazeId(raw: String?): String? {

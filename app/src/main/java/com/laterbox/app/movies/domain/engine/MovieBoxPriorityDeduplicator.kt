@@ -42,13 +42,17 @@ object MovieBoxPriorityDeduplicator {
             seasonCount = seasonCountsByCompositeId[item.compositeId],
         )
 
-        fun indexItem(idx: Int, item: MovieTitleSummary) {
+        fun indexItem(
+            idx: Int,
+            item: MovieTitleSummary,
+            normImdb: String?,
+            normTvMaze: String?,
+            normTitle: String
+        ) {
             indexByCompositeId[item.compositeId] = idx
             item.canonicalId?.takeIf { it.isNotBlank() }?.let { indexByCanonicalId[it] = idx }
-            MediaMatcher.normalizeImdbId(item.imdbId)?.let { indexByImdbId[it] = idx }
-            MediaMatcher.normalizeTvMazeId(item.tvmazeId ?: if (item.providerId == TvMazeSeriesProvider.PROVIDER_ID) item.id else null)
-                ?.let { indexByTvMazeId[it] = idx }
-            val normTitle = MediaMatcher.normalizeTitle(item.title)
+            if (normImdb != null) indexByImdbId[normImdb] = idx
+            if (normTvMaze != null) indexByTvMazeId[normTvMaze] = idx
             if (normTitle.isNotBlank()) {
                 val bucket = indicesByKindTitle.getOrPut(item.kind.wireValue to normTitle) { mutableListOf() }
                 if (idx !in bucket) bucket.add(idx)
@@ -89,13 +93,15 @@ object MovieBoxPriorityDeduplicator {
                 ?: normTvMaze?.let { indexByTvMazeId[it] }
 
             if (matchIndex == null && normTitle.isNotBlank()) {
-                val candItem = candidateFor(item)
-                val bucket = indicesByKindTitle[item.kind.wireValue to normTitle].orEmpty()
-                for (candidateIdx in bucket) {
-                    val existing = accepted[candidateIdx]
-                    if (MediaMatcher.evaluate(candidateFor(existing), candItem).isMatch) {
-                        matchIndex = candidateIdx
-                        break
+                val bucket = indicesByKindTitle[item.kind.wireValue to normTitle]
+                if (!bucket.isNullOrEmpty()) {
+                    val candItem = candidateFor(item)
+                    for (candidateIdx in bucket) {
+                        val existing = accepted[candidateIdx]
+                        if (MediaMatcher.evaluate(candidateFor(existing), candItem).isMatch) {
+                            matchIndex = candidateIdx
+                            break
+                        }
                     }
                 }
             }
@@ -103,7 +109,7 @@ object MovieBoxPriorityDeduplicator {
             if (matchIndex == null) {
                 val nextIdx = accepted.size
                 accepted.add(item)
-                indexItem(nextIdx, item)
+                indexItem(nextIdx, item, normImdb, normTvMaze, normTitle)
             } else {
                 val existing = accepted[matchIndex]
                 val incomingPriority = providerPriority(item.providerId)
@@ -114,7 +120,12 @@ object MovieBoxPriorityDeduplicator {
                     mergeSupportingIds(existing, item)
                 }
                 accepted[matchIndex] = winner
-                indexItem(matchIndex, winner)
+                val winImdb = if (winner.imdbId == item.imdbId) normImdb else MediaMatcher.normalizeImdbId(winner.imdbId)
+                val winTvMaze = MediaMatcher.normalizeTvMazeId(
+                    winner.tvmazeId ?: if (winner.providerId == TvMazeSeriesProvider.PROVIDER_ID) winner.id else null
+                )
+                val winTitle = if (winner.title == item.title) normTitle else MediaMatcher.normalizeTitle(winner.title)
+                indexItem(matchIndex, winner, winImdb, winTvMaze, winTitle)
             }
         }
 

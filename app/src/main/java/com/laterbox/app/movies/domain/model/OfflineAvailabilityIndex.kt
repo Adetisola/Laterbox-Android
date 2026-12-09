@@ -292,9 +292,11 @@ class OfflineAvailabilityIndex private constructor(
             normalizeCanonicalKey(canonicalId)?.let(::add)
         }
 
+        private val QUALITY_HEIGHT_REGEX = Regex("(\\d{3,4})")
+
         private fun parseHeight(qualityLabel: String?): Int {
             if (qualityLabel.isNullOrBlank()) return 0
-            return Regex("(\\d{3,4})").find(qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            return QUALITY_HEIGHT_REGEX.find(qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         }
 
         fun from(matches: List<OfflineMediaMatch>): OfflineAvailabilityIndex {

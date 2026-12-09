@@ -136,61 +136,84 @@ object DownloadedSeriesGrouper {
             }
         }
 
-        val seriesEntries = groupedEpisodes.map { (seriesKey, pairs) ->
-            val firstRef = pairs.first().ref
-            val sortedAssets = pairs.sortedWith(
+        val seriesEntries = ArrayList<DownloadLibraryEntry>(groupedEpisodes.size + singleEntries.size)
+        for ((seriesKey, pairs) in groupedEpisodes) {
+            val firstRef = pairs[0].ref
+            pairs.sortWith(
                 compareBy<ParsedPair> { it.ref.seasonNumber }
                     .thenBy { it.ref.episodeNumber }
                     .thenBy { it.asset.createdAt }
             )
-            val seasons = sortedAssets
-                .groupBy { it.ref.seasonNumber }
-                .toSortedMap()
-                .map { (seasonNumber, seasonPairs) ->
-                    DownloadedSeasonGroup(
-                        seasonNumber = seasonNumber,
-                        episodes = seasonPairs.map { pair ->
-                            DownloadedEpisodeEntry(
-                                asset = pair.asset,
-                                seasonNumber = pair.ref.seasonNumber,
-                                episodeNumber = pair.ref.episodeNumber,
-                                qualityLabel = pair.ref.qualityLabel
-                            )
-                        }
+            // pairs is already sorted by (seasonNumber, episodeNumber, createdAt), so seasons & distinct episodes can be built in a single linear pass!
+            val seasons = ArrayList<DownloadedSeasonGroup>(4)
+            val allAssets = ArrayList<MediaAsset>(pairs.size)
+            var currentSeason = -1
+            var currentSeasonEpisodes = ArrayList<DownloadedEpisodeEntry>()
+            var lastSeasonForDistinct = -1
+            var lastEpisodeForDistinct = -1
+            var distinctEpisodes = 0
+            var totalBytes = 0L
+            var maxCreatedAt = Long.MIN_VALUE
+            var seriesTitle: String? = null
+            var posterUrl: String? = null
+
+            for (pair in pairs) {
+                val ref = pair.ref
+                val asset = pair.asset
+                allAssets.add(asset)
+                if (ref.seasonNumber != currentSeason) {
+                    if (currentSeason != -1) {
+                        seasons.add(DownloadedSeasonGroup(currentSeason, currentSeasonEpisodes))
+                        currentSeasonEpisodes = ArrayList()
+                    }
+                    currentSeason = ref.seasonNumber
+                }
+                currentSeasonEpisodes.add(
+                    DownloadedEpisodeEntry(
+                        asset = asset,
+                        seasonNumber = ref.seasonNumber,
+                        episodeNumber = ref.episodeNumber,
+                        qualityLabel = ref.qualityLabel
                     )
+                )
+                if (ref.seasonNumber != lastSeasonForDistinct || ref.episodeNumber != lastEpisodeForDistinct) {
+                    distinctEpisodes++
+                    lastSeasonForDistinct = ref.seasonNumber
+                    lastEpisodeForDistinct = ref.episodeNumber
                 }
-
-            val seriesTitle = sortedAssets
-                .firstNotNullOfOrNull { pair ->
-                    pair.asset.album?.trim()?.takeIf { it.isNotEmpty() }
+                if (seriesTitle == null) {
+                    seriesTitle = asset.album?.trim()?.takeIf { it.isNotEmpty() }
                 }
-                ?: extractSeriesDisplayTitle(sortedAssets.first().asset.title)
-
-            val posterUrl = sortedAssets.firstNotNullOfOrNull { pair ->
-                pair.asset.artworkUrl?.takeIf { it.isNotBlank() }
-                    ?: pair.asset.thumbnailPath?.takeIf { it.isNotBlank() }
+                if (posterUrl == null) {
+                    posterUrl = asset.artworkUrl?.takeIf { it.isNotBlank() }
+                        ?: asset.thumbnailPath?.takeIf { it.isNotBlank() }
+                }
+                val sz = asset.fileSize
+                if (sz > 0L) totalBytes += sz
+                if (asset.createdAt > maxCreatedAt) maxCreatedAt = asset.createdAt
+            }
+            if (currentSeason != -1) {
+                seasons.add(DownloadedSeasonGroup(currentSeason, currentSeasonEpisodes))
             }
 
-            val distinctEpisodes = sortedAssets
-                .map { it.ref.seasonNumber to it.ref.episodeNumber }
-                .toSet()
-                .size
-
-            DownloadLibraryEntry.SeriesGroup(
-                seriesKey = seriesKey,
-                providerId = firstRef.providerId,
-                titleId = firstRef.titleId,
-                seriesTitle = seriesTitle,
-                posterUrl = posterUrl,
-                seasons = seasons,
-                allAssets = sortedAssets.map { it.asset },
-                distinctEpisodeCount = distinctEpisodes,
-                totalFileCount = sortedAssets.size,
-                totalBytes = sortedAssets.sumOf { it.asset.fileSize.coerceAtLeast(0L) },
-                sortTimestamp = sortedAssets.maxOf { it.asset.createdAt }
+            seriesEntries.add(
+                DownloadLibraryEntry.SeriesGroup(
+                    seriesKey = seriesKey,
+                    providerId = firstRef.providerId,
+                    titleId = firstRef.titleId,
+                    seriesTitle = seriesTitle ?: extractSeriesDisplayTitle(pairs[0].asset.title),
+                    posterUrl = posterUrl,
+                    seasons = seasons,
+                    allAssets = allAssets,
+                    distinctEpisodeCount = distinctEpisodes,
+                    totalFileCount = pairs.size,
+                    totalBytes = totalBytes,
+                    sortTimestamp = maxCreatedAt
+                )
             )
         }
-
-        return (seriesEntries + singleEntries).sortedByDescending { it.sortTimestamp }
+        seriesEntries.addAll(singleEntries)
+        seriesEntries.sortByDescending { it.sortTimestamp }
+        return seriesEntries
     }
 }

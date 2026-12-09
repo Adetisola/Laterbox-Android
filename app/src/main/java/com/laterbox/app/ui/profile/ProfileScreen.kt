@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -47,7 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.laterbox.app.auth.AccountSessionState
 import com.laterbox.app.ui.components.LaterboxBrandedTopBar
 import com.laterbox.app.ui.components.LaterboxIconButton
@@ -429,17 +431,21 @@ private fun ProfileAccountOverviewSection(
                     .border(1.dp, colors.borderSubtle, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                if (accountState.isSignedIn && !accountState.photoUrl.isNullOrBlank()) {
-                    SubcomposeAsyncImage(
-                        model = accountState.photoUrl,
+                val photoUrl = accountState.photoUrl
+                var avatarLoadFailed by remember(photoUrl) { mutableStateOf(false) }
+                if (accountState.isSignedIn && !photoUrl.isNullOrBlank() && !avatarLoadFailed) {
+                    val avatarContext = LocalContext.current
+                    val avatarRequest = remember(avatarContext, photoUrl) {
+                        com.laterbox.app.movies.ui.LaterboxImageRequests.avatar(avatarContext, photoUrl)
+                    }
+                    AsyncImage(
+                        model = avatarRequest,
                         contentDescription = "Profile photo",
                         contentScale = ContentScale.Crop,
+                        onError = { avatarLoadFailed = true },
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(CircleShape),
-                        error = {
-                            ProfileAvatarFallback(accountState = accountState)
-                        }
+                            .clip(CircleShape)
                     )
                 } else {
                     ProfileAvatarFallback(accountState = accountState)
@@ -946,23 +952,17 @@ private fun ProfileLibraryRow(
                 .testTag("${testTag}_poster"),
             contentAlignment = Alignment.Center
         ) {
-            if (!previewUrl.isNullOrBlank()) {
+            var posterLoadFailed by remember(previewUrl) { mutableStateOf(false) }
+            if (!previewUrl.isNullOrBlank() && !posterLoadFailed) {
                 val request = remember(previewUrl) {
                     com.laterbox.app.movies.ui.LaterboxImageRequests.poster(context, previewUrl)
                 }
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    error = {
-                        Icon(
-                            painter = painterResource(id = fallbackIconRes),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = colors.accentPrimary
-                        )
-                    }
+                    onError = { posterLoadFailed = true },
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Icon(

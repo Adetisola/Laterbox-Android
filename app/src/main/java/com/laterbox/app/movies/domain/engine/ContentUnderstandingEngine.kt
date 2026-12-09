@@ -54,6 +54,22 @@ class ContentUnderstandingEngine(
         }
     }
 
+    @Volatile
+    private var cachedYearDayEpoch: Long = Long.MIN_VALUE
+    @Volatile
+    private var cachedYearValue: Int = 2026
+
+    private fun currentYearFor(now: Long): Int {
+        val dayEpoch = now / 86_400_000L
+        if (dayEpoch == cachedYearDayEpoch) return cachedYearValue
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        val year = cal.get(Calendar.YEAR)
+        cachedYearValue = year
+        cachedYearDayEpoch = dayEpoch
+        return year
+    }
+
     fun analyze(
         item: MovieTitleSummary,
         details: MediaDetails? = null
@@ -64,14 +80,17 @@ class ContentUnderstandingEngine(
         }
 
         val base = baseAnalyzer.analyze(item, details)
-        val castList = (item.castNames + (details?.cast?.map { it.name } ?: emptyList()))
-            .map { normalizePersonToken(it) }
-            .filter { it.isNotBlank() }
-            .toSet()
-        val directorList = item.directorNames
-            .map { normalizePersonToken(it) }
-            .filter { it.isNotBlank() }
-            .toSet()
+        val castList = buildCastTokens(item.castNames, details)
+        val directorList = if (item.directorNames.isEmpty()) {
+            emptySet()
+        } else {
+            val set = HashSet<String>(item.directorNames.size * 2)
+            for (d in item.directorNames) {
+                val norm = normalizePersonToken(d)
+                if (norm.isNotBlank()) set.add(norm)
+            }
+            set
+        }
 
         val seriesKey = item.seriesId?.trim()?.takeIf { it.isNotBlank() }
             ?: base.franchiseStem?.takeIf { it.isNotBlank() }
@@ -97,6 +116,24 @@ class ContentUnderstandingEngine(
         return enriched
     }
 
+    private fun buildCastTokens(castNames: List<String>, details: MediaDetails?): Set<String> {
+        val detailCast = details?.cast
+        val total = castNames.size + (detailCast?.size ?: 0)
+        if (total == 0) return emptySet()
+        val set = HashSet<String>(total * 2)
+        for (name in castNames) {
+            val norm = normalizePersonToken(name)
+            if (norm.isNotBlank()) set.add(norm)
+        }
+        if (detailCast != null) {
+            for (member in detailCast) {
+                val norm = normalizePersonToken(member.name)
+                if (norm.isNotBlank()) set.add(norm)
+            }
+        }
+        return set
+    }
+
     /**
      * Computes semantic similarity `[0.0, 1.0]` emphasizing storyline, themes, character
      * relationships, narrative structures, cast, directors, and franchise stems so titles
@@ -108,7 +145,7 @@ class ContentUnderstandingEngine(
     ): Double {
         if (seed.stableMediaKey == candidate.stableMediaKey) return 0.0
 
-        val baseSim = baseAnalyzer.computeContentSimilarity(seed.base, candidate.base)
+        val baseSimScore = baseAnalyzer.computeContentSimilarityScore(seed.base, candidate.base)
         val themeOverlap = overlapRatio(seed.base.themes, candidate.base.themes)
         val dynamicsOverlap = overlapRatio(seed.base.characterDynamics, candidate.base.characterDynamics)
         val structureOverlap = overlapRatio(seed.base.narrativeStructures, candidate.base.narrativeStructures)
@@ -132,11 +169,12 @@ class ContentUnderstandingEngine(
                 seriesMatch * 0.20
             ).coerceIn(0.0, 1.0)
 
-        return max(baseSim.score, crossGenreDeepScore).coerceIn(0.0, 1.0)
+        return max(baseSimScore, crossGenreDeepScore).coerceIn(0.0, 1.0)
     }
 
     fun computeFreshnessScore(releaseYear: Int?, addedAtMs: Long?): Double {
-        val currentCalYear = Calendar.getInstance().apply { timeInMillis = nowMs() }.get(Calendar.YEAR)
+        val now = nowMs()
+        val currentCalYear = currentYearFor(now)
         val yearScore = when {
             releaseYear == null -> 0.45
             releaseYear >= currentCalYear -> 1.0
@@ -146,7 +184,7 @@ class ContentUnderstandingEngine(
             else -> 0.32
         }
         val addedBoost = if (addedAtMs != null && addedAtMs > 0L) {
-            val ageDays = ((nowMs() - addedAtMs).coerceAtLeast(0L)).toDouble() / (24.0 * 3600.0 * 1000.0)
+            val ageDays = ((now - addedAtMs).coerceAtLeast(0L)).toDouble() / (24.0 * 3600.0 * 1000.0)
             exp(-ageDays / 30.0) * 0.25
         } else 0.0
         return min(1.0, yearScore * 0.82 + addedBoost).coerceIn(0.0, 1.0)
@@ -172,7 +210,7 @@ class ContentUnderstandingEngine(
     }
 
     private fun normalizePersonToken(raw: String): String =
-        raw.trim().lowercase(Locale.US).replace(Regex("\\s+"), "_")
+        raw.trim().lowercase(Locale.US).replace(WHITESPACE_REGEX, "_")
 
     private fun parseYearFromDate(rawDate: String?): Int? {
         val trimmed = rawDate?.trim() ?: return null
@@ -182,9 +220,18 @@ class ContentUnderstandingEngine(
 
     private fun overlapRatio(a: Set<String>, b: Set<String>): Double {
         if (a.isEmpty() || b.isEmpty()) return 0.0
-        val inter = a.count { it in b }.toDouble()
-        if (inter <= 0.0) return 0.0
-        val denom = min(a.size, b.size).coerceAtLeast(1).toDouble()
-        return (inter / denom).coerceIn(0.0, 1.0)
+        val smaller = if (a.size <= b.size) a else b
+        val larger = if (a.size <= b.size) b else a
+        var inter = 0
+        for (item in smaller) {
+            if (item in larger) inter++
+        }
+        if (inter == 0) return 0.0
+        val denom = smaller.size.coerceAtLeast(1).toDouble()
+        return (inter.toDouble() / denom).coerceIn(0.0, 1.0)
+    }
+
+    companion object {
+        private val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

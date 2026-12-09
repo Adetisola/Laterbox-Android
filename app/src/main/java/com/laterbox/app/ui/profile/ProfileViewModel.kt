@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -57,7 +58,7 @@ class ProfileViewModel(
 
     init {
         if (moviesRepository != null) {
-            viewModelScope.launch {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 combine(rawHistoryFlow, rawFeedbackFlow) { history, feedback ->
                     Pair(history, feedback)
                 }.collect { (history, feedback) ->
@@ -150,7 +151,7 @@ class ProfileViewModel(
             watchlist = watchlist,
             collections = collections
         )
-    }.stateIn(
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = ProfileUiState()

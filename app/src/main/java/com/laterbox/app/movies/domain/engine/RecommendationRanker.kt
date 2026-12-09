@@ -157,32 +157,75 @@ class RecommendationRanker(
         limit: Int
     ): List<RankedRecommendation> {
         if (scored.size <= 1) return scored.map { it.first }
-        val remaining = scored.sortedByDescending { it.first.breakdown.finalScore }.toMutableList()
-        val selected = ArrayList<Pair<RankedRecommendation, EnrichedContentProfile>>(min(limit, remaining.size))
+        val sorted = scored.sortedByDescending { it.first.breakdown.finalScore }
+        val n = sorted.size
+        val targetCount = min(limit, n)
+        val picked = BooleanArray(n)
+        // Incremental max similarity to all already-selected items; eliminates O(limit^2 * W) recomputation
+        val maxSimToSelected = DoubleArray(n)
+        // Track the active window of unpicked candidates (always the first <= 45 unpicked in score order)
+        val windowIndices = IntArray(min(n, 45))
+        val selected = ArrayList<RankedRecommendation>(targetCount)
+        val oneMinusLambda = 1.0 - lambda
 
-        while (selected.size < limit && remaining.isNotEmpty()) {
-            var bestIdx = 0
-            var bestMmr = Double.NEGATIVE_INFINITY
-            val inspectWindow = min(remaining.size, 45)
-            for (idx in 0 until inspectWindow) {
-                val (rec, prof) = remaining[idx]
-                val maxSim = if (selected.isEmpty()) {
-                    0.0
-                } else {
-                    selected.maxOf { (_, selProf) ->
-                        contentEngine.computeCrossGenreSimilarity(selProf, prof)
-                    }
+        // First item always has maxSim = 0.0, so highest finalScore (index 0) always wins
+        picked[0] = true
+        selected.add(sorted[0].first)
+        var lastSelectedProf = sorted[0].second
+        var nextCandidateCursor = 0
+
+        // Track up to which index in `sorted` we have already computed similarity against all prior selected items.
+        // We compute similarity lazily for any candidate entering the 45-item inspection window.
+        val syncedSelectionCount = IntArray(n)
+        val selectedProfiles = ArrayList<EnrichedContentProfile>(targetCount)
+        selectedProfiles.add(lastSelectedProf)
+
+        while (selected.size < targetCount) {
+            // Fill inspection window with first 45 unpicked candidates
+            var windowSize = 0
+            var scan = nextCandidateCursor
+            while (scan < n && windowSize < 45) {
+                if (!picked[scan]) {
+                    windowIndices[windowSize++] = scan
+                } else if (scan == nextCandidateCursor) {
+                    nextCandidateCursor++
                 }
-                val mmr = lambda * rec.breakdown.finalScore - (1.0 - lambda) * maxSim
+                scan++
+            }
+            if (windowSize == 0) break
+
+            val selCount = selectedProfiles.size
+            var bestWindowPos = 0
+            var bestSortedIdx = windowIndices[0]
+            var bestMmr = Double.NEGATIVE_INFINITY
+
+            for (w in 0 until windowSize) {
+                val candIdx = windowIndices[w]
+                val (rec, prof) = sorted[candIdx]
+                var synced = syncedSelectionCount[candIdx]
+                var curMax = maxSimToSelected[candIdx]
+                while (synced < selCount) {
+                    val sim = contentEngine.computeCrossGenreSimilarity(selectedProfiles[synced], prof)
+                    if (sim > curMax) curMax = sim
+                    synced++
+                }
+                syncedSelectionCount[candIdx] = selCount
+                maxSimToSelected[candIdx] = curMax
+
+                val mmr = lambda * rec.breakdown.finalScore - oneMinusLambda * curMax
                 if (mmr > bestMmr) {
                     bestMmr = mmr
-                    bestIdx = idx
+                    bestWindowPos = w
+                    bestSortedIdx = candIdx
                 }
             }
-            selected.add(remaining.removeAt(bestIdx))
+
+            picked[bestSortedIdx] = true
+            selected.add(sorted[bestSortedIdx].first)
+            selectedProfiles.add(sorted[bestSortedIdx].second)
         }
 
-        return selected.map { it.first }
+        return selected
     }
 
     private fun buildExplanationReason(

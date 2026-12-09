@@ -291,11 +291,31 @@ fun LaterboxApp(
         }
     }
 
-    val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
-    val inboxUiState by inboxViewModel.uiState.collectAsStateWithLifecycle()
-    val chatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
-    val recentConversations by chatViewModel.recentConversations.collectAsStateWithLifecycle()
-    val speechState by chatViewModel.speechState.collectAsStateWithLifecycle()
+    // Narrow root-level state slices so Home, Inbox, and Chat emissions never recompose the entire navigation shell.
+    val unreadNotificationCountFlow = remember(homeViewModel) {
+        homeViewModel.uiState
+            .map { it.unreadNotificationCount }
+            .distinctUntilChanged()
+    }
+    val unreadNotificationCount by unreadNotificationCountFlow.collectAsStateWithLifecycle(initialValue = 0)
+    val shouldShowFirstLaunchWelcomeFlow = remember(homeViewModel) {
+        homeViewModel.uiState
+            .map { !it.isLoading && it.shouldShowWelcomeSheet }
+            .distinctUntilChanged()
+    }
+    val shouldShowFirstLaunchWelcome by shouldShowFirstLaunchWelcomeFlow.collectAsStateWithLifecycle(initialValue = false)
+    val hasCompletedOnboardingFlow = remember(homeViewModel) {
+        homeViewModel.uiState
+            .map { it.hasCompletedOnboarding }
+            .distinctUntilChanged()
+    }
+    val hasCompletedOnboarding by hasCompletedOnboardingFlow.collectAsStateWithLifecycle(initialValue = true)
+    val isInboxSelectionModeFlow = remember(inboxViewModel) {
+        inboxViewModel.uiState
+            .map { it.isSelectionMode }
+            .distinctUntilChanged()
+    }
+    val isInboxSelectionMode by isInboxSelectionModeFlow.collectAsStateWithLifecycle(initialValue = false)
     val activeDownloadsCountFlow = remember(downloadsViewModel) {
         downloadsViewModel.uiState
             .map { state ->
@@ -423,12 +443,12 @@ fun LaterboxApp(
     }
 
     // Cancel active microphone capture ONLY if the host pauses/disposes while recording/listening
-    // (must NOT key on speechState.status, otherwise stopping recording triggers onPauseOrDispose!).
-    val latestSpeechStatus by rememberUpdatedState(speechState.status)
+    // (reads StateFlow.value directly so speech level/transcript ticks never recompose the root nav shell).
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         onPauseOrDispose {
-            if (latestSpeechStatus == SpeechStatus.RECORDING ||
-                latestSpeechStatus == SpeechStatus.TRANSCRIBING_FALLBACK
+            val status = chatViewModel.speechState.value.status
+            if (status == SpeechStatus.RECORDING ||
+                status == SpeechStatus.TRANSCRIBING_FALLBACK
             ) {
                 chatViewModel.cancelDictation()
             }
@@ -665,7 +685,7 @@ fun LaterboxApp(
             val showHandsetBottomBar = !isWideTablet &&
                 !isImmersivePlayerRoute &&
                 currentRoute in topLevelBottomBarRoutes &&
-                !(inboxUiState.isSelectionMode && currentRoute == LaterboxDestination.Inbox.route)
+                !(isInboxSelectionMode && currentRoute == LaterboxDestination.Inbox.route)
 
             LaunchedEffect(showHandsetBottomBar) {
                 if (!showHandsetBottomBar) bottomBarHeightPx = 0
@@ -741,6 +761,7 @@ fun LaterboxApp(
                     ) {
                         // Home Screen (Calm Resume-First Launchpad)
                         composable(LaterboxDestination.Home.route) {
+                            val homeUiState by homeViewModel.uiState.collectAsStateWithLifecycle()
                             HomeScreen(
                                 uiState = homeUiState,
                                 assistantEnabled = effectiveAssistantEnabled,
@@ -869,6 +890,7 @@ fun LaterboxApp(
 
                         // Inbox Screen
                         composable(LaterboxDestination.Inbox.route) {
+                            val inboxUiState by inboxViewModel.uiState.collectAsStateWithLifecycle()
                             InboxScreen(
                                 uiState = inboxUiState,
                                 onSearchQueryChange = inboxViewModel::onSearchQueryChange,
@@ -1165,6 +1187,8 @@ fun LaterboxApp(
                                 }
                             }
 
+                            val chatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
+                            val speechState by chatViewModel.speechState.collectAsStateWithLifecycle()
                             val chatMiniPlayerState by com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState.collectAsStateWithLifecycle()
                             ChatScreen(
                                 uiState = chatUiState,
@@ -1344,7 +1368,9 @@ fun LaterboxApp(
                                 onLinkClick = handleCardTap,
                                 onQuickOpenClick = handleOpenLink,
                                 viewMode = preferences.inboxViewMode,
-                                mediaReadyLinkIds = inboxUiState.mediaReadyLinkIds,
+                                mediaReadyLinkIds = remember(inboxViewModel) {
+                                    inboxViewModel.uiState.map { it.mediaReadyLinkIds }.distinctUntilChanged()
+                                }.collectAsStateWithLifecycle(initialValue = emptySet()).value,
                                 onToggleRead = { link -> inboxViewModel.onToggleRead(link.id, link.isRead) },
                                 onArchive = { link ->
                                     inboxViewModel.onArchive(link.id)
@@ -1487,15 +1513,15 @@ fun LaterboxApp(
                                         )
                                         com.laterbox.app.ui.components.LaterboxIconButton(
                                             iconRes = LaterboxIcons.Bell,
-                                            contentDescription = if (homeUiState.unreadNotificationCount > 0) {
-                                                "Notifications, ${homeUiState.unreadNotificationCount} unread"
+                                            contentDescription = if (unreadNotificationCount > 0) {
+                                                "Notifications, $unreadNotificationCount unread"
                                             } else {
                                                 "Notifications"
                                             },
                                             onClick = {
                                                 navController.navigate(LaterboxDestination.NotificationHistory.route)
                                             },
-                                            badge = if (homeUiState.unreadNotificationCount > 0) {
+                                            badge = if (unreadNotificationCount > 0) {
                                                 {
                                                     Box(
                                                         modifier = Modifier
@@ -1688,7 +1714,7 @@ fun LaterboxApp(
                                 moviesUiState = moviesUiState,
                                 downloadsViewModel = downloadsViewModel,
                                 activeDownloadsCount = activeDownloadsCount,
-                                unreadNotificationsCount = homeUiState.unreadNotificationCount,
+                                unreadNotificationsCount = unreadNotificationCount,
                                 assistantEnabled = effectiveAssistantEnabled,
                                 onAssistantClick = { openAssistantWithContext(null) },
                                 onNotificationsClick = {
@@ -1899,7 +1925,7 @@ fun LaterboxApp(
                             com.laterbox.app.ui.profile.ProfileScreen(
                                 uiState = profileUiState,
                                 accountState = accountSessionState,
-                                unreadNotificationsCount = homeUiState.unreadNotificationCount,
+                                unreadNotificationsCount = unreadNotificationCount,
                                 onNotificationsClick = {
                                     navController.navigate(LaterboxDestination.NotificationHistory.route)
                                 },
@@ -2806,12 +2832,16 @@ fun LaterboxApp(
 
         val isImmersivePlayerDestination = currentRoute == LaterboxDestination.MoviePlayer.route || isLocalVideoViewerActive
         if (isWideTablet && !isImmersivePlayerDestination) {
+            val activeConversationId by remember(chatViewModel) {
+                chatViewModel.uiState.map { it.activeConversationId }.distinctUntilChanged()
+            }.collectAsStateWithLifecycle(initialValue = null)
+            val recentConversations by chatViewModel.recentConversations.collectAsStateWithLifecycle()
             Row(modifier = Modifier.fillMaxSize()) {
                 LaterboxPersistentSidePanel(
                     currentSection = currentSection,
-                    activeConversationId = chatUiState.activeConversationId,
+                    activeConversationId = activeConversationId,
                     recentConversations = recentConversations,
-                    unreadNotificationCount = inboxUiState.unreadNotificationCount,
+                    unreadNotificationCount = unreadNotificationCount,
                     userName = preferences.userName,
                     onNavigateInbox = {
                         inboxViewModel.onSelectTabScope(InboxTabScope.ALL)
@@ -3126,13 +3156,13 @@ fun LaterboxApp(
     }
 
     // First-Launch Welcome (only genuinely new installs) & Settings Starter Guide Revisit
-    if ((!homeUiState.isLoading && homeUiState.shouldShowWelcomeSheet) || showStarterGuideSheet) {
-        val isRevisit = showStarterGuideSheet && homeUiState.hasCompletedOnboarding
+    if (shouldShowFirstLaunchWelcome || showStarterGuideSheet) {
+        val isRevisit = showStarterGuideSheet && hasCompletedOnboarding
         OnboardingSheet(
             isStarterGuideRevisit = isRevisit,
             onDismiss = {
                 showStarterGuideSheet = false
-                if (!homeUiState.hasCompletedOnboarding) {
+                if (!hasCompletedOnboarding) {
                     inboxViewModel.onCompleteOnboarding()
                 }
             },

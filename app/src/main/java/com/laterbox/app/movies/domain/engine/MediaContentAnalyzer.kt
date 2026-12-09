@@ -169,58 +169,122 @@ object MediaContentAnalyzer {
         "movie", "film", "series", "show"
     )
 
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+    private val FRANCHISE_SEASON_REGEX = Regex("""\b(season|book|volume|vol\.?|chapter)\s*\d+\b""")
+    private val FRANCHISE_PART_REGEX = Regex("""\b(part\s*(one|two|three|four|i|ii|iii|iv|v|\d+))\b""")
+    private val FRANCHISE_ROMAN_SUFFIX_REGEX = Regex("""\s+\b(ii|iii|iv|v|[2-9])\b$""")
+
+    private val SCI_FI_SYNONYMS = setOf("sci-fi", "scifi", "science fiction", "sci fi", "sci-fi & fantasy")
+    private val TV_SYNONYMS = setOf("tv movie", "tv")
+    private val ACTION_SYNONYMS = setOf("action & adventure", "action")
+    private val FAMILY_SYNONYMS = setOf("kids", "children", "family")
+    private val INDIAN_LANGS = setOf("hi", "ta", "te", "ml", "hindi", "tamil", "telugu")
+    private val CHINESE_LANGS = setOf("zh", "mandarin", "cantonese")
+    private val EUROPEAN_LANGS = setOf("fr", "de", "es", "it", "sv", "da", "no")
+
     fun analyze(item: MovieTitleSummary, details: MediaDetails? = null): MediaContentProfile {
         val effectiveSummary = details?.fullDescription?.takeIf { it.isNotBlank() }
             ?: item.summary?.takeIf { it.isNotBlank() }
             ?: ""
         val effectiveCountry = details?.summary?.country?.takeIf { it.isNotBlank() } ?: item.country.orEmpty()
         val effectiveLanguage = details?.summary?.language?.takeIf { it.isNotBlank() } ?: item.language.orEmpty()
-        val effectiveTags: List<String> = listOfNotNull(
-            details?.directorOrCreator?.takeIf { it.isNotBlank() },
-            details?.networkOrStudio?.takeIf { it.isNotBlank() }
-        ) + details?.cast.orEmpty().take(4).map { it.name }.filter { it.isNotBlank() }
-        val effectiveGenres = (item.genres + details?.summary?.genres.orEmpty())
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinctBy { it.lowercase(Locale.US) }
-        val cacheKey = buildString {
+        val effectiveTags: List<String> = if (details == null) {
+            emptyList()
+        } else {
+            buildList(6) {
+                details.directorOrCreator?.takeIf { it.isNotBlank() }?.let(::add)
+                details.networkOrStudio?.takeIf { it.isNotBlank() }?.let(::add)
+                var taken = 0
+                for (c in details.cast) {
+                    if (taken >= 4) break
+                    if (c.name.isNotBlank()) {
+                        add(c.name)
+                        taken++
+                    }
+                }
+            }
+        }
+        val detailGenres = details?.summary?.genres
+        val effectiveGenres: List<String> = if (detailGenres.isNullOrEmpty()) {
+            if (item.genres.size <= 1) {
+                item.genres.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+            } else {
+                val seen = HashSet<String>(item.genres.size * 2)
+                buildList(item.genres.size) {
+                    for (g in item.genres) {
+                        val trimmed = g.trim()
+                        if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase(Locale.US))) {
+                            add(trimmed)
+                        }
+                    }
+                }
+            }
+        } else {
+            val seen = HashSet<String>((item.genres.size + detailGenres.size) * 2)
+            buildList(item.genres.size + detailGenres.size) {
+                for (g in item.genres) {
+                    val trimmed = g.trim()
+                    if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase(Locale.US))) add(trimmed)
+                }
+                for (g in detailGenres) {
+                    val trimmed = g.trim()
+                    if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase(Locale.US))) add(trimmed)
+                }
+            }
+        }
+
+        val cacheKey = buildString(64) {
             append(item.stableMediaKey)
             append('|')
-            append(item.kind.name)
+            append(item.kind.ordinal)
             append('|')
-            append(effectiveGenres.joinToString(","))
+            for (i in effectiveGenres.indices) {
+                if (i > 0) append(',')
+                append(effectiveGenres[i])
+            }
             append('|')
             append(effectiveCountry)
             append('|')
             append(effectiveLanguage)
             append('|')
             append(effectiveSummary.hashCode())
-            append('|')
-            append(effectiveTags.joinToString(",").hashCode())
+            if (effectiveTags.isNotEmpty()) {
+                append('|')
+                append(effectiveTags.hashCode())
+            }
         }
-        profileCache.get(cacheKey)?.let { return it }
+        profileCache[cacheKey]?.let { return it }
 
-        val normalizedGenres = effectiveGenres.mapTo(linkedSetOf()) { canonicalGenreToken(it) }
-        val rawGenreText = effectiveGenres.joinToString(" ").lowercase(Locale.US)
-        val combinedText = buildString {
+        val normalizedGenres = LinkedHashSet<String>(effectiveGenres.size * 2 + 1)
+        for (g in effectiveGenres) {
+            normalizedGenres.add(canonicalGenreToken(g))
+        }
+        val combinedText = buildString(item.title.length + effectiveSummary.length + 32) {
             append(item.title)
-            append(' ')
-            append(effectiveGenres.joinToString(" "))
-            append(' ')
-            append(effectiveTags.joinToString(" "))
-            append(' ')
-            append(effectiveSummary)
+            for (g in effectiveGenres) {
+                append(' ')
+                append(g)
+            }
+            for (t in effectiveTags) {
+                append(' ')
+                append(t)
+            }
+            if (effectiveSummary.isNotEmpty()) {
+                append(' ')
+                append(effectiveSummary)
+            }
         }.lowercase(Locale.US)
 
+        val regionCluster = normalizeRegionCluster(effectiveCountry, effectiveLanguage)
         val visualFormat = inferVisualFormat(
             normalizedGenres = normalizedGenres,
-            rawText = "$rawGenreText $combinedText",
+            rawText = combinedText,
             country = effectiveCountry,
             language = effectiveLanguage
         )
         val audienceClass = inferAudienceClass(
             normalizedGenres = normalizedGenres,
-            rawText = "$rawGenreText $combinedText",
+            rawText = combinedText,
             visualFormat = visualFormat
         )
 
@@ -233,11 +297,10 @@ object MediaContentAnalyzer {
             normalizedGenres = normalizedGenres,
             visualFormat = visualFormat,
             audienceClass = audienceClass,
-            regionCluster = normalizeRegionCluster(effectiveCountry, effectiveLanguage),
+            regionCluster = regionCluster,
             combinedText = combinedText
         )
-        val pacing = inferPacing(normalizedGenres, themes, tones, combinedText, item.durationMinutes)
-        val regionCluster = normalizeRegionCluster(effectiveCountry, effectiveLanguage)
+        val pacing = inferPacing(normalizedGenres, themes, tones, narrativeStructures, combinedText, item.durationMinutes)
         val languageCode = effectiveLanguage.trim().lowercase(Locale.US).takeIf { it.isNotBlank() }
         val franchiseStem = extractFranchiseStem(item.title)
         val synopsisTokens = extractSynopsisTokens(item.title, effectiveSummary, effectiveTags)
@@ -273,6 +336,102 @@ object MediaContentAnalyzer {
         return profile
     }
 
+    /**
+     * Zero-allocation fast path returning only the numeric similarity score `[0.0, 1.0]`
+     * identical to [computeContentSimilarity]. Used in hot ranking & MMR diversity loops.
+     */
+    fun computeContentSimilarityScore(
+        anchor: MediaContentProfile,
+        candidate: MediaContentProfile
+    ): Double {
+        if (anchor.audienceClass == AudienceClass.KIDS_FAMILY && candidate.audienceClass == AudienceClass.MATURE) return 0.0
+        if (anchor.audienceClass == AudienceClass.MATURE && candidate.audienceClass == AudienceClass.KIDS_FAMILY) return 0.0
+
+        val sharedThemesCount = intersectionSize(anchor.themes, candidate.themes)
+        val sharedSubgenresCount = intersectionSize(anchor.subgenres, candidate.subgenres)
+        val sharedTonesCount = intersectionSize(anchor.tones, candidate.tones)
+        val sharedStructuresCount = intersectionSize(anchor.narrativeStructures, candidate.narrativeStructures)
+        val sharedDynamicsCount = intersectionSize(anchor.characterDynamics, candidate.characterDynamics)
+        val sharedSettingsCount = intersectionSize(anchor.settings, candidate.settings)
+        val sharedSynopsisCount = intersectionSize(anchor.synopsisTokens, candidate.synopsisTokens)
+
+        var anchorSpecCount = 0
+        var candSpecCount = 0
+        var sharedSpecCount = 0
+        var hasSharedGeneric = false
+        for (g in anchor.normalizedGenres) {
+            val isGeneric = g in GENERIC_GENRES
+            if (!isGeneric) anchorSpecCount++
+            if (g in candidate.normalizedGenres) {
+                if (isGeneric) hasSharedGeneric = true else sharedSpecCount++
+            }
+        }
+        for (g in candidate.normalizedGenres) {
+            if (g !in GENERIC_GENRES) candSpecCount++
+        }
+
+        val themeSim = jaccardFromCounts(anchor.themes.size, candidate.themes.size, sharedThemesCount)
+        val subgenreSim = jaccardFromCounts(anchor.subgenres.size, candidate.subgenres.size, sharedSubgenresCount)
+        val toneSim = jaccardFromCounts(anchor.tones.size, candidate.tones.size, sharedTonesCount)
+        val structureSim = jaccardFromCounts(anchor.narrativeStructures.size, candidate.narrativeStructures.size, sharedStructuresCount)
+        val dynamicsSim = jaccardFromCounts(anchor.characterDynamics.size, candidate.characterDynamics.size, sharedDynamicsCount)
+        val settingSim = jaccardFromCounts(anchor.settings.size, candidate.settings.size, sharedSettingsCount)
+        val synopsisSim = if (anchor.synopsisTokens.isNotEmpty() && candidate.synopsisTokens.isNotEmpty() && sharedSynopsisCount > 0) {
+            val denom = min(anchor.synopsisTokens.size, candidate.synopsisTokens.size).coerceAtLeast(4).toDouble()
+            (sharedSynopsisCount.toDouble() / denom).coerceIn(0.0, 1.0)
+        } else 0.0
+        val specificGenreSim = jaccardFromCounts(anchorSpecCount, candSpecCount, sharedSpecCount)
+
+        val franchiseBonus = if (
+            anchor.franchiseStem != null &&
+            anchor.franchiseStem == candidate.franchiseStem
+        ) 0.28 else 0.0
+
+        val regionMatch = anchor.regionCluster != null && anchor.regionCluster == candidate.regionCluster
+        val regionBonus = if (regionMatch && (sharedThemesCount > 0 || sharedTonesCount > 0 || sharedSpecCount > 0)) {
+            0.09
+        } else if (regionMatch && candidate.kind == anchor.kind) {
+            0.03
+        } else 0.0
+
+        val formatAlignmentBonus = when {
+            anchor.visualFormat == VisualFormat.ANIME && candidate.visualFormat == VisualFormat.ANIME -> 0.14
+            anchor.visualFormat == VisualFormat.ANIMATION && candidate.visualFormat == VisualFormat.ANIMATION -> 0.10
+            anchor.visualFormat == VisualFormat.DOCUMENTARY && candidate.visualFormat == VisualFormat.DOCUMENTARY -> 0.14
+            anchor.visualFormat == VisualFormat.ANIME && candidate.visualFormat != VisualFormat.ANIME -> -0.06
+            anchor.visualFormat == VisualFormat.DOCUMENTARY && candidate.visualFormat != VisualFormat.DOCUMENTARY -> -0.10
+            else -> 0.0
+        }
+
+        val pacingBonus = if (anchor.pacingIntensity != null && anchor.pacingIntensity == candidate.pacingIntensity) {
+            0.05
+        } else 0.0
+
+        val genericGenreBonus = if (hasSharedGeneric && sharedThemesCount == 0 && sharedTonesCount == 0 && sharedSynopsisCount < 2) {
+            0.02
+        } else if (hasSharedGeneric) {
+            0.04
+        } else 0.0
+
+        val weightedStoryScore = (themeSim * 0.28) +
+            (subgenreSim * 0.20) +
+            (toneSim * 0.15) +
+            (synopsisSim * 0.18) +
+            (specificGenreSim * 0.14) +
+            (settingSim * 0.09) +
+            (structureSim * 0.08) +
+            (dynamicsSim * 0.06) +
+            franchiseBonus +
+            regionBonus +
+            formatAlignmentBonus +
+            pacingBonus +
+            genericGenreBonus
+
+        val confidenceFactor = ((anchor.metadataQuality * 0.55) + (candidate.metadataQuality * 0.45))
+            .coerceIn(0.40, 1.0)
+        return (weightedStoryScore * (0.65 + 0.35 * confidenceFactor)).coerceIn(0.0, 1.0)
+    }
+
     fun computeContentSimilarity(
         anchor: MediaContentProfile,
         candidate: MediaContentProfile
@@ -288,27 +447,43 @@ object MediaContentAnalyzer {
         val sharedThemes = anchor.themes intersect candidate.themes
         val sharedSubgenres = anchor.subgenres intersect candidate.subgenres
         val sharedTones = anchor.tones intersect candidate.tones
-        val sharedStructures = anchor.narrativeStructures intersect candidate.narrativeStructures
-        val sharedDynamics = anchor.characterDynamics intersect candidate.characterDynamics
+        val sharedStructuresCount = intersectionSize(anchor.narrativeStructures, candidate.narrativeStructures)
+        val sharedDynamicsCount = intersectionSize(anchor.characterDynamics, candidate.characterDynamics)
         val sharedSettings = anchor.settings intersect candidate.settings
-        val sharedSynopsisTokens = anchor.synopsisTokens intersect candidate.synopsisTokens
+        val sharedSynopsisCount = intersectionSize(anchor.synopsisTokens, candidate.synopsisTokens)
 
-        val specificAnchorGenres = anchor.normalizedGenres.filterNot { it in GENERIC_GENRES }.toSet()
-        val specificCandidateGenres = candidate.normalizedGenres.filterNot { it in GENERIC_GENRES }.toSet()
-        val sharedSpecificGenres = specificAnchorGenres intersect specificCandidateGenres
-        val sharedGenericGenres = (anchor.normalizedGenres intersect candidate.normalizedGenres) - sharedSpecificGenres
+        var anchorSpecCount = 0
+        var candSpecCount = 0
+        var sharedSpecCount = 0
+        var firstSharedSpecificGenre: String? = null
+        var hasSharedGeneric = false
+        for (g in anchor.normalizedGenres) {
+            val isGeneric = g in GENERIC_GENRES
+            if (!isGeneric) anchorSpecCount++
+            if (g in candidate.normalizedGenres) {
+                if (isGeneric) {
+                    hasSharedGeneric = true
+                } else {
+                    sharedSpecCount++
+                    if (firstSharedSpecificGenre == null) firstSharedSpecificGenre = g
+                }
+            }
+        }
+        for (g in candidate.normalizedGenres) {
+            if (g !in GENERIC_GENRES) candSpecCount++
+        }
 
-        val themeSim = jaccardOrOverlap(anchor.themes, candidate.themes)
-        val subgenreSim = jaccardOrOverlap(anchor.subgenres, candidate.subgenres)
-        val toneSim = jaccardOrOverlap(anchor.tones, candidate.tones)
-        val structureSim = jaccardOrOverlap(anchor.narrativeStructures, candidate.narrativeStructures)
-        val dynamicsSim = jaccardOrOverlap(anchor.characterDynamics, candidate.characterDynamics)
-        val settingSim = jaccardOrOverlap(anchor.settings, candidate.settings)
-        val synopsisSim = if (anchor.synopsisTokens.isNotEmpty() && candidate.synopsisTokens.isNotEmpty()) {
+        val themeSim = jaccardFromCounts(anchor.themes.size, candidate.themes.size, sharedThemes.size)
+        val subgenreSim = jaccardFromCounts(anchor.subgenres.size, candidate.subgenres.size, sharedSubgenres.size)
+        val toneSim = jaccardFromCounts(anchor.tones.size, candidate.tones.size, sharedTones.size)
+        val structureSim = jaccardFromCounts(anchor.narrativeStructures.size, candidate.narrativeStructures.size, sharedStructuresCount)
+        val dynamicsSim = jaccardFromCounts(anchor.characterDynamics.size, candidate.characterDynamics.size, sharedDynamicsCount)
+        val settingSim = jaccardFromCounts(anchor.settings.size, candidate.settings.size, sharedSettings.size)
+        val synopsisSim = if (anchor.synopsisTokens.isNotEmpty() && candidate.synopsisTokens.isNotEmpty() && sharedSynopsisCount > 0) {
             val denom = min(anchor.synopsisTokens.size, candidate.synopsisTokens.size).coerceAtLeast(4).toDouble()
-            (sharedSynopsisTokens.size / denom).coerceIn(0.0, 1.0)
+            (sharedSynopsisCount.toDouble() / denom).coerceIn(0.0, 1.0)
         } else 0.0
-        val specificGenreSim = jaccardOrOverlap(specificAnchorGenres, specificCandidateGenres)
+        val specificGenreSim = jaccardFromCounts(anchorSpecCount, candSpecCount, sharedSpecCount)
 
         val franchiseBonus = if (
             anchor.franchiseStem != null &&
@@ -316,7 +491,7 @@ object MediaContentAnalyzer {
         ) 0.28 else 0.0
 
         val regionMatch = anchor.regionCluster != null && anchor.regionCluster == candidate.regionCluster
-        val regionBonus = if (regionMatch && (sharedThemes.isNotEmpty() || sharedTones.isNotEmpty() || sharedSpecificGenres.isNotEmpty())) {
+        val regionBonus = if (regionMatch && (sharedThemes.isNotEmpty() || sharedTones.isNotEmpty() || sharedSpecCount > 0)) {
             0.09
         } else if (regionMatch && candidate.kind == anchor.kind) {
             0.03
@@ -350,9 +525,9 @@ object MediaContentAnalyzer {
             regionBonus +
             formatAlignmentBonus +
             pacingBonus +
-            if (sharedGenericGenres.isNotEmpty() && sharedThemes.isEmpty() && sharedTones.isEmpty() && sharedSynopsisTokens.size < 2) {
+            if (hasSharedGeneric && sharedThemes.isEmpty() && sharedTones.isEmpty() && sharedSynopsisCount < 2) {
                 0.02
-            } else if (sharedGenericGenres.isNotEmpty()) {
+            } else if (hasSharedGeneric) {
                 0.04
             } else 0.0
 
@@ -361,21 +536,21 @@ object MediaContentAnalyzer {
         val finalScore = (weightedStoryScore * (0.65 + 0.35 * confidenceFactor)).coerceIn(0.0, 1.0)
 
         val deepMatches = sharedThemes.size + sharedSubgenres.size + sharedTones.size +
-            sharedStructures.size + sharedSettings.size + sharedDynamics.size +
-            (if (sharedSynopsisTokens.size >= 2) 1 else 0) +
+            sharedStructuresCount + sharedSettings.size + sharedDynamicsCount +
+            (if (sharedSynopsisCount >= 2) 1 else 0) +
             (if (franchiseBonus > 0.0) 2 else 0)
 
         val hasMeaningfulSignal = (deepMatches >= 1 && finalScore >= 0.18) ||
-            (sharedSpecificGenres.size >= 2 && finalScore >= 0.22)
+            (sharedSpecCount >= 2 && finalScore >= 0.22)
 
-        val reasons = buildList {
+        val reasons = buildList(4) {
             if (franchiseBonus > 0.0) add("Same series universe")
             sharedThemes.firstOrNull()?.let { cueLabel(THEME_CUES, it)?.let(::add) }
             sharedSubgenres.firstOrNull()?.let { add(prettyToken(it)) }
             sharedTones.firstOrNull()?.let { cueLabel(TONE_CUES, it)?.let(::add) }
             sharedSettings.firstOrNull()?.let { cueLabel(SETTING_CUES, it)?.let(::add) }
-            if (isEmpty() && sharedSpecificGenres.isNotEmpty()) {
-                add(prettyToken(sharedSpecificGenres.first()))
+            if (isEmpty() && firstSharedSpecificGenre != null) {
+                add(prettyToken(firstSharedSpecificGenre))
             }
         }.distinct().take(2)
 
@@ -393,12 +568,12 @@ object MediaContentAnalyzer {
     internal fun canonicalGenreToken(raw: String): String {
         val cleaned = raw.trim().lowercase(Locale.US)
         return when {
-            cleaned in setOf("sci-fi", "scifi", "science fiction", "sci fi", "sci-fi & fantasy") -> "sci_fi"
-            cleaned in setOf("tv movie", "tv") -> "drama"
-            cleaned in setOf("action & adventure", "action") -> "action"
-            cleaned in setOf("war & politics") -> "war"
-            cleaned in setOf("kids", "children", "family") -> "family"
-            else -> cleaned.replace(Regex("[^a-z0-9]+"), "_").trim('_')
+            cleaned in SCI_FI_SYNONYMS -> "sci_fi"
+            cleaned in TV_SYNONYMS -> "drama"
+            cleaned in ACTION_SYNONYMS -> "action"
+            cleaned == "war & politics" -> "war"
+            cleaned in FAMILY_SYNONYMS -> "family"
+            else -> cleaned.replace(NON_ALNUM_REGEX, "_").trim('_')
         }.ifBlank { "other" }
     }
 
@@ -408,12 +583,12 @@ object MediaContentAnalyzer {
         return when {
             "nigeria" in c || "nollywood" in c || "ghana" in c -> "west_african"
             "korea" in c || l == "ko" || "korean" in l -> "korean"
-            "india" in c || l in setOf("hi", "ta", "te", "ml", "hindi", "tamil", "telugu") -> "indian"
+            "india" in c || l in INDIAN_LANGS -> "indian"
             "japan" in c || l == "ja" || "japanese" in l -> "japanese"
-            "china" in c || "taiwan" in c || "hong kong" in c || l in setOf("zh", "mandarin", "cantonese") -> "chinese"
+            "china" in c || "taiwan" in c || "hong kong" in c || l in CHINESE_LANGS -> "chinese"
             "united kingdom" in c || c == "uk" || "britain" in c || "ireland" in c || "australia" in c || "canada" in c -> "uk_commonwealth"
             "france" in c || "germany" in c || "spain" in c || "italy" in c || "sweden" in c || "denmark" in c || "norway" in c ||
-                l in setOf("fr", "de", "es", "it", "sv", "da", "no") -> "european"
+                l in EUROPEAN_LANGS -> "european"
             "mexico" in c || "brazil" in c || "argentina" in c || "colombia" in c || l == "pt" -> "latin_american"
             "united states" in c || c == "usa" || c == "us" -> "hollywood_us"
             else -> null
@@ -424,32 +599,43 @@ object MediaContentAnalyzer {
         var working = title.lowercase(Locale.US).trim()
         if (working.length < 4) return null
         // Strip colon/dash subtitle after a distinct stem (e.g., "Dune: Part Two" -> "dune")
-        val sepIdx = listOf(working.indexOf(':'), working.indexOf(" - "), working.indexOf(" part ")).filter { it > 0 }.minOrNull()
-        if (sepIdx != null && sepIdx >= 4) {
+        val cIdx = working.indexOf(':')
+        val dIdx = working.indexOf(" - ")
+        val pIdx = working.indexOf(" part ")
+        var sepIdx = Int.MAX_VALUE
+        if (cIdx > 0 && cIdx < sepIdx) sepIdx = cIdx
+        if (dIdx > 0 && dIdx < sepIdx) sepIdx = dIdx
+        if (pIdx > 0 && pIdx < sepIdx) sepIdx = pIdx
+        if (sepIdx != Int.MAX_VALUE && sepIdx >= 4) {
             working = working.substring(0, sepIdx).trim()
         }
         working = working
-            .replace(Regex("""\b(season|book|volume|vol\.?|chapter)\s*\d+\b"""), "")
-            .replace(Regex("""\b(part\s*(one|two|three|four|i|ii|iii|iv|v|\d+))\b"""), "")
-            .replace(Regex("""\s+\b(ii|iii|iv|v|[2-9])\b$"""), "")
-            .replace(Regex("""[^a-z0-9]+"""), "_")
+            .replace(FRANCHISE_SEASON_REGEX, "")
+            .replace(FRANCHISE_PART_REGEX, "")
+            .replace(FRANCHISE_ROMAN_SUFFIX_REGEX, "")
+            .replace(NON_ALNUM_REGEX, "_")
             .trim('_')
         return working.takeIf { it.length >= 4 && !it.startsWith("the_") } ?: working.removePrefix("the_").takeIf { it.length >= 5 }
     }
 
     private fun matchCues(cues: List<WeightedCue>, lowerText: String): Set<String> {
         if (lowerText.isBlank()) return emptySet()
-        val matched = linkedSetOf<String>()
+        var matched: LinkedHashSet<String>? = null
         for (cue in cues) {
-            if (cue.terms.any { term -> containsTerm(lowerText, term) }) {
-                matched.add(cue.id)
+            for (term in cue.terms) {
+                if (containsTerm(lowerText, term)) {
+                    if (matched == null) matched = LinkedHashSet(4)
+                    matched.add(cue.id)
+                    break
+                }
             }
         }
-        return matched
+        return matched ?: emptySet()
     }
 
     private fun inferTones(normalizedGenres: Set<String>, lowerText: String): Set<String> {
-        val tones = matchCues(TONE_CUES, lowerText).toMutableSet()
+        val baseTones = matchCues(TONE_CUES, lowerText)
+        val tones = if (baseTones.isEmpty()) LinkedHashSet<String>(4) else LinkedHashSet(baseTones)
         if ("horror" in normalizedGenres || "thriller" in normalizedGenres || "crime" in normalizedGenres) {
             if ("comedy" !in normalizedGenres && "dark_gritty" !in tones) {
                 tones.add("tense_suspenseful")
@@ -543,6 +729,7 @@ object MediaContentAnalyzer {
         normalizedGenres: Set<String>,
         themes: Set<String>,
         tones: Set<String>,
+        narrativeStructures: Set<String>,
         combinedText: String,
         durationMinutes: Int?
     ): PacingIntensity? {
@@ -552,7 +739,7 @@ object MediaContentAnalyzer {
         if ("comedy" in normalizedGenres || "romance" in normalizedGenres || "whimsical_playful" in tones) {
             return PacingIntensity.LIGHT_BREEZY
         }
-        if ("slow_burn_character" in matchCues(STRUCTURE_CUES, combinedText) ||
+        if ("slow_burn_character" in narrativeStructures ||
             "melancholic_poignant" in tones ||
             (durationMinutes != null && durationMinutes >= 135 && "drama" in normalizedGenres)
         ) {
@@ -562,16 +749,52 @@ object MediaContentAnalyzer {
     }
 
     private fun extractSynopsisTokens(title: String, summary: String, tags: List<String>): Set<String> {
-        val raw = "$title $summary ${tags.joinToString(" ")}"
-        if (raw.isBlank()) return emptySet()
-        return raw.lowercase(Locale.US)
-            .split(Regex("[^a-z0-9]+"))
-            .asSequence()
-            .map { it.trim() }
-            .filter { it.length >= 4 && it !in STOP_WORDS && !it.all { ch -> ch.isDigit() } }
-            .distinct()
-            .take(28)
-            .toSet()
+        if (title.isBlank() && summary.isBlank() && tags.isEmpty()) return emptySet()
+        val out = LinkedHashSet<String>(32)
+        val tokenBuf = StringBuilder(24)
+        fun scan(src: String) {
+            var allDigits = true
+            for (i in 0..src.length) {
+                val ch = if (i < src.length) src[i] else ' '
+                val lower = when {
+                    ch in 'a'..'z' -> {
+                        allDigits = false
+                        ch
+                    }
+                    ch in 'A'..'Z' -> {
+                        allDigits = false
+                        (ch.code + 32).toChar()
+                    }
+                    ch in '0'..'9' -> ch
+                    else -> '\u0000'
+                }
+                if (lower != '\u0000') {
+                    tokenBuf.append(lower)
+                } else if (tokenBuf.isNotEmpty()) {
+                    if (tokenBuf.length >= 4 && !allDigits) {
+                        val word = tokenBuf.toString()
+                        if (word !in STOP_WORDS) {
+                            out.add(word)
+                            if (out.size >= 28) {
+                                tokenBuf.setLength(0)
+                                return
+                            }
+                        }
+                    }
+                    tokenBuf.setLength(0)
+                    allDigits = true
+                }
+            }
+        }
+        scan(title)
+        if (out.size < 28 && summary.isNotEmpty()) scan(summary)
+        if (out.size < 28) {
+            for (tag in tags) {
+                scan(tag)
+                if (out.size >= 28) break
+            }
+        }
+        return out
     }
 
     private fun computeMetadataQuality(
@@ -590,7 +813,10 @@ object MediaContentAnalyzer {
             len >= 15 -> 0.12
             else -> 0.0
         }
-        val specificCount = normalizedGenres.count { it !in GENERIC_GENRES }
+        var specificCount = 0
+        for (g in normalizedGenres) {
+            if (g !in GENERIC_GENRES) specificCount++
+        }
         q += when {
             specificCount >= 2 -> 0.18
             specificCount == 1 -> 0.11
@@ -608,16 +834,24 @@ object MediaContentAnalyzer {
         if (' ' in term || '-' in term) return text.contains(term)
         val idx = text.indexOf(term)
         if (idx < 0) return false
-        val beforeOk = idx == 0 || !text[idx - 1].isLetterOrDigit()
-        return beforeOk
+        return idx == 0 || !text[idx - 1].isLetterOrDigit()
     }
 
-    private fun jaccardOrOverlap(a: Set<String>, b: Set<String>): Double {
-        if (a.isEmpty() || b.isEmpty()) return 0.0
-        val intersection = a.count { it in b }.toDouble()
-        if (intersection == 0.0) return 0.0
-        val union = (a.size + b.size - intersection).coerceAtLeast(1.0)
-        return (intersection / union).coerceIn(0.0, 1.0)
+    private fun intersectionSize(a: Set<String>, b: Set<String>): Int {
+        if (a.isEmpty() || b.isEmpty()) return 0
+        val smaller = if (a.size <= b.size) a else b
+        val larger = if (a.size <= b.size) b else a
+        var count = 0
+        for (item in smaller) {
+            if (item in larger) count++
+        }
+        return count
+    }
+
+    private fun jaccardFromCounts(sizeA: Int, sizeB: Int, inter: Int): Double {
+        if (inter <= 0 || sizeA == 0 || sizeB == 0) return 0.0
+        val union = (sizeA + sizeB - inter).coerceAtLeast(1).toDouble()
+        return (inter.toDouble() / union).coerceIn(0.0, 1.0)
     }
 
     private fun cueLabel(cues: List<WeightedCue>, id: String): String? =

@@ -38,7 +38,7 @@ object MoviesCacheJsonCodec {
                             id = sec.optString("id"),
                             title = sec.optString("title"),
                             subtitle = sec.optNullableString("subtitle"),
-                            style = SectionStyle.entries.firstOrNull { it.name == sec.optString("style") } ?: SectionStyle.RAIL,
+                            style = sectionStyleByName[sec.optString("style")] ?: SectionStyle.RAIL,
                             items = sec.optJSONArray("items").toSummaryList()
                         )
                     )
@@ -256,12 +256,14 @@ object MoviesCacheJsonCodec {
         }
     }.getOrNull()
 
+    private val sectionStyleByName: Map<String, SectionStyle> = SectionStyle.entries.associateBy { it.name }
+
     internal fun encodeSection(sec: BrowseSection): JSONObject = JSONObject().apply {
         put("id", sec.id)
         put("title", sec.title)
-        put("subtitle", sec.subtitle ?: JSONObject.NULL)
+        if (sec.subtitle != null) put("subtitle", sec.subtitle)
         put("style", sec.style.name)
-        put("items", JSONArray().apply { sec.items.forEach { put(encodeSummary(it)) } })
+        put("items", JSONArray().apply { for (item in sec.items) put(encodeSummary(item)) })
     }
 
     internal fun encodeSummary(item: MovieTitleSummary): JSONObject = JSONObject().apply {
@@ -269,52 +271,50 @@ object MoviesCacheJsonCodec {
         put("providerId", item.providerId)
         put("kind", item.kind.wireValue)
         put("title", item.title)
-        put("releaseYear", item.releaseYear ?: JSONObject.NULL)
-        put("rating", item.rating ?: JSONObject.NULL)
-        put("durationMinutes", item.durationMinutes ?: JSONObject.NULL)
-        put("posterUrl", item.posterUrl ?: JSONObject.NULL)
-        put("backdropUrl", item.backdropUrl ?: JSONObject.NULL)
-        put("genres", JSONArray(item.genres))
-        put("summary", item.summary ?: JSONObject.NULL)
-        put("language", item.language ?: JSONObject.NULL)
-        put("country", item.country ?: JSONObject.NULL)
-        put("detailPath", item.detailPath ?: JSONObject.NULL)
-        put("trailerUrl", item.trailerUrl ?: JSONObject.NULL)
+        item.releaseYear?.let { put("releaseYear", it) }
+        item.rating?.let { put("rating", it) }
+        item.durationMinutes?.let { put("durationMinutes", it) }
+        item.posterUrl?.let { put("posterUrl", it) }
+        item.backdropUrl?.let { put("backdropUrl", it) }
+        if (item.genres.isNotEmpty()) put("genres", JSONArray(item.genres))
+        item.summary?.let { put("summary", it) }
+        item.language?.let { put("language", it) }
+        item.country?.let { put("country", it) }
+        item.detailPath?.let { put("detailPath", it) }
+        item.trailerUrl?.let { put("trailerUrl", it) }
         if (item.trailerHeaders.isNotEmpty()) {
             put("trailerHeaders", JSONObject().apply {
                 item.trailerHeaders.forEach { (k, v) -> put(k, v) }
             })
         }
         put("sourceBadge", item.sourceBadge.name)
-        put("isPlayableHint", item.isPlayableHint)
-        put("imdbId", item.imdbId ?: JSONObject.NULL)
-        put("tvmazeId", item.tvmazeId ?: JSONObject.NULL)
-        put("canonicalId", item.canonicalId ?: JSONObject.NULL)
-        put("releaseDate", item.releaseDate ?: JSONObject.NULL)
-        put("addedAtMs", item.addedAtMs ?: JSONObject.NULL)
-        put("subjectType", item.subjectType ?: JSONObject.NULL)
-        put("posterBlurHash", item.posterBlurHash ?: JSONObject.NULL)
-        put("backdropBlurHash", item.backdropBlurHash ?: JSONObject.NULL)
-        put("backdropWidth", item.backdropWidth ?: JSONObject.NULL)
-        put("backdropHeight", item.backdropHeight ?: JSONObject.NULL)
+        if (item.isPlayableHint) put("isPlayableHint", true)
+        item.imdbId?.let { put("imdbId", it) }
+        item.tvmazeId?.let { put("tvmazeId", it) }
+        item.canonicalId?.let { put("canonicalId", it) }
+        item.releaseDate?.let { put("releaseDate", it) }
+        item.addedAtMs?.let { put("addedAtMs", it) }
+        item.subjectType?.let { put("subjectType", it) }
+        item.posterBlurHash?.let { put("posterBlurHash", it) }
+        item.backdropBlurHash?.let { put("backdropBlurHash", it) }
+        item.backdropWidth?.let { put("backdropWidth", it) }
+        item.backdropHeight?.let { put("backdropHeight", it) }
     }
 
     internal fun decodeSummary(o: JSONObject): MovieTitleSummary {
         val trailerHeadersObj = o.optJSONObject("trailerHeaders")
-        val trailerHeaders = buildMap<String, String> {
-            if (trailerHeadersObj != null) {
-                val keys = trailerHeadersObj.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    trailerHeadersObj.optNullableString(key)?.let { put(key, it) }
-                }
-            }
-        }
-        val subjectType = if (o.has("subjectType") && !o.isNull("subjectType")) {
-            o.optInt("subjectType").takeIf { it > 0 }
+        val trailerHeaders = if (trailerHeadersObj == null || trailerHeadersObj.length() == 0) {
+            emptyMap()
         } else {
-            null
+            val map = LinkedHashMap<String, String>(trailerHeadersObj.length() * 2)
+            val keys = trailerHeadersObj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                trailerHeadersObj.optNullableString(key)?.let { map[key] = it }
+            }
+            map
         }
+        val subjectType = o.optPositiveInt("subjectType")
         val rawKind = MediaKind.fromWire(o.optString("kind"))
         val resolvedKind = if (subjectType == 7) MediaKind.SHORT_DRAMA else rawKind
         return MovieTitleSummary(
@@ -322,9 +322,9 @@ object MoviesCacheJsonCodec {
             providerId = o.optString("providerId"),
             kind = resolvedKind,
             title = o.optString("title"),
-            releaseYear = if (o.isNull("releaseYear")) null else o.optInt("releaseYear"),
-            rating = if (o.isNull("rating")) null else o.optDouble("rating"),
-            durationMinutes = if (o.isNull("durationMinutes")) null else o.optInt("durationMinutes"),
+            releaseYear = o.optNullableInt("releaseYear"),
+            rating = o.optNullableDouble("rating"),
+            durationMinutes = o.optNullableInt("durationMinutes"),
             posterUrl = o.optNullableString("posterUrl"),
             backdropUrl = o.optNullableString("backdropUrl"),
             genres = o.optJSONArray("genres").toStringList(),
@@ -340,33 +340,76 @@ object MoviesCacheJsonCodec {
             tvmazeId = o.optNullableString("tvmazeId"),
             canonicalId = o.optNullableString("canonicalId"),
             releaseDate = o.optNullableString("releaseDate"),
-            addedAtMs = if (o.isNull("addedAtMs")) null else o.optLong("addedAtMs").takeIf { it > 0L },
+            addedAtMs = o.optPositiveLong("addedAtMs"),
             subjectType = subjectType,
             posterBlurHash = o.optNullableString("posterBlurHash"),
             backdropBlurHash = o.optNullableString("backdropBlurHash"),
-            backdropWidth = if (!o.has("backdropWidth") || o.isNull("backdropWidth")) null else o.optInt("backdropWidth").takeIf { it > 0 },
-            backdropHeight = if (!o.has("backdropHeight") || o.isNull("backdropHeight")) null else o.optInt("backdropHeight").takeIf { it > 0 }
+            backdropWidth = o.optPositiveInt("backdropWidth"),
+            backdropHeight = o.optPositiveInt("backdropHeight")
         )
     }
 
     private fun JSONArray?.toSummaryList(): List<MovieTitleSummary> {
         if (this == null) return emptyList()
-        return buildList {
-            for (i in 0 until length()) {
-                optJSONObject(i)?.let { add(decodeSummary(it)) }
-            }
+        val len = length()
+        if (len == 0) return emptyList()
+        val list = ArrayList<MovieTitleSummary>(len)
+        for (i in 0 until len) {
+            optJSONObject(i)?.let { list.add(decodeSummary(it)) }
         }
+        return list
     }
 
     private fun JSONArray?.toStringList(): List<String> {
         if (this == null) return emptyList()
-        return buildList {
-            for (i in 0 until length()) {
-                optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
-            }
+        val len = length()
+        if (len == 0) return emptyList()
+        val list = ArrayList<String>(len)
+        for (i in 0 until len) {
+            val s = optString(i)
+            if (s.isNotBlank()) list.add(s)
+        }
+        return list
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        val raw = opt(key) ?: return null
+        if (raw === JSONObject.NULL) return null
+        val str = raw as? String ?: raw.toString()
+        return str.takeIf { it.isNotBlank() }
+    }
+
+    private fun JSONObject.optNullableInt(key: String): Int? {
+        val raw = opt(key) ?: return null
+        if (raw === JSONObject.NULL) return null
+        return when (raw) {
+            is Number -> raw.toInt()
+            is String -> raw.toIntOrNull()
+            else -> null
         }
     }
 
-    private fun JSONObject.optNullableString(key: String): String? =
-        if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
+    private fun JSONObject.optPositiveInt(key: String): Int? =
+        optNullableInt(key)?.takeIf { it > 0 }
+
+    private fun JSONObject.optPositiveLong(key: String): Long? {
+        val raw = opt(key) ?: return null
+        if (raw === JSONObject.NULL) return null
+        val v = when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.toLongOrNull()
+            else -> null
+        }
+        return v?.takeIf { it > 0L }
+    }
+
+    private fun JSONObject.optNullableDouble(key: String): Double? {
+        val raw = opt(key) ?: return null
+        if (raw === JSONObject.NULL) return null
+        return when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.toDoubleOrNull()
+            else -> null
+        }
+    }
 }

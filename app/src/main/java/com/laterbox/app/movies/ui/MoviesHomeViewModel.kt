@@ -1337,10 +1337,6 @@ class MoviesHomeViewModel(
     }
 
     fun refresh() {
-        // Guard against duplicate rapid Retry / pull-to-refresh taps while an explicit refresh is already running.
-        if (loadJob?.isActive == true && pendingExplicitRefreshApply) {
-            return
-        }
         pendingExplicitRefreshApply = true
         val existing = activeSessionSnapshot?.takeIf { it.processSessionId == processSessionId }
         if (existing != null) {
