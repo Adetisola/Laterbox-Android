@@ -181,10 +181,14 @@ fun WatchContainerScreen(
     var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
     var isDownloadsSearchExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var isWatchlistSearchExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(selectedSegment) {
         if (selectedSegment != WatchTabSegment.DOWNLOADS) {
             isDownloadsSearchExpanded = false
+        }
+        if (selectedSegment != WatchTabSegment.WATCHLIST) {
+            isWatchlistSearchExpanded = false
         }
     }
 
@@ -307,6 +311,9 @@ fun WatchContainerScreen(
                         titleReactions = moviesUiState.titleReactions,
                         onSetTitleReaction = onSetTitleReaction,
                         showHeader = false,
+                        topChromePadding = topBarHeightDp,
+                        isSearchExpanded = isWatchlistSearchExpanded,
+                        onSearchExpandedChange = { isWatchlistSearchExpanded = it },
                         onOpenViewingHistory = onOpenViewingHistory
                     )
                 }
@@ -324,17 +331,21 @@ fun WatchContainerScreen(
                 LaterboxIconButton(
                     iconRes = LaterboxIcons.Search,
                     contentDescription = when (selectedSegment) {
-                        WatchTabSegment.DOWNLOADS -> "Search downloads"
-                        WatchTabSegment.WATCHLIST -> "Search watchlist"
+                        WatchTabSegment.DOWNLOADS -> if (isDownloadsSearchExpanded) "Close downloads search" else "Search downloads"
+                        WatchTabSegment.WATCHLIST -> if (isWatchlistSearchExpanded) "Close watchlist search" else "Search watchlist"
                         WatchTabSegment.DISCOVER -> "Search movies and TV"
                     },
-                    selected = selectedSegment == WatchTabSegment.DOWNLOADS && isDownloadsSearchExpanded,
+                    selected = (selectedSegment == WatchTabSegment.DOWNLOADS && isDownloadsSearchExpanded) ||
+                        (selectedSegment == WatchTabSegment.WATCHLIST && isWatchlistSearchExpanded),
                     onClick = {
                         when (selectedSegment) {
                             WatchTabSegment.DOWNLOADS -> {
                                 isDownloadsSearchExpanded = !isDownloadsSearchExpanded
                             }
-                            WatchTabSegment.DISCOVER, WatchTabSegment.WATCHLIST -> {
+                            WatchTabSegment.WATCHLIST -> {
+                                isWatchlistSearchExpanded = !isWatchlistSearchExpanded
+                            }
+                            WatchTabSegment.DISCOVER -> {
                                 if (onOpenSearch != null) {
                                     onOpenSearch()
                                 } else {
@@ -345,10 +356,10 @@ fun WatchContainerScreen(
                         }
                     },
                     modifier = Modifier.testTag(
-                        if (selectedSegment == WatchTabSegment.DOWNLOADS) {
-                            "downloads_header_search_button"
-                        } else {
-                            "movies_search_button"
+                        when (selectedSegment) {
+                            WatchTabSegment.DOWNLOADS -> "downloads_header_search_button"
+                            WatchTabSegment.WATCHLIST -> "watchlist_search_button"
+                            WatchTabSegment.DISCOVER -> "movies_search_button"
                         }
                     )
                 )

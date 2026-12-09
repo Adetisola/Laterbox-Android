@@ -85,6 +85,17 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import java.util.Calendar
 
+object HomeHeaderIntroSession {
+    const val INTRO_DURATION_MS: Long = 2_200L
+
+    @Volatile
+    var hasPlayedBrandIntro: Boolean = false
+
+    fun resetForTests() {
+        hasPlayedBrandIntro = false
+    }
+}
+
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
@@ -585,9 +596,67 @@ fun HomeScreen(
         }
         }
 
+        val reduceMotion = com.laterbox.app.ui.theme.rememberReducedMotion()
+        var showBrandIntro by remember {
+            androidx.compose.runtime.mutableStateOf(!reduceMotion && !HomeHeaderIntroSession.hasPlayedBrandIntro)
+        }
+        LaunchedEffect(reduceMotion) {
+            if (reduceMotion) {
+                showBrandIntro = false
+                HomeHeaderIntroSession.hasPlayedBrandIntro = true
+            } else if (showBrandIntro) {
+                kotlinx.coroutines.delay(HomeHeaderIntroSession.INTRO_DURATION_MS)
+                showBrandIntro = false
+                HomeHeaderIntroSession.hasPlayedBrandIntro = true
+            }
+        }
+
         LaterboxPrimaryTopBar(
             title = greetingTitle,
             subtitle = null,
+            titleContent = {
+                androidx.compose.animation.AnimatedContent(
+                    targetState = showBrandIntro,
+                    transitionSpec = {
+                        androidx.compose.animation.ContentTransform(
+                            targetContentEnter = androidx.compose.animation.fadeIn(
+                                animationSpec = androidx.compose.animation.core.tween(320)
+                            ) + androidx.compose.animation.slideInVertically(
+                                animationSpec = androidx.compose.animation.core.tween(320),
+                                initialOffsetY = { it / 4 }
+                            ),
+                            initialContentExit = androidx.compose.animation.fadeOut(
+                                animationSpec = androidx.compose.animation.core.tween(240)
+                            ) + androidx.compose.animation.slideOutVertically(
+                                animationSpec = androidx.compose.animation.core.tween(240),
+                                targetOffsetY = { -it / 4 }
+                            )
+                        )
+                    },
+                    label = "home_header_brand_to_greeting"
+                ) { isIntro ->
+                    if (isIntro) {
+                        com.laterbox.app.ui.components.LaterboxBrandLockup(
+                            compact = true,
+                            modifier = Modifier.testTag("home_cold_start_brand_intro")
+                        )
+                    } else {
+                        val titleStyle = if (greetingTitle.length > 14) {
+                            typography.editorialDisplay.copy(fontSize = 22.sp, lineHeight = 26.sp)
+                        } else {
+                            typography.editorialDisplay
+                        }
+                        Text(
+                            text = greetingTitle,
+                            style = titleStyle,
+                            color = colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("home_header_greeting")
+                        )
+                    }
+                }
+            },
             showAssistant = assistantEnabled,
             onAssistantClick = onAssistantClick,
             unreadNotificationsCount = uiState.unreadNotificationCount,

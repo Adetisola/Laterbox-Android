@@ -353,14 +353,15 @@ fun InboxScreen(
                 )
             }
         } else {
-            val subtitleText = when (uiState.activeTabScope) {
-                InboxTabScope.UNREAD -> if (uiState.unreadInboxCount > 0) "${uiState.unreadInboxCount} unread waiting" else "All caught up"
-                InboxTabScope.ARCHIVE -> if (uiState.archivedLinksCount > 0) "${uiState.archivedLinksCount} archived items" else "Saved archive"
-                InboxTabScope.ALL -> if (uiState.unreadInboxCount > 0) "${uiState.unreadInboxCount} unread · For later, whenever you're ready" else "For later, whenever you're ready"
-            }
             com.laterbox.app.ui.components.LaterboxPrimaryTopBar(
                 title = "Inbox",
-                subtitle = subtitleText,
+                subtitle = null,
+                titleContent = {
+                    com.laterbox.app.ui.components.LaterboxBrandLockup(
+                        compact = true,
+                        modifier = Modifier.testTag("inbox_brand_lockup")
+                    )
+                },
                 onQuickSaveClick = onAddLinkClick,
                 showAssistant = showAssistantButton,
                 onAssistantClick = onAssistantClick,

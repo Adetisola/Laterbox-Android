@@ -37,12 +37,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.laterbox.app.domain.model.Collection
 import com.laterbox.app.movies.domain.model.MediaKind
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
@@ -81,6 +83,9 @@ fun MoviesWatchlistScreen(
     titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
     onSetTitleReaction: (MovieTitleSummary, com.laterbox.app.data.local.entity.TitleReaction?) -> Unit = { _, _ -> },
     showHeader: Boolean = true,
+    topChromePadding: androidx.compose.ui.unit.Dp = 0.dp,
+    isSearchExpanded: Boolean? = null,
+    onSearchExpandedChange: ((Boolean) -> Unit)? = null,
     onOpenViewingHistory: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -89,17 +94,70 @@ fun MoviesWatchlistScreen(
     val spacing = LaterboxTheme.spacing
     val bottomChromePadding = maxOf(32.dp, LaterboxTheme.bottomChromePadding + 16.dp)
     var kindFilter by remember { mutableStateOf(WatchlistKindFilter.ALL) }
+    var internalSearchExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val effectiveSearchExpanded = isSearchExpanded ?: internalSearchExpanded
+    val setSearchExpanded: (Boolean) -> Unit = { expanded ->
+        internalSearchExpanded = expanded
+        onSearchExpandedChange?.invoke(expanded)
+    }
+    var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var collectionPickerTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
     var shareSheetTarget by remember { mutableStateOf<MovieTitleSummary?>(null) }
 
+    val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var searchFieldValue by remember {
+        mutableStateOf(
+            androidx.compose.ui.text.input.TextFieldValue(
+                text = searchQuery,
+                selection = androidx.compose.ui.text.TextRange(searchQuery.length)
+            )
+        )
+    }
+    androidx.compose.runtime.LaunchedEffect(searchQuery) {
+        if (searchFieldValue.text != searchQuery) {
+            searchFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+                text = searchQuery,
+                selection = androidx.compose.ui.text.TextRange(searchQuery.length)
+            )
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(effectiveSearchExpanded) {
+        if (effectiveSearchExpanded) {
+            searchFieldValue = androidx.compose.ui.text.input.TextFieldValue(
+                text = searchQuery,
+                selection = androidx.compose.ui.text.TextRange(searchQuery.length)
+            )
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        } else {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            if (searchQuery.isNotEmpty()) {
+                searchQuery = ""
+            }
+        }
+    }
+
     val offlineLookup = remember(offlineMatches) { OfflineMediaLookup.from(offlineMatches) }
 
-    val filteredItems = remember(watchlist, kindFilter) {
-        when (kindFilter) {
+    val trimmedQuery = searchQuery.trim()
+    val filteredItems = remember(watchlist, kindFilter, trimmedQuery) {
+        val byKind = when (kindFilter) {
             WatchlistKindFilter.ALL -> watchlist
             WatchlistKindFilter.MOVIES -> watchlist.filter { it.kind == MediaKind.MOVIE }
             WatchlistKindFilter.TV_SERIES -> watchlist.filter { it.kind == MediaKind.TV_SERIES }
             WatchlistKindFilter.SHORT_DRAMAS -> watchlist.filter { it.kind == MediaKind.SHORT_DRAMA }
+        }
+        if (trimmedQuery.isBlank()) {
+            byKind
+        } else {
+            byKind.filter { item ->
+                item.title.contains(trimmedQuery, ignoreCase = true) ||
+                    item.genres.any { it.contains(trimmedQuery, ignoreCase = true) } ||
+                    item.releaseYear?.toString()?.contains(trimmedQuery) == true
+            }
         }
     }
 
@@ -139,7 +197,79 @@ fun MoviesWatchlistScreen(
     val topBarHeightDp = if (showHeader) {
         if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 60.dp
     } else {
-        0.dp
+        topChromePadding
+    }
+
+    val expandableSearchBar: @Composable () -> Unit = {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = effectiveSearchExpanded,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colors.surfacePrimary,
+                border = BorderStroke(spacing.hairline, colors.borderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(LaterboxIcons.Search),
+                        contentDescription = null,
+                        tint = colors.textTertiary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchFieldValue.text.isEmpty()) {
+                            Text(
+                                text = "Search watchlist...",
+                                style = typography.bodyPrimary,
+                                color = colors.textTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = searchFieldValue,
+                            onValueChange = { updated ->
+                                searchFieldValue = updated
+                                searchQuery = updated.text
+                            },
+                            singleLine = true,
+                            textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accentPrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .testTag("watchlist_search_input")
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        androidx.compose.material3.IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier
+                                .size(24.dp)
+                                .testTag("watchlist_search_clear")
+                        ) {
+                            Icon(
+                                painter = painterResource(LaterboxIcons.Close),
+                                contentDescription = "Clear search",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     val filterChipsRow: @Composable () -> Unit = {
@@ -220,7 +350,10 @@ fun MoviesWatchlistScreen(
                             .fillMaxSize()
                             .padding(top = topBarHeightDp)
                     ) {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp)) { filterChipsRow() }
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            expandableSearchBar()
+                            filterChipsRow()
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -247,7 +380,7 @@ fun MoviesWatchlistScreen(
                                     text = if (watchlist.isEmpty()) {
                                         "Bookmark movies and TV series from discovery or detail pages to watch later."
                                     } else {
-                                        "Try switching filters or exploring more titles."
+                                        "Try switching filters or clearing your search."
                                     },
                                     style = typography.bodySecondary,
                                     color = colors.textSecondary
@@ -283,7 +416,10 @@ fun MoviesWatchlistScreen(
                             span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
                             contentType = "filter_chips"
                         ) {
-                            filterChipsRow()
+                            Column {
+                                expandableSearchBar()
+                                filterChipsRow()
+                            }
                         }
                         items(filteredItems, key = { "wl_grid_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                             val offlineAvail = offlineLookup.availabilityForTitle(item)
@@ -318,6 +454,7 @@ fun MoviesWatchlistScreen(
             com.laterbox.app.ui.components.LaterboxFrostedChildTopBar(
                 title = "Watchlist",
                 subtitle = "${filteredItems.size} saved title${if (filteredItems.size == 1) "" else "s"}",
+                titleStyle = typography.editorialDisplay.copy(fontSize = 24.sp, lineHeight = 28.sp),
                 onBackClick = onBackClick,
                 backButtonTestTag = "watchlist_back_button",
                 hazeState = topBarHazeState,
@@ -325,7 +462,16 @@ fun MoviesWatchlistScreen(
                     .align(Alignment.TopCenter)
                     .then(
                         com.laterbox.app.ui.components.LaterboxHazeHelper.measureHeight { topBarHeightPx = it }
+                    ),
+                actions = {
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Search,
+                        contentDescription = if (effectiveSearchExpanded) "Close watchlist search" else "Search watchlist",
+                        selected = effectiveSearchExpanded,
+                        onClick = { setSearchExpanded(!effectiveSearchExpanded) },
+                        modifier = Modifier.testTag("watchlist_search_button")
                     )
+                }
             )
         }
     }

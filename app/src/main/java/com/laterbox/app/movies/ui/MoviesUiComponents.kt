@@ -1535,39 +1535,35 @@ fun MoviesHeroCarousel(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = item.title,
-                                    style = typography.editorialTitle.copy(
-                                        fontSize = 22.sp,
-                                        lineHeight = 26.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("movies_hero_title_cta_row_${item.id}"),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = typography.editorialTitle.copy(
+                                            fontSize = 21.sp,
+                                            lineHeight = 25.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("movies_hero_title_${item.id}")
+                                    )
                                     com.laterbox.app.ui.components.LaterboxPrimaryButton(
                                         text = if (item.isPlayableHint) "Watch now" else "Open details",
                                         leadingIcon = if (item.isPlayableHint) LaterboxIcons.Play else LaterboxIcons.Movies,
                                         onClick = {
                                             if (item.isPlayableHint) onPlayClick(item) else onBannerClick(item)
-                                        }
+                                        },
+                                        modifier = Modifier.testTag("movies_hero_primary_cta_${item.id}")
                                     )
-                                    OutlinedButton(
-                                        onClick = { onBannerClick(item) },
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                        modifier = Modifier.heightIn(min = 42.dp)
-                                    ) {
-                                        Text(
-                                            text = "Details",
-                                            style = typography.buttonLabel.copy(fontSize = 13.sp)
-                                        )
-                                    }
                                 }
                             }
                         }

@@ -112,6 +112,7 @@ fun LaterboxPrimaryTopBar(
     modifier: Modifier = Modifier,
     translucent: Boolean = true,
     hazeState: dev.chrisbanes.haze.HazeState? = null,
+    titleContent: (@Composable () -> Unit)? = null,
     extraLeadingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
@@ -140,41 +141,52 @@ fun LaterboxPrimaryTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            val actionCount = listOf(
-                onQuickSaveClick != null,
-                showAssistant && onAssistantClick != null,
-                onNotificationsClick != null,
-                onSettingsClick != null,
-                extraLeadingActions != null
-            ).count { it }
-            val hasSpace = title.contains(' ')
-            val titleStyle = when {
-                !hasSpace && title.length > 8 && actionCount >= 4 -> typography.editorialDisplay.copy(
-                    fontSize = 21.sp,
-                    lineHeight = 25.sp
-                )
-                title.length > 14 -> typography.editorialDisplay.copy(
-                    fontSize = 22.sp,
-                    lineHeight = 26.sp
-                )
-                else -> typography.editorialDisplay
+        if (titleContent != null) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = spacing.xs),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                titleContent()
             }
-            Text(
-                text = title,
-                style = titleStyle,
-                color = colors.textPrimary,
-                maxLines = if (hasSpace) 2 else 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
+        } else {
+            Column(modifier = Modifier.weight(1f)) {
+                val actionCount = listOf(
+                    onQuickSaveClick != null,
+                    showAssistant && onAssistantClick != null,
+                    onNotificationsClick != null,
+                    onSettingsClick != null,
+                    extraLeadingActions != null
+                ).count { it }
+                val hasSpace = title.contains(' ')
+                val titleStyle = when {
+                    !hasSpace && title.length > 8 && actionCount >= 4 -> typography.editorialDisplay.copy(
+                        fontSize = 21.sp,
+                        lineHeight = 25.sp
+                    )
+                    title.length > 14 -> typography.editorialDisplay.copy(
+                        fontSize = 22.sp,
+                        lineHeight = 26.sp
+                    )
+                    else -> typography.editorialDisplay
+                }
                 Text(
-                    text = subtitle,
-                    style = typography.metaText,
-                    color = colors.textSecondary,
-                    maxLines = 1,
+                    text = title,
+                    style = titleStyle,
+                    color = colors.textPrimary,
+                    maxLines = if (hasSpace) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = typography.metaText,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -248,8 +260,53 @@ fun LaterboxPrimaryTopBar(
 }
 
 /**
+ * Shared enlarged Laterbox brand lockup (logo mark + Newsreader wordmark) used across
+ * Watch, Downloads, Profile, Inbox, and Home's cold-start intro header.
+ */
+@Composable
+fun LaterboxBrandLockup(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val markSize = if (compact) 34.dp else 40.dp
+    val cornerRadius = if (compact) 9.dp else 10.dp
+    val wordmarkSize = if (compact) 23.sp else 25.sp
+    val wordmarkLineHeight = if (compact) 27.sp else 29.sp
+
+    Row(
+        modifier = modifier.testTag("laterbox_brand_lockup"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
+    ) {
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(id = com.laterbox.app.R.drawable.ic_laterbox_brand_mark),
+            contentDescription = "Laterbox logo",
+            modifier = Modifier
+                .size(markSize)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(cornerRadius))
+                .testTag("laterbox_brand_mark")
+        )
+        Text(
+            text = "Laterbox",
+            style = typography.editorialDisplay.copy(
+                fontSize = wordmarkSize,
+                lineHeight = wordmarkLineHeight,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                letterSpacing = (-0.35).sp
+            ),
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("laterbox_brand_wordmark")
+        )
+    }
+}
+
+/**
  * Branded top header for Watch, Downloads, and Profile:
- * - Left: Laterbox logo mark + editorial wordmark.
+ * - Left: Enlarged Laterbox logo mark + editorial wordmark.
  * - Right: destination-specific actions (e.g. Search + Notifications for Watch/Downloads;
  *   Notifications + gear Settings for Profile).
  * - Genuine translucent frosted backdrop blur matching the docked bottom bar chrome.
@@ -262,7 +319,6 @@ fun LaterboxBrandedTopBar(
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
-    val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
 
     val chromeModifier = if (translucent) {
@@ -288,31 +344,11 @@ fun LaterboxBrandedTopBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(id = com.laterbox.app.R.drawable.ic_laterbox_brand_mark),
-                    contentDescription = "Laterbox logo",
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(7.dp))
-                        .testTag("laterbox_brand_mark")
-                )
-                Text(
-                    text = "Laterbox",
-                    style = typography.editorialDisplay.copy(
-                        fontSize = 21.sp,
-                        lineHeight = 25.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                        letterSpacing = (-0.3).sp
-                    ),
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            LaterboxBrandLockup(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = spacing.xs)
+            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -340,6 +376,7 @@ fun LaterboxFrostedChildTopBar(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    titleStyle: androidx.compose.ui.text.TextStyle? = null,
     backButtonTestTag: String? = null,
     hazeState: dev.chrisbanes.haze.HazeState? = null,
     translucent: Boolean = true,
@@ -385,7 +422,7 @@ fun LaterboxFrostedChildTopBar(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = typography.titleLarge,
+                    style = titleStyle ?: typography.titleLarge,
                     color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
