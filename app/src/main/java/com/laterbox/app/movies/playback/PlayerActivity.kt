@@ -172,11 +172,13 @@ class PlayerActivity : ComponentActivity() {
                                     BrowserLauncher.openUrl(this@PlayerActivity, url, colors)
                                 },
                                 onDownloadSource = moviePlayerViewModel::downloadSource,
+                                onDownloadSubtitleTrack = moviePlayerViewModel::downloadSubtitleTrack,
+                                onRetryFailedSubtitles = moviePlayerViewModel::retryFailedSubtitles,
                                 onDismissDownloadStatus = moviePlayerViewModel::clearDownloadStatus,
                                 onDismissPlaybackNotice = moviePlayerViewModel::clearPlaybackNotice,
                                 onSelectAudioDub = moviePlayerViewModel::selectAudioDub,
                                 onSelectInStreamAudio = moviePlayerViewModel::saveStreamAudioPreference,
-                                onNextEpisode = moviePlayerViewModel::playNextEpisode,
+                                onNextEpisode = { moviePlayerViewModel.playNextEpisode() },
                                 onSubtitleStyleChange = moviePlayerViewModel::updateSubtitleStyle,
                                 onToggleAmbientMode = moviePlayerViewModel::setAmbientModeEnabled,
                                 onOpenRelatedTitle = { relProvider, relId ->
@@ -212,6 +214,9 @@ class PlayerActivity : ComponentActivity() {
                             )
                         }
                         is PlaybackSessionTarget.LocalVideo -> {
+                            val moviePlayerViewModel: MoviePlayerViewModel = viewModel(
+                                factory = AppViewModelProvider.Factory
+                            )
                             var localAsset by remember(activeTarget.assetId) {
                                 mutableStateOf<MediaAsset?>(null)
                             }
@@ -227,6 +232,28 @@ class PlayerActivity : ComponentActivity() {
                                     assetMissing = true
                                 } else {
                                     localAsset = loaded
+                                    val direct = java.io.File(loaded.localPath)
+                                    val resolvedFile = if (direct.isAbsolute && direct.exists()) {
+                                        direct
+                                    } else {
+                                        java.io.File(filesDir, "media/${loaded.localPath}")
+                                    }
+                                    val playbackUriString = when {
+                                        resolvedFile.exists() -> android.net.Uri.fromFile(resolvedFile).toString()
+                                        !loaded.exportedUri.isNullOrBlank() -> loaded.exportedUri
+                                        loaded.localPath.startsWith("content://") ||
+                                            loaded.localPath.startsWith("file://") ||
+                                            loaded.localPath.startsWith("http") -> loaded.localPath
+                                        else -> android.net.Uri.fromFile(resolvedFile).toString()
+                                    }
+                                    val displayTitle = loaded.title?.takeIf { it.isNotBlank() }
+                                        ?: resolvedFile.name.takeIf { it.isNotBlank() }
+                                        ?: "Saved Video"
+                                    moviePlayerViewModel.loadLocalAsset(
+                                        asset = loaded,
+                                        playbackUriString = playbackUriString,
+                                        displayTitle = displayTitle
+                                    )
                                 }
                             }
                             LaunchedEffect(assetMissing) {
@@ -247,44 +274,101 @@ class PlayerActivity : ComponentActivity() {
                                     CircularProgressIndicator(color = LaterboxTheme.colors.accentPrimary)
                                 }
                             } else {
-                                val localPrefs = remember(preferences) {
-                                    PlayerPlaybackPreferences(
-                                        doubleTapSeekSeconds = preferences.moviesDoubleTapSeekSeconds,
-                                        swipeToSeekEnabled = preferences.moviesSwipeToSeekEnabled,
-                                        swipeSeekSensitivity = preferences.moviesSwipeSeekSensitivity,
-                                        brightnessGestureEnabled = preferences.moviesBrightnessGestureEnabled,
-                                        volumeGestureEnabled = preferences.moviesVolumeGestureEnabled,
-                                        autoplayNextEpisode = preferences.moviesAutoplayNextEpisode,
-                                        autoplayCountdownSeconds = preferences.moviesAutoplayCountdownSeconds,
-                                        showSkipButtons = preferences.moviesShowSkipButtons,
-                                        autoSkipIntro = preferences.moviesAutoSkipIntro,
-                                        autoSkipCredits = preferences.moviesAutoSkipCredits,
-                                        defaultQualityHeight = preferences.moviesDefaultQualityHeight,
-                                        subtitleStyle = preferences.toSubtitleStyleConfig(),
-                                        ambientModeEnabled = preferences.moviesAmbientModeEnabled
-                                    )
-                                }
-                                LocalVideoPlayerScreen(
-                                    asset = asset,
+                                val playerState by moviePlayerViewModel.uiState.collectAsState()
+                                MoviePlayerScreen(
+                                    uiState = playerState,
+                                    sessionTargetOverride = activeTarget,
                                     onBackClick = { finishToMainWithMiniPlayer() },
                                     onTryEnterPipOnBack = { enterNativePipFromPlayer() },
-                                    playbackPreferences = localPrefs,
-                                    onSubtitleStyleChange = { style ->
-                                        lifecycleScope.launch {
-                                            container.userPreferencesRepository.setSubtitleStyleConfig(style)
+                                    onRetry = {
+                                        val direct = java.io.File(asset.localPath)
+                                        val resolvedFile = if (direct.isAbsolute && direct.exists()) {
+                                            direct
+                                        } else {
+                                            java.io.File(filesDir, "media/${asset.localPath}")
                                         }
-                                    },
-                                    onToggleAmbientMode = { enabled ->
-                                        lifecycleScope.launch {
-                                            container.userPreferencesRepository.setMoviesAmbientModeEnabled(enabled)
+                                        val uriStr = if (resolvedFile.exists()) {
+                                            android.net.Uri.fromFile(resolvedFile).toString()
+                                        } else {
+                                            asset.exportedUri ?: asset.localPath
                                         }
+                                        moviePlayerViewModel.loadLocalAsset(
+                                            asset = asset,
+                                            playbackUriString = uriStr,
+                                            displayTitle = asset.title?.takeIf { it.isNotBlank() } ?: "Saved Video",
+                                            forceReload = true
+                                        )
                                     },
-                                    onSwitchLocalAsset = { nextAssetId ->
-                                        val nextTarget = PlaybackSessionTarget.LocalVideo(nextAssetId)
-                                        pipLifecycleTracker.onMediaReplaced()
-                                        ownedSessionGeneration = LaterboxPlaybackBridge.prepareMediaReplacement(nextTarget)
-                                        launchTargetState.value = nextTarget
-                                    }
+                                    onSelectSource = moviePlayerViewModel::selectSource,
+                                    onPlaybackSourceFailed = moviePlayerViewModel::handlePlaybackSourceFailure,
+                                    onPlaybackSourceFailedDetailed = { failedUrl, posMs, info ->
+                                        moviePlayerViewModel.handlePlaybackSourceFailure(
+                                            failedSourceUrl = failedUrl,
+                                            currentPositionMs = posMs,
+                                            httpStatusCode = info?.statusCode,
+                                            retryAfterSeconds = info?.retryAfterSeconds,
+                                            failingHost = info?.failingHost
+                                        )
+                                    },
+                                    onSelectSubtitle = moviePlayerViewModel::selectSubtitle,
+                                    onSaveProgress = moviePlayerViewModel::saveProgress,
+                                    onSaveProgressForEpisode = moviePlayerViewModel::saveProgressForEpisode,
+                                    onSaveProgressWithState = moviePlayerViewModel::saveProgressWithPlaybackState,
+                                    onFetchSegmentsIfNeeded = moviePlayerViewModel::fetchSegmentMarkersIfNeeded,
+                                    onLogPlaybackMilestone = moviePlayerViewModel::logPlaybackMilestone,
+                                    onLogSegmentSkipped = moviePlayerViewModel::logSegmentSkipped,
+                                    onOpenExternalUrl = { url ->
+                                        BrowserLauncher.openUrl(this@PlayerActivity, url, colors)
+                                    },
+                                    onDownloadSource = moviePlayerViewModel::downloadSource,
+                                    onDownloadSubtitleTrack = moviePlayerViewModel::downloadSubtitleTrack,
+                                    onRetryFailedSubtitles = moviePlayerViewModel::retryFailedSubtitles,
+                                    onDismissDownloadStatus = moviePlayerViewModel::clearDownloadStatus,
+                                    onDismissPlaybackNotice = moviePlayerViewModel::clearPlaybackNotice,
+                                    onSelectAudioDub = moviePlayerViewModel::selectAudioDub,
+                                    onSelectInStreamAudio = moviePlayerViewModel::saveStreamAudioPreference,
+                                    onNextEpisode = {
+                                        moviePlayerViewModel.playNextEpisode(
+                                            onSwitchLocalAsset = { nextAssetId ->
+                                                val nextTarget = PlaybackSessionTarget.LocalVideo(nextAssetId)
+                                                pipLifecycleTracker.onMediaReplaced()
+                                                ownedSessionGeneration = LaterboxPlaybackBridge.prepareMediaReplacement(nextTarget)
+                                                launchTargetState.value = nextTarget
+                                            }
+                                        )
+                                    },
+                                    onSubtitleStyleChange = moviePlayerViewModel::updateSubtitleStyle,
+                                    onToggleAmbientMode = moviePlayerViewModel::setAmbientModeEnabled,
+                                    onOpenRelatedTitle = { relProvider, relId ->
+                                        LaterboxPlaybackBridge.activePlayer?.let { player ->
+                                            moviePlayerViewModel.reportPlaybackExit(
+                                                positionMs = player.currentPosition,
+                                                durationMs = player.duration
+                                            )
+                                        }
+                                        LaterboxPlaybackBridge.stopAndDetach(applicationContext)
+                                        val detailIntent = Intent(this@PlayerActivity, MainActivity::class.java).apply {
+                                            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                            putExtra(
+                                                MainActivity.EXTRA_OPEN_DESTINATION,
+                                                "movies/detail/$relProvider/$relId"
+                                            )
+                                        }
+                                        startActivity(detailIntent)
+                                        finish()
+                                    },
+                                    introSkipEnabled = container.remoteConfigManager.isFeatureEnabled(
+                                        com.laterbox.app.ai.RemoteCapabilities.KEY_PLAYER_INTRO_SKIP,
+                                        defaultValue = true
+                                    ),
+                                    introDbEnabled = container.remoteConfigManager.isFeatureEnabled(
+                                        com.laterbox.app.ai.RemoteCapabilities.KEY_SEGMENTS_INTRODB,
+                                        defaultValue = true
+                                    ),
+                                    skipDbEnabled = container.remoteConfigManager.isFeatureEnabled(
+                                        com.laterbox.app.ai.RemoteCapabilities.KEY_SEGMENTS_SKIPDB,
+                                        defaultValue = true
+                                    )
                                 )
                             }
                         }

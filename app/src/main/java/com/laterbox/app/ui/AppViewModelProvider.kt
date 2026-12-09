@@ -213,7 +213,10 @@ object AppViewModelProvider {
                 moviesRepository = app.container.moviesRepository,
                 moviesDownloadBridge = app.container.moviesDownloadBridge,
                 userPreferencesRepository = app.container.userPreferencesRepository,
-                intelligenceSignalLogger = app.container.intelligenceSignalLogger
+                intelligenceSignalLogger = app.container.intelligenceSignalLogger,
+                subtitleDownloadManager = app.container.subtitleDownloadManager,
+                mediaRepository = app.container.mediaRepository,
+                downloadPlaybackProgressDao = app.container.database.downloadPlaybackProgressDao()
             )
         }
     }

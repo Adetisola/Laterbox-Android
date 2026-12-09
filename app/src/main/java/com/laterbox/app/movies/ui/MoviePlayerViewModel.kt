@@ -84,29 +84,59 @@ data class MoviePlayerUiState(
     val hasAttemptedStreamRefresh: Boolean = false,
     val fallbackDubLabel: String? = null,
     val playbackNoticeMessage: String? = null,
-    val segmentMarkers: com.laterbox.app.intelligence.model.TitleSegmentMarkers? = null
+    val segmentMarkers: com.laterbox.app.intelligence.model.TitleSegmentMarkers? = null,
+    val activeLocalAssetId: String? = null,
+    val activeLocalSourceRef: String? = null,
+    val isGenericLocalVideo: Boolean = false,
+    val remoteOptionsLoading: Boolean = false,
+    val remoteOptionsError: String? = null,
+    val remoteSources: List<PlaybackSource> = emptyList(),
+    val remoteSubtitles: List<SubtitleTrack> = emptyList(),
+    val downloadingSubtitleUrls: Set<String> = emptySet(),
+    val failedSubtitleCount: Int = 0,
+    val isRetryingSubtitles: Boolean = false,
+    val nextEpisodeLocalAssetId: String? = null
 ) {
     val episodeKey: String
         get() = "${activeTitleId}:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
+
+    val allQualitySources: List<PlaybackSource>
+        get() {
+            val primary = (resolution as? PlaybackResolution.Available)?.sources.orEmpty()
+            if (remoteSources.isEmpty()) return primary
+            val seen = LinkedHashSet<String>(primary.size + remoteSources.size)
+            val merged = ArrayList<PlaybackSource>(primary.size + remoteSources.size)
+            for (src in primary) {
+                val key = src.url.trim().ifBlank { src.id }
+                if (seen.add(key)) merged.add(src)
+            }
+            for (src in remoteSources) {
+                val key = src.url.trim().ifBlank { src.id }
+                if (seen.add(key)) merged.add(src)
+            }
+            return merged
+        }
 
     val nextEpisodeTarget: Pair<Int, Int>?
         get() {
             val s = seasonNumber ?: return null
             val e = episodeNumber ?: return null
-            if (seasons.isEmpty()) return null
-            val ordered = seasons.sortedBy { it.seasonNumber }
-            val currentIdx = ordered.indexOfFirst { it.seasonNumber == s }
-            if (currentIdx < 0) return null
-            val currentSeason = ordered[currentIdx]
-            if (currentSeason.episodeCount > 0 && e < currentSeason.episodeCount) {
-                return s to (e + 1)
+            if (seasons.isNotEmpty()) {
+                val ordered = seasons.sortedBy { it.seasonNumber }
+                val currentIdx = ordered.indexOfFirst { it.seasonNumber == s }
+                if (currentIdx >= 0) {
+                    val currentSeason = ordered[currentIdx]
+                    if (currentSeason.episodeCount > 0 && e < currentSeason.episodeCount) {
+                        return s to (e + 1)
+                    }
+                    val nextSeason = ordered.getOrNull(currentIdx + 1)
+                    if (nextSeason != null && (nextSeason.episodeCount <= 0 || nextSeason.episodeCount >= 1)) {
+                        return nextSeason.seasonNumber to 1
+                    }
+                    return null
+                }
             }
-            val nextSeason = ordered.getOrNull(currentIdx + 1)
-            return if (nextSeason != null && (nextSeason.episodeCount <= 0 || nextSeason.episodeCount >= 1)) {
-                nextSeason.seasonNumber to 1
-            } else {
-                null
-            }
+            return nextEpisodePreview?.let { it.seasonNumber to it.episodeNumber }
         }
 }
 
@@ -115,7 +145,10 @@ class MoviePlayerViewModel(
     private val moviesDownloadBridge: MoviesDownloadBridge? = null,
     private val userPreferencesRepository: UserPreferencesRepository? = null,
     private val clockMs: () -> Long = System::currentTimeMillis,
-    private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null
+    private val intelligenceSignalLogger: com.laterbox.app.intelligence.IntelligenceSignalLogger? = null,
+    private val subtitleDownloadManager: com.laterbox.app.movies.data.download.SubtitleDownloadManager? = null,
+    private val mediaRepository: com.laterbox.app.media.domain.repository.MediaRepository? = null,
+    private val downloadPlaybackProgressDao: com.laterbox.app.media.data.db.dao.DownloadPlaybackProgressDao? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MoviePlayerUiState())
@@ -123,9 +156,11 @@ class MoviePlayerViewModel(
 
     private var loadJob: Job? = null
     private var segmentsJob: Job? = null
+    private var remoteDiscoveryJob: Job? = null
     private var loadedKey: String? = null
     private var loadedSegmentsKey: String? = null
     private var activeProviderId: String = ""
+    private val playbackSessionGen = java.util.concurrent.atomic.AtomicLong(0L)
     private val rateLimitedDomainsUntilMs = ConcurrentHashMap<String, Long>()
     private val failedSourceAuthFingerprints = ConcurrentHashMap<String, String>()
     private val loggedStartKeys = mutableSetOf<String>()
@@ -211,8 +246,10 @@ class MoviePlayerViewModel(
         rateLimitedDomainsUntilMs.clear()
         failedSourceAuthFingerprints.clear()
 
+        val mySessionGen = playbackSessionGen.incrementAndGet()
         loadJob?.cancel()
         segmentsJob?.cancel()
+        remoteDiscoveryJob?.cancel()
         loadedSegmentsKey = null
         _uiState.update {
             MoviePlayerUiState(
@@ -315,6 +352,17 @@ class MoviePlayerViewModel(
                             thumbnailUrl = summary.backdropUrl ?: summary.posterUrl
                         )
                     }
+                    val failedSubCount = subtitleDownloadManager
+                        ?.getSubtitleSummary(fastOfflineAsset.assetId)
+                        ?.failedCount
+                        ?: 0
+                    val sourceRefBuilt = com.laterbox.app.movies.data.download.MoviesDownloadBridge.buildSourceRef(
+                        providerId = providerId,
+                        titleId = titleId,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        qualityLabel = fastOfflineAsset.qualityLabel ?: "720p"
+                    )
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -334,37 +382,21 @@ class MoviePlayerViewModel(
                             isPlayingOffline = defaultSource?.isOfflineLocal == true,
                             introWindow = offlineAvailable.introWindow,
                             recapWindow = offlineAvailable.recapWindow,
-                            errorMessage = null
+                            errorMessage = null,
+                            activeLocalAssetId = fastOfflineAsset.assetId,
+                            activeLocalSourceRef = sourceRefBuilt,
+                            isGenericLocalVideo = false,
+                            failedSubtitleCount = failedSubCount
                         )
                     }
-                    val isMovieBoxKnownUnavailable = providerId == "moviebox" &&
-                        moviesRepository.movieBoxAvailability.value.status ==
-                        com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE
-                    val shouldRefreshMissingMetadata = (summary.imdbId.isNullOrBlank() || details == null) &&
-                        !(defaultSource?.isOfflineLocal == true && isMovieBoxKnownUnavailable)
-                    if (shouldRefreshMissingMetadata) {
-                        viewModelScope.launch {
-                            val refreshed = runCatching {
-                                moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
-                            }.getOrNull()
-                            val resolvedImdb = refreshed?.summary?.imdbId?.trim()?.takeIf { it.isNotEmpty() }
-                            if (resolvedImdb != null || (details == null && refreshed != null)) {
-                                _uiState.update { current ->
-                                    val curSum = current.summary
-                                    if (curSum != null && curSum.id == titleId) {
-                                        current.copy(
-                                            summary = curSum.copy(
-                                                imdbId = curSum.imdbId?.takeIf { it.isNotBlank() } ?: resolvedImdb
-                                            ),
-                                            seasons = if (current.seasons.isEmpty() && refreshed != null) refreshed.seasons else current.seasons
-                                        )
-                                    } else {
-                                        current
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    prefetchRemoteOptionsForOfflineSession(
+                        sessionGen = mySessionGen,
+                        providerId = providerId,
+                        titleId = titleId,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        localAssetId = fastOfflineAsset.assetId
+                    )
                     if (defaultSource?.isOfflineLocal == true) {
                         viewModelScope.launch {
                             intelligenceSignalLogger?.logOfflinePlaybackStarted(
@@ -632,17 +664,526 @@ class MoviePlayerViewModel(
         }
     }
 
+    /**
+     * Unified entry point for local/downloaded video playback (from Downloads or Downloaded Series).
+     * Starts local playback immediately without waiting on network, recovers Laterbox media
+     * metadata from [asset.sourceRef], and asynchronously prefetches genuine online quality,
+     * audio-dub, subtitle, and next-episode options without replacing the active local source.
+     * Generic local videos without Laterbox metadata play cleanly without fake provider options.
+     */
+    fun loadLocalAsset(
+        asset: com.laterbox.app.media.domain.model.MediaAsset,
+        playbackUriString: String,
+        displayTitle: String,
+        fallbackSubtitles: List<SubtitleTrack>? = null,
+        forceReload: Boolean = false
+    ) {
+        val key = "local:${asset.id}"
+        if (!forceReload && loadedKey == key && _uiState.value.resolution != null) return
+        loadedKey = key
+        rateLimitedDomainsUntilMs.clear()
+        failedSourceAuthFingerprints.clear()
+
+        val mySessionGen = playbackSessionGen.incrementAndGet()
+        loadJob?.cancel()
+        segmentsJob?.cancel()
+        remoteDiscoveryJob?.cancel()
+        loadedSegmentsKey = null
+
+        val movieRefParts = com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey.parseMediaParts(asset.sourceRef)
+        val parsedEpisode = com.laterbox.app.media.ui.downloads.DownloadedSeriesGrouper.parseEpisodeSourceRef(asset)
+        val providerId = movieRefParts?.providerId?.takeIf { it.isNotBlank() }.orEmpty()
+        val titleId = movieRefParts?.titleId?.takeIf { it.isNotBlank() } ?: asset.id
+        val seasonNumber = movieRefParts?.seasonNumber ?: parsedEpisode?.seasonNumber
+        val episodeNumber = movieRefParts?.episodeNumber ?: parsedEpisode?.episodeNumber
+        val isGenericLocal = movieRefParts == null
+        activeProviderId = providerId
+
+        val qualityText = parsedEpisode?.qualityLabel?.takeIf { it.isNotBlank() }
+            ?: asset.versionTag?.takeIf { it.isNotBlank() }
+            ?: asset.height?.takeIf { it > 0 }?.let { "${it}p" }
+            ?: "Offline"
+        val localSource = PlaybackSource(
+            id = "offline_${asset.id}",
+            url = playbackUriString,
+            format = asset.mimeType.substringAfterLast('/', "MP4").uppercase(java.util.Locale.US),
+            qualityLabel = if (qualityText.contains("Offline", ignoreCase = true) ||
+                qualityText.contains("Downloaded", ignoreCase = true)
+            ) qualityText else "$qualityText (Downloaded)",
+            qualityHeight = asset.height ?: parseQualityHeight(qualityText),
+            sizeMb = asset.fileSize.takeIf { it > 0L }?.let { it / (1024.0 * 1024.0) },
+            providerName = "Offline Library",
+            isAuthorised = false,
+            isOfflineLocal = true
+        )
+
+        val cleanFallbackTitle = displayTitle
+            .replace(Regex("\\s*·\\s*S\\d+\\s*·\\s*E\\d+(?:\\s*\\([^)]+\\))?$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*\\((?:360p|480p|720p|1080p|2160p|4K|HD|SD|CAM)\\)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { displayTitle }
+
+        val epLabel = if (seasonNumber != null && episodeNumber != null) {
+            "S${seasonNumber} · E${episodeNumber}"
+        } else null
+
+        val immediateSubtitles = fallbackSubtitles
+            ?: subtitleDownloadManager?.getOfflineSubtitleTracks(asset.id).orEmpty()
+        val immediateFailedSubCount = subtitleDownloadManager?.getSubtitleSummary(asset.id)?.failedCount ?: 0
+        val immediateDefaultSub = immediateSubtitles.firstOrNull {
+            it.languageCode.equals("en", ignoreCase = true)
+        } ?: immediateSubtitles.firstOrNull()
+
+        val initialSummary = if (!isGenericLocal) {
+            MovieTitleSummary(
+                id = titleId,
+                providerId = providerId,
+                kind = if (seasonNumber != null || episodeNumber != null) MediaKind.TV_SERIES else MediaKind.MOVIE,
+                title = cleanFallbackTitle,
+                posterUrl = asset.artworkUrl,
+                sourceBadge = com.laterbox.app.movies.domain.model.DataSourceBadge.LIVE_MOVIEBOX,
+                isPlayableHint = true
+            )
+        } else {
+            null
+        }
+
+        val immediateResolution = PlaybackResolution.Available(
+            title = if (!isGenericLocal) cleanFallbackTitle else displayTitle,
+            subtitleHeading = epLabel,
+            sources = listOf(localSource),
+            subtitles = immediateSubtitles,
+            providerName = "Offline Library",
+            sourceBadge = com.laterbox.app.movies.domain.model.DataSourceBadge.LIVE_MOVIEBOX
+        )
+
+        _uiState.update { prev ->
+            MoviePlayerUiState(
+                isLoading = false,
+                resolution = immediateResolution,
+                selectedSource = localSource,
+                selectedSubtitleTrack = immediateDefaultSub,
+                startPositionMs = 0L,
+                summary = initialSummary,
+                activeTitleId = titleId,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                episodeLabel = epLabel,
+                episodeArtworkUrl = asset.artworkUrl,
+                playbackPreferences = prev.playbackPreferences,
+                isPlayingOffline = true,
+                activeLocalAssetId = asset.id,
+                activeLocalSourceRef = asset.sourceRef,
+                isGenericLocalVideo = isGenericLocal,
+                failedSubtitleCount = immediateFailedSubCount
+            )
+        }
+
+        // Hydrate saved progress, offline sibling qualities, cached metadata, and local next episode.
+        loadJob = viewModelScope.launch {
+            val progressKey = com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey.forAsset(asset)
+            val dlPos = runCatching {
+                val dlEntry = downloadPlaybackProgressDao?.getByKey(progressKey)
+                if (dlEntry != null && !(dlEntry.durationMs > 0L && dlEntry.positionMs.toFloat() / dlEntry.durationMs.toFloat() >= 0.96f)) {
+                    dlEntry.positionMs
+                } else 0L
+            }.getOrDefault(0L)
+            val repoPos = if (!isGenericLocal) {
+                runCatching {
+                    moviesRepository.getSavedPositionMs(providerId, titleId, seasonNumber, episodeNumber)
+                }.getOrDefault(0L)
+            } else 0L
+            val bestSavedPos = maxOf(dlPos, repoPos)
+
+            val seriesPrefs = if (!isGenericLocal) {
+                runCatching { moviesRepository.getSeriesPreferences(providerId, titleId) }.getOrNull()
+            } else null
+            val cachedDetails = if (!isGenericLocal) {
+                runCatching { moviesRepository.getCachedDetailsFast(providerId, titleId)?.details }.getOrNull()
+            } else null
+            val cachedSummary = if (!isGenericLocal) {
+                runCatching { moviesRepository.getCachedSummary(providerId, titleId) }.getOrNull()
+            } else null
+
+            // Check for already-downloaded next episode so Next Episode works completely offline.
+            val localNextEpisode = if (!isGenericLocal && seasonNumber != null && episodeNumber != null && mediaRepository != null) {
+                runCatching {
+                    val allAssets = mediaRepository.getAllAssets().firstOrNull().orEmpty()
+                    allAssets.asSequence()
+                        .filter { it.id != asset.id && it.mediaType == com.laterbox.app.media.domain.model.MediaType.VIDEO }
+                        .mapNotNull { candidate ->
+                            val parts = com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey.parseMediaParts(candidate.sourceRef)
+                                ?: return@mapNotNull null
+                            val s = parts.seasonNumber ?: return@mapNotNull null
+                            val e = parts.episodeNumber ?: return@mapNotNull null
+                            if (parts.providerId == providerId && parts.titleId == titleId) {
+                                Triple(s, e, candidate)
+                            } else null
+                        }
+                        .filter { (s, e, _) -> s > seasonNumber || (s == seasonNumber && e > episodeNumber) }
+                        .sortedWith(compareBy<Triple<Int, Int, com.laterbox.app.media.domain.model.MediaAsset>> { it.first }.thenBy { it.second })
+                        .firstOrNull()
+                }.getOrNull()
+            } else null
+
+            if (mySessionGen != playbackSessionGen.get()) return@launch
+
+            val resolvedSummary = cachedDetails?.summary ?: cachedSummary ?: initialSummary
+            val cachedSeasons = cachedDetails?.seasons.orEmpty()
+            val seasonNextTarget = computeNextEpisodeTarget(
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                seasons = cachedSeasons
+            )
+            val effectiveNextTarget = seasonNextTarget ?: localNextEpisode?.let { it.first to it.second }
+            val nextPreview = effectiveNextTarget?.let { (ns, ne) ->
+                val matchingLocal = localNextEpisode?.takeIf { it.first == ns && it.second == ne }?.third
+                NextEpisodePreview(
+                    seasonNumber = ns,
+                    episodeNumber = ne,
+                    title = matchingLocal?.title?.takeIf { it.isNotBlank() } ?: "Episode $ne",
+                    episodeLabel = "S$ns · E$ne",
+                    thumbnailUrl = matchingLocal?.artworkUrl
+                        ?: resolvedSummary?.backdropUrl
+                        ?: resolvedSummary?.posterUrl
+                )
+            }
+            val matchingNextLocalId = localNextEpisode
+                ?.takeIf { effectiveNextTarget == null || (it.first == effectiveNextTarget.first && it.second == effectiveNextTarget.second) }
+                ?.third?.id
+
+            _uiState.update { current ->
+                if (mySessionGen != playbackSessionGen.get()) return@update current
+                val updatedSub = when {
+                    seriesPrefs?.subtitlesDisabled == true -> null
+                    !seriesPrefs?.preferredSubtitleLanguage.isNullOrBlank() -> {
+                        val prefSub = seriesPrefs!!.preferredSubtitleLanguage!!
+                        immediateSubtitles.firstOrNull {
+                            it.languageCode.equals(prefSub, ignoreCase = true) ||
+                                it.language.equals(prefSub, ignoreCase = true)
+                        } ?: current.selectedSubtitleTrack
+                    }
+                    else -> current.selectedSubtitleTrack
+                }
+                current.copy(
+                    startPositionMs = if (current.startPositionMs == 0L && bestSavedPos > 0L) bestSavedPos else current.startPositionMs,
+                    summary = resolvedSummary ?: current.summary,
+                    availableDubs = cachedDetails?.audioDubs?.takeIf { it.isNotEmpty() } ?: current.availableDubs,
+                    seasons = cachedSeasons.ifEmpty { current.seasons },
+                    relatedTitles = cachedDetails?.relatedTitles?.take(8)?.takeIf { it.isNotEmpty() } ?: current.relatedTitles,
+                    preferredAudioLanguage = seriesPrefs?.preferredAudioLanguage ?: current.preferredAudioLanguage,
+                    selectedSubtitleTrack = updatedSub,
+                    nextEpisodePreview = nextPreview ?: current.nextEpisodePreview,
+                    nextEpisodeLocalAssetId = matchingNextLocalId ?: current.nextEpisodeLocalAssetId
+                )
+            }
+
+            if (!isGenericLocal && providerId.isNotBlank() && titleId.isNotBlank()) {
+                prefetchRemoteOptionsForOfflineSession(
+                    sessionGen = mySessionGen,
+                    providerId = providerId,
+                    titleId = titleId,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    localAssetId = asset.id
+                )
+            }
+        }
+    }
+
+    /**
+     * Lightweight, session-generation-guarded background prefetch of genuine online quality,
+     * audio-dub, subtitle, and next-episode options for an active offline/downloaded playback
+     * session. Never blocks local playback, never replaces the active local source, and never
+     * surfaces full-screen errors when offline.
+     */
+    private fun prefetchRemoteOptionsForOfflineSession(
+        sessionGen: Long,
+        providerId: String,
+        titleId: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        localAssetId: String?
+    ) {
+        if (providerId.isBlank() || titleId.isBlank()) return
+        remoteDiscoveryJob?.cancel()
+        remoteDiscoveryJob = viewModelScope.launch {
+            _uiState.update { current ->
+                if (sessionGen != playbackSessionGen.get()) current
+                else current.copy(remoteOptionsLoading = true, remoteOptionsError = null)
+            }
+
+            val (remotePlaybackResult, detailsResult, extraSubsResult) = coroutineScope {
+                val playbackDef = async {
+                    runCatching {
+                        moviesRepository.resolveRemotePlayback(
+                            providerId = providerId,
+                            titleId = titleId,
+                            seasonNumber = seasonNumber,
+                            episodeNumber = episodeNumber
+                        )
+                    }.getOrElse { Result.failure(it) }
+                }
+                val detailsDef = async {
+                    runCatching {
+                        moviesRepository.getDetails(providerId, titleId, forceRefresh = false)
+                    }.getOrElse { Result.failure(it) }
+                }
+                val subsDef = async {
+                    runCatching {
+                        moviesRepository.getSubtitles(
+                            providerId = providerId,
+                            titleId = titleId,
+                            seasonNumber = seasonNumber,
+                            episodeNumber = episodeNumber
+                        )
+                    }.getOrElse { Result.failure(it) }
+                }
+                Triple(playbackDef.await(), detailsDef.await(), subsDef.await())
+            }
+
+            if (sessionGen != playbackSessionGen.get()) return@launch
+
+            val remoteAvail = remotePlaybackResult.getOrNull() as? PlaybackResolution.Available
+            val details = detailsResult.getOrNull()
+            val remoteSources = remoteAvail?.sources
+                ?.filter { !it.isOfflineLocal && it.url.isNotBlank() }
+                .orEmpty()
+
+            val currentOfflineSubs = (_uiState.value.resolution as? PlaybackResolution.Available)
+                ?.subtitles
+                .orEmpty()
+            val downloadedLangKeys = currentOfflineSubs.map {
+                "${it.languageCode.lowercase(java.util.Locale.US)}|${it.label.lowercase(java.util.Locale.US)}"
+            }.toSet()
+            val downloadedUrls = currentOfflineSubs.map { it.url.trim() }.toSet()
+
+            val rawRemoteSubs = (remoteAvail?.subtitles.orEmpty() + extraSubsResult.getOrNull().orEmpty())
+                .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
+                .distinctBy { it.url.trim() }
+                .filterNot { sub ->
+                    sub.url.trim() in downloadedUrls ||
+                        "${sub.languageCode.lowercase(java.util.Locale.US)}|${sub.label.lowercase(java.util.Locale.US)}" in downloadedLangKeys
+                }
+
+            val mergedSeasons = details?.seasons?.takeIf { it.isNotEmpty() } ?: _uiState.value.seasons
+            val nextTarget = computeNextEpisodeTarget(
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                seasons = mergedSeasons
+            ) ?: _uiState.value.nextEpisodeTarget
+
+            // Resolve real next episode title, thumbnail, and local download availability.
+            var resolvedNextPreview = _uiState.value.nextEpisodePreview
+            var resolvedNextLocalId = _uiState.value.nextEpisodeLocalAssetId
+            if (nextTarget != null) {
+                val (nextSeason, nextEp) = nextTarget
+                val localNextMatch = runCatching {
+                    moviesRepository.findOfflineEpisodeAsset(providerId, titleId, nextSeason, nextEp)
+                }.getOrNull()
+                if (localNextMatch != null) {
+                    resolvedNextLocalId = localNextMatch.assetId
+                }
+                val seasonEpisodes = runCatching {
+                    moviesRepository.getEpisodes(providerId, titleId, nextSeason).getOrNull()
+                }.getOrNull().orEmpty()
+                val nextEpItem = seasonEpisodes.firstOrNull { it.episodeNumber == nextEp }
+                val fallbackThumb = details?.summary?.backdropUrl
+                    ?: details?.summary?.posterUrl
+                    ?: _uiState.value.summary?.backdropUrl
+                    ?: _uiState.value.summary?.posterUrl
+                resolvedNextPreview = NextEpisodePreview(
+                    seasonNumber = nextSeason,
+                    episodeNumber = nextEp,
+                    title = nextEpItem?.title?.takeIf { it.isNotBlank() }
+                        ?: resolvedNextPreview?.title
+                        ?: "Episode $nextEp",
+                    episodeLabel = "S$nextSeason · E$nextEp",
+                    thumbnailUrl = nextEpItem?.stillUrl?.takeIf { it.isNotBlank() }
+                        ?: resolvedNextPreview?.thumbnailUrl
+                        ?: fallbackThumb
+                )
+            }
+
+            if (sessionGen != playbackSessionGen.get()) return@launch
+
+            val failedSubCount = localAssetId?.let { id ->
+                subtitleDownloadManager?.getSubtitleSummary(id)?.failedCount
+            } ?: _uiState.value.failedSubtitleCount
+
+            val discoveryError = if (remoteSources.isEmpty() && remotePlaybackResult.isFailure) {
+                remotePlaybackResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "Connect to the internet to load online playback options."
+            } else {
+                null
+            }
+
+            _uiState.update { current ->
+                if (sessionGen != playbackSessionGen.get()) return@update current
+                val updatedSummary = details?.summary?.let { refreshed ->
+                    val existing = current.summary
+                    if (existing != null && existing.id == refreshed.id) {
+                        refreshed.copy(
+                            imdbId = refreshed.imdbId?.takeIf { it.isNotBlank() } ?: existing.imdbId
+                        )
+                    } else {
+                        refreshed
+                    }
+                } ?: current.summary
+                current.copy(
+                    summary = updatedSummary,
+                    availableDubs = details?.audioDubs?.takeIf { it.isNotEmpty() } ?: current.availableDubs,
+                    seasons = mergedSeasons,
+                    relatedTitles = details?.relatedTitles?.take(8)?.takeIf { it.isNotEmpty() } ?: current.relatedTitles,
+                    remoteOptionsLoading = false,
+                    remoteOptionsError = discoveryError,
+                    remoteSources = remoteSources,
+                    remoteSubtitles = rawRemoteSubs,
+                    nextEpisodePreview = resolvedNextPreview ?: current.nextEpisodePreview,
+                    nextEpisodeLocalAssetId = resolvedNextLocalId ?: current.nextEpisodeLocalAssetId,
+                    failedSubtitleCount = failedSubCount
+                )
+            }
+        }
+    }
+
+    /**
+     * Downloads a remote subtitle track into the active local asset's sidecar store without
+     * interrupting playback, updates the selectable local subtitle list, and selects it.
+     */
+    fun downloadSubtitleTrack(track: SubtitleTrack, currentPositionMs: Long) {
+        val state = _uiState.value
+        val assetId = state.activeLocalAssetId
+        val manager = subtitleDownloadManager
+        if (assetId.isNullOrBlank() || manager == null) {
+            // Purely streamed session: select the remote subtitle track directly.
+            selectSubtitle(track, currentPositionMs)
+            return
+        }
+        val cleanUrl = track.url.trim()
+        if (cleanUrl.isBlank() || cleanUrl in state.downloadingSubtitleUrls) return
+        val sessionGen = playbackSessionGen.get()
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(downloadingSubtitleUrls = it.downloadingSubtitleUrls + cleanUrl) }
+            val providerId = state.summary?.providerId ?: activeProviderId
+            val titleId = state.summary?.id ?: state.activeTitleId
+            val downloaded = runCatching {
+                manager.downloadSingleSubtitleForAsset(
+                    assetId = assetId,
+                    sourceRef = state.activeLocalSourceRef,
+                    providerId = providerId.takeIf { it.isNotBlank() },
+                    titleId = titleId.takeIf { it.isNotBlank() },
+                    seasonNumber = state.seasonNumber,
+                    episodeNumber = state.episodeNumber,
+                    track = track
+                )
+            }.getOrNull()
+
+            if (sessionGen != playbackSessionGen.get()) return@launch
+            val updatedFailed = manager.getSubtitleSummary(assetId)?.failedCount ?: 0
+
+            if (downloaded != null) {
+                _uiState.update { current ->
+                    val avail = current.resolution as? PlaybackResolution.Available
+                    val updatedLocalSubs = if (avail != null) {
+                        (avail.subtitles + downloaded).distinctBy { it.url.trim() }
+                    } else {
+                        listOf(downloaded)
+                    }
+                    val updatedResolution = avail?.copy(subtitles = updatedLocalSubs) ?: current.resolution
+                    val remainingRemote = current.remoteSubtitles.filterNot {
+                        it.url.trim() == cleanUrl ||
+                            (it.languageCode.equals(downloaded.languageCode, ignoreCase = true) &&
+                                it.label.equals(downloaded.label, ignoreCase = true))
+                    }
+                    current.copy(
+                        resolution = updatedResolution,
+                        selectedSubtitleTrack = downloaded,
+                        startPositionMs = currentPositionMs.coerceAtLeast(0L),
+                        remoteSubtitles = remainingRemote,
+                        downloadingSubtitleUrls = current.downloadingSubtitleUrls - cleanUrl,
+                        failedSubtitleCount = updatedFailed,
+                        playbackNoticeMessage = "Downloaded ${downloaded.label} subtitles."
+                    )
+                }
+            } else {
+                _uiState.update { current ->
+                    current.copy(
+                        downloadingSubtitleUrls = current.downloadingSubtitleUrls - cleanUrl,
+                        failedSubtitleCount = updatedFailed,
+                        playbackNoticeMessage = "Couldn't download ${track.label} subtitles. Check your connection and try again."
+                    )
+                }
+            }
+        }
+    }
+
+    /** Retries failed sidecar subtitle downloads for the active local asset inside the player. */
+    fun retryFailedSubtitles() {
+        val state = _uiState.value
+        val assetId = state.activeLocalAssetId ?: return
+        val manager = subtitleDownloadManager ?: return
+        if (state.isRetryingSubtitles) return
+        val sessionGen = playbackSessionGen.get()
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRetryingSubtitles = true) }
+            val summary = runCatching { manager.retryFailedSubtitles(assetId) }.getOrNull()
+            if (sessionGen != playbackSessionGen.get()) return@launch
+            val refreshedTracks = manager.getOfflineSubtitleTracks(assetId)
+            val remainingFailed = summary?.failedCount ?: manager.getSubtitleSummary(assetId)?.failedCount ?: 0
+            _uiState.update { current ->
+                val avail = current.resolution as? PlaybackResolution.Available
+                val mergedSubs = if (avail != null) {
+                    (avail.subtitles + refreshedTracks).distinctBy { it.url.trim() }
+                } else {
+                    refreshedTracks
+                }
+                val notice = when {
+                    summary == null -> "Check your connection to retry subtitle downloads."
+                    remainingFailed == 0 -> "Subtitles downloaded and ready."
+                    else -> "$remainingFailed subtitle(s) still couldn't be downloaded. Check your connection."
+                }
+                current.copy(
+                    resolution = avail?.copy(subtitles = mergedSubs) ?: current.resolution,
+                    isRetryingSubtitles = false,
+                    failedSubtitleCount = remainingFailed,
+                    playbackNoticeMessage = notice
+                )
+            }
+        }
+    }
+
+    private fun parseQualityHeight(label: String?): Int {
+        if (label.isNullOrBlank()) return 720
+        val match = Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE).find(label)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: when {
+            label.contains("4K", ignoreCase = true) -> 2160
+            label.contains("FHD", ignoreCase = true) -> 1080
+            label.contains("HD", ignoreCase = true) -> 720
+            else -> 720
+        }
+    }
+
     fun selectSource(source: PlaybackSource, currentPositionMs: Long) {
         val cleanUrl = source.url.trim()
         if (cleanUrl.isNotEmpty()) {
             failedSourceAuthFingerprints.remove(cleanUrl)
         }
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            val avail = current.resolution as? PlaybackResolution.Available
+            val updatedResolution = if (avail != null && avail.sources.none { it.url.trim() == cleanUrl }) {
+                avail.copy(sources = avail.sources + source)
+            } else {
+                current.resolution
+            }
+            current.copy(
+                resolution = updatedResolution,
                 selectedSource = source,
                 isPlayingOffline = source.isOfflineLocal,
                 startPositionMs = currentPositionMs.coerceAtLeast(0L),
-                failedSourceUrls = it.failedSourceUrls - cleanUrl
+                failedSourceUrls = current.failedSourceUrls - cleanUrl
             )
         }
     }
@@ -941,21 +1482,25 @@ class MoviePlayerViewModel(
         val previousDubs = currentState.availableDubs
         val previousSeasons = currentState.seasons
         val previousSubCode = currentState.selectedSubtitleTrack?.languageCode
+        val wasPlayingOffline = currentState.isPlayingOffline
+        val previousLoadedKey = loadedKey
 
+        val mySessionGen = playbackSessionGen.incrementAndGet()
         loadedKey = "$providerId:$targetId:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
         loadedSegmentsKey = null
         loadJob?.cancel()
+        remoteDiscoveryJob?.cancel()
         loadJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isLoading = true,
+                    isLoading = !wasPlayingOffline,
                     preferredAudioLanguage = dub.language,
                     fallbackDubLabel = null,
-                    playbackNoticeMessage = null,
+                    playbackNoticeMessage = if (wasPlayingOffline) "Switching audio to ${dub.label}..." else null,
                     errorMessage = null,
-                    segmentMarkers = null,
-                    introWindow = null,
-                    recapWindow = null
+                    segmentMarkers = if (wasPlayingOffline) it.segmentMarkers else null,
+                    introWindow = if (wasPlayingOffline) it.introWindow else null,
+                    recapWindow = if (wasPlayingOffline) it.recapWindow else null
                 )
             }
             moviesRepository.saveSeriesAudioPreference(
@@ -976,8 +1521,14 @@ class MoviePlayerViewModel(
                     isDub = true
                 )
             }
-            val dubDetails = moviesRepository.getDetails(providerId, targetId, forceRefresh = false).getOrNull()
-            moviesRepository.resolvePlayback(providerId, targetId, seasonNumber, episodeNumber).fold(
+            val dubDetails = runCatching {
+                moviesRepository.getDetails(providerId, targetId, forceRefresh = false).getOrNull()
+            }.getOrNull()
+            val dubResolveResult = runCatching {
+                moviesRepository.resolvePlayback(providerId, targetId, seasonNumber, episodeNumber)
+            }.getOrElse { Result.failure(it) }
+            if (mySessionGen != playbackSessionGen.get()) return@launch
+            dubResolveResult.fold(
                 onSuccess = { resolution ->
                     when (resolution) {
                         is PlaybackResolution.Available -> {
@@ -1020,39 +1571,59 @@ class MoviePlayerViewModel(
                             }
                         }
                         is PlaybackResolution.Unavailable -> {
-                            _uiState.update {
-                                it.copy(
-                                    isLoading = false,
-                                    resolution = resolution,
-                                    summary = dubDetails?.summary ?: it.summary,
-                                    activeTitleId = targetId,
-                                    availableDubs = dubDetails?.audioDubs?.takeIf { d -> d.isNotEmpty() } ?: previousDubs,
-                                    seasons = dubDetails?.seasons?.takeIf { s -> s.isNotEmpty() } ?: previousSeasons,
-                                    isPlayingOffline = false,
-                                    introWindow = null,
-                                    recapWindow = null,
-                                    fallbackDubLabel = null,
-                                    playbackNoticeMessage = null,
-                                    errorMessage = null
-                                )
+                            if (wasPlayingOffline) {
+                                loadedKey = previousLoadedKey
+                                _uiState.update {
+                                    it.copy(
+                                        isLoading = false,
+                                        playbackNoticeMessage = "Connect to the internet to switch audio to ${dub.label}."
+                                    )
+                                }
+                            } else {
+                                _uiState.update {
+                                    it.copy(
+                                        isLoading = false,
+                                        resolution = resolution,
+                                        summary = dubDetails?.summary ?: it.summary,
+                                        activeTitleId = targetId,
+                                        availableDubs = dubDetails?.audioDubs?.takeIf { d -> d.isNotEmpty() } ?: previousDubs,
+                                        seasons = dubDetails?.seasons?.takeIf { s -> s.isNotEmpty() } ?: previousSeasons,
+                                        isPlayingOffline = false,
+                                        introWindow = null,
+                                        recapWindow = null,
+                                        fallbackDubLabel = null,
+                                        playbackNoticeMessage = null,
+                                        errorMessage = null
+                                    )
+                                }
                             }
                         }
                     }
                 },
                 onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = error.message?.takeIf { m -> m.isNotBlank() }
-                                ?: "Unable to switch audio dub stream."
-                        )
+                    if (wasPlayingOffline) {
+                        loadedKey = previousLoadedKey
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                playbackNoticeMessage = "Connect to the internet to switch audio to ${dub.label}."
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = error.message?.takeIf { m -> m.isNotBlank() }
+                                    ?: "Unable to switch audio dub stream."
+                            )
+                        }
                     }
                 }
             )
         }
     }
 
-    fun playNextEpisode() {
+    fun playNextEpisode(onSwitchLocalAsset: ((String) -> Unit)? = null) {
         val currentState = _uiState.value
         val (nextSeason, nextEpisode) = currentState.nextEpisodeTarget ?: return
         val summary = currentState.summary
@@ -1069,6 +1640,59 @@ class MoviePlayerViewModel(
         val providerId = currentState.summary?.providerId ?: activeProviderId
         val titleId = currentState.activeTitleId.ifBlank { currentState.summary?.id.orEmpty() }
         if (providerId.isBlank() || titleId.isBlank()) return
+
+        // Local-first next episode transition: if the next episode is already downloaded locally,
+        // transition directly to it without requiring internet.
+        val knownLocalNextId = currentState.nextEpisodeLocalAssetId
+        if (!knownLocalNextId.isNullOrBlank() && onSwitchLocalAsset != null) {
+            onSwitchLocalAsset(knownLocalNextId)
+            return
+        }
+
+        if (currentState.isPlayingOffline) {
+            viewModelScope.launch {
+                val localNext = runCatching {
+                    moviesRepository.findOfflineEpisodeAsset(providerId, titleId, nextSeason, nextEpisode)
+                }.getOrNull()
+                if (localNext != null) {
+                    if (onSwitchLocalAsset != null) {
+                        onSwitchLocalAsset(localNext.assetId)
+                    } else {
+                        load(
+                            providerId = providerId,
+                            titleId = titleId,
+                            seasonNumber = nextSeason,
+                            episodeNumber = nextEpisode,
+                            forceReload = true
+                        )
+                    }
+                    return@launch
+                }
+                // Next episode is not downloaded: attempt to resolve online without disrupting
+                // the current local playback if the user is offline.
+                val probe = runCatching {
+                    moviesRepository.resolveRemotePlayback(providerId, titleId, nextSeason, nextEpisode)
+                }.getOrElse { Result.failure(it) }
+                val probeAvail = probe.getOrNull() as? PlaybackResolution.Available
+                if (probeAvail != null && probeAvail.sources.isNotEmpty()) {
+                    load(
+                        providerId = providerId,
+                        titleId = titleId,
+                        seasonNumber = nextSeason,
+                        episodeNumber = nextEpisode,
+                        forceReload = true
+                    )
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            playbackNoticeMessage = "S$nextSeason · E$nextEpisode isn't downloaded. Connect to the internet to stream it."
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         load(
             providerId = providerId,
             titleId = titleId,
@@ -1235,10 +1859,6 @@ class MoviePlayerViewModel(
     ) {
         val state = _uiState.value
         if (expectedEpisodeKey != null && state.episodeKey != expectedEpisodeKey) return
-        val summary = state.summary ?: return
-        val seasonNumber = state.seasonNumber
-        val episodeNumber = state.episodeNumber
-        val episodeLabel = state.episodeLabel
         val clamped = positionMs.coerceAtLeast(0L)
         if (clamped > 0L) {
             _uiState.update { current ->
@@ -1249,6 +1869,31 @@ class MoviePlayerViewModel(
                 }
             }
         }
+        val localAssetId = state.activeLocalAssetId
+        val localProgressDao = downloadPlaybackProgressDao
+        if (!localAssetId.isNullOrBlank() && localProgressDao != null && (clamped > 0L || durationMs > 0L)) {
+            val cleanDur = durationMs.coerceAtLeast(0L)
+            val progressKey = com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressKey
+                .fromSourceRef(state.activeLocalSourceRef) ?: "asset:$localAssetId"
+            viewModelScope.launch {
+                runCatching {
+                    localProgressDao.upsert(
+                        com.laterbox.app.media.data.db.entity.DownloadPlaybackProgressEntity(
+                            progressKey = progressKey,
+                            assetId = localAssetId,
+                            sourceRef = state.activeLocalSourceRef,
+                            positionMs = clamped,
+                            durationMs = cleanDur,
+                            updatedAt = clockMs()
+                        )
+                    )
+                }
+            }
+        }
+        val summary = state.summary ?: return
+        val seasonNumber = state.seasonNumber
+        val episodeNumber = state.episodeNumber
+        val episodeLabel = state.episodeLabel
         if (clamped < 1_000L && durationMs <= 0L) return
 
         val epKey = state.episodeKey

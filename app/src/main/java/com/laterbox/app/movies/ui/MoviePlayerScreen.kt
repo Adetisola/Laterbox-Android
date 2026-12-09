@@ -178,6 +178,8 @@ fun MoviePlayerScreen(
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onDownloadSource: (PlaybackSource) -> Unit = {},
+    onDownloadSubtitleTrack: (track: SubtitleTrack, currentPosMs: Long) -> Unit = { _, _ -> },
+    onRetryFailedSubtitles: () -> Unit = {},
     onDismissDownloadStatus: () -> Unit = {},
     onDismissPlaybackNotice: () -> Unit = {},
     onSelectAudioDub: (dub: AudioDubInfo, currentPosMs: Long) -> Unit = { _, _ -> },
@@ -192,6 +194,7 @@ fun MoviePlayerScreen(
     onLogPlaybackMilestone: ((type: com.laterbox.app.intelligence.model.ExperienceSignalType, positionMs: Long, durationMs: Long) -> Unit)? = null,
     onLogSegmentSkipped: ((segmentType: String, fromPositionMs: Long, toPositionMs: Long, autoSkipped: Boolean) -> Unit)? = null,
     onTryEnterPipOnBack: () -> Boolean = { false },
+    sessionTargetOverride: PlaybackSessionTarget? = null,
     introSkipEnabled: Boolean = true,
     introDbEnabled: Boolean = true,
     skipDbEnabled: Boolean = true,
@@ -259,27 +262,32 @@ fun MoviePlayerScreen(
                 val currentEpisodeKey = uiState.episodeKey
                 val summary = uiState.summary
                 val streamTarget = remember(
+                    sessionTargetOverride,
                     summary?.providerId,
                     summary?.id,
                     uiState.activeTitleId,
                     uiState.seasonNumber,
                     uiState.episodeNumber
                 ) {
-                    val provId = summary?.providerId?.takeIf { it.isNotBlank() } ?: "moviebox"
-                    val tId = summary?.id?.takeIf { it.isNotBlank() } ?: uiState.activeTitleId
-                    if (tId.isNotBlank()) {
-                        PlaybackSessionTarget.MovieStream(
-                            providerId = provId,
-                            titleId = tId,
-                            seasonNumber = uiState.seasonNumber,
-                            episodeNumber = uiState.episodeNumber
-                        )
+                    if (sessionTargetOverride != null) {
+                        sessionTargetOverride
                     } else {
-                        null
+                        val provId = summary?.providerId?.takeIf { it.isNotBlank() } ?: "moviebox"
+                        val tId = summary?.id?.takeIf { it.isNotBlank() } ?: uiState.activeTitleId
+                        if (tId.isNotBlank()) {
+                            PlaybackSessionTarget.MovieStream(
+                                providerId = provId,
+                                titleId = tId,
+                                seasonNumber = uiState.seasonNumber,
+                                episodeNumber = uiState.episodeNumber
+                            )
+                        } else {
+                            null
+                        }
                     }
                 }
                 LaunchedEffect(uiState, streamTarget) {
-                    if (streamTarget != null) {
+                    if (streamTarget is PlaybackSessionTarget.MovieStream) {
                         val cacheKey = "${streamTarget.providerId}:${streamTarget.titleId}:${streamTarget.seasonNumber ?: 0}:${streamTarget.episodeNumber ?: 0}"
                         LaterboxPlaybackBridge.cachePlayerUiState(cacheKey, uiState)
                     }
@@ -304,7 +312,14 @@ fun MoviePlayerScreen(
                     episodeNumber = uiState.episodeNumber,
                     isEnqueuingDownload = uiState.isEnqueuingDownload,
                     downloadStatusMessage = uiState.downloadStatusMessage,
-                    isLocalFile = false,
+                    isLocalFile = uiState.isGenericLocalVideo,
+                    remoteSources = uiState.remoteSources,
+                    remoteOptionsLoading = uiState.remoteOptionsLoading,
+                    remoteOptionsError = uiState.remoteOptionsError,
+                    remoteSubtitles = uiState.remoteSubtitles,
+                    downloadingSubtitleUrls = uiState.downloadingSubtitleUrls,
+                    failedSubtitleCount = uiState.failedSubtitleCount,
+                    isRetryingSubtitles = uiState.isRetryingSubtitles,
                     sessionTarget = streamTarget,
                     artworkUrl = uiState.episodeArtworkUrl ?: summary?.backdropUrl ?: summary?.posterUrl,
                     simulatePlaybackEndedForTest = simulatePlaybackEndedForTest,
@@ -315,6 +330,8 @@ fun MoviePlayerScreen(
                     onPlaybackSourceFailed = onPlaybackSourceFailed,
                     onPlaybackSourceFailedDetailed = onPlaybackSourceFailedDetailed,
                     onSelectSubtitle = onSelectSubtitle,
+                    onDownloadSubtitleTrack = onDownloadSubtitleTrack,
+                    onRetryFailedSubtitles = onRetryFailedSubtitles,
                     onSelectAudioDub = onSelectAudioDub,
                     onSelectInStreamAudio = onSelectInStreamAudio,
                     onNextEpisode = onNextEpisode,
@@ -667,6 +684,13 @@ private fun ActiveVideoPlayerContent(
     isEnqueuingDownload: Boolean,
     downloadStatusMessage: String?,
     isLocalFile: Boolean = false,
+    remoteSources: List<PlaybackSource> = emptyList(),
+    remoteOptionsLoading: Boolean = false,
+    remoteOptionsError: String? = null,
+    remoteSubtitles: List<SubtitleTrack> = emptyList(),
+    downloadingSubtitleUrls: Set<String> = emptySet(),
+    failedSubtitleCount: Int = 0,
+    isRetryingSubtitles: Boolean = false,
     sessionTarget: PlaybackSessionTarget? = null,
     artworkUrl: String? = null,
     simulatePlaybackEndedForTest: Boolean = false,
@@ -677,6 +701,8 @@ private fun ActiveVideoPlayerContent(
     onPlaybackSourceFailed: (String, Long, Int?) -> Boolean = { _, _, _ -> false },
     onPlaybackSourceFailedDetailed: ((String, Long, PlaybackHttpFailureInfo?) -> Boolean)? = null,
     onSelectSubtitle: (SubtitleTrack?, Long) -> Unit,
+    onDownloadSubtitleTrack: (SubtitleTrack, Long) -> Unit = { _, _ -> },
+    onRetryFailedSubtitles: () -> Unit = {},
     onSelectAudioDub: (AudioDubInfo, Long) -> Unit,
     onSelectInStreamAudio: (String?, String?) -> Unit,
     onNextEpisode: () -> Unit,

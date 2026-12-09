@@ -166,6 +166,81 @@ class SubtitleDownloadManager(
         manifest.toSummary()
     }
 
+    /**
+     * Downloads a single subtitle track for [assetId] and merges it into the existing
+     * [OfflineSubtitleManifest] without overwriting previously downloaded tracks.
+     * Returns the ready local [SubtitleTrack] on success, or null if the download failed.
+     */
+    suspend fun downloadSingleSubtitleForAsset(
+        assetId: String,
+        sourceRef: String?,
+        providerId: String?,
+        titleId: String?,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        track: SubtitleTrack,
+        fallbackHeaders: Map<String, String> = emptyMap()
+    ): SubtitleTrack? = withContext(Dispatchers.IO) {
+        val cleanAssetId = assetId.trim()
+        if (cleanAssetId.isEmpty() || track.url.isBlank()) return@withContext null
+
+        val assetDir = assetDirectory(cleanAssetId).apply { if (!exists()) mkdirs() }
+        val existingManifest = readManifest(cleanAssetId)
+        val existingEntries = existingManifest?.entries.orEmpty().toMutableList()
+        val format = normalizeFormat(track.format, track.url)
+        val existingIndex = existingEntries.indexOfFirst { it.sourceUrl == track.url }
+        val fileName = if (existingIndex >= 0) {
+            existingEntries[existingIndex].fileName
+        } else {
+            buildSidecarFileName(existingEntries.size, track.languageCode, track.id, format)
+        }
+
+        val mergedHeaders = LinkedHashMap<String, String>().apply {
+            putAll(fallbackHeaders)
+            putAll(track.headers)
+        }
+        val entry = downloadSingleSubtitleTrack(
+            assetDir = assetDir,
+            fileName = fileName,
+            track = track,
+            format = format,
+            headers = mergedHeaders
+        )
+        if (existingIndex >= 0) {
+            existingEntries[existingIndex] = entry
+        } else {
+            existingEntries.add(entry)
+        }
+
+        val updatedManifest = OfflineSubtitleManifest(
+            assetId = cleanAssetId,
+            sourceRef = sourceRef?.takeIf { it.isNotBlank() } ?: existingManifest?.sourceRef,
+            providerId = providerId?.takeIf { it.isNotBlank() } ?: existingManifest?.providerId,
+            titleId = titleId?.takeIf { it.isNotBlank() } ?: existingManifest?.titleId,
+            seasonNumber = seasonNumber?.takeIf { it > 0 } ?: existingManifest?.seasonNumber,
+            episodeNumber = episodeNumber?.takeIf { it > 0 } ?: existingManifest?.episodeNumber,
+            entries = existingEntries,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        writeManifest(updatedManifest)
+        refreshSummaries()
+        if (entry.status == OfflineSubtitleStatus.COMPLETED) {
+            val file = File(assetDir, entry.fileName)
+            if (file.exists() && file.length() > 0L) {
+                return@withContext SubtitleTrack(
+                    id = entry.trackId,
+                    language = entry.language,
+                    languageCode = entry.languageCode,
+                    label = entry.label,
+                    url = android.net.Uri.fromFile(file).toString(),
+                    format = entry.format,
+                    headers = emptyMap()
+                )
+            }
+        }
+        null
+    }
+
     suspend fun retryFailedSubtitles(assetId: String): AssetSubtitleSummary? = withContext(Dispatchers.IO) {
         val cleanAssetId = assetId.trim()
         if (cleanAssetId.isEmpty()) return@withContext null

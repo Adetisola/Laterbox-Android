@@ -138,6 +138,18 @@ interface MoviesRepository {
         episodeNumber: Int? = null
     ): Result<PlaybackResolution>
 
+    /**
+     * Resolves genuine remote streaming sources and subtitles directly from the provider without
+     * short-circuiting to locally downloaded assets. Used to populate online quality, audio, and
+     * subtitle options while a local file continues playing undisturbed.
+     */
+    suspend fun resolveRemotePlayback(
+        providerId: String,
+        titleId: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ): Result<PlaybackResolution> = resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
+
     suspend fun getSubtitles(
         providerId: String,
         titleId: String,

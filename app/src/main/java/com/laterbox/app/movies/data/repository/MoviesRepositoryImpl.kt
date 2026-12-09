@@ -2115,6 +2115,46 @@ class MoviesRepositoryImpl(
             )
         }
 
+        resolveRemotePlaybackInternal(
+            resolvedProviderId = resolvedProviderId,
+            resolvedTitleId = resolvedTitleId,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            savedPos = savedPos,
+            reportOutageOnFailure = true
+        )
+    }
+
+    override suspend fun resolveRemotePlayback(
+        providerId: String,
+        titleId: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?
+    ): Result<PlaybackResolution> = withContext(ioDispatcher) {
+        val (resolvedProviderId, resolvedTitleId) = mediaResolver.resolveConcreteTarget(
+            providerId = providerId,
+            titleId = titleId,
+            preferPlayable = true
+        )
+        val savedPos = getSavedPositionMs(resolvedProviderId, resolvedTitleId, seasonNumber, episodeNumber)
+        resolveRemotePlaybackInternal(
+            resolvedProviderId = resolvedProviderId,
+            resolvedTitleId = resolvedTitleId,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            savedPos = savedPos,
+            reportOutageOnFailure = false
+        )
+    }
+
+    private suspend fun resolveRemotePlaybackInternal(
+        resolvedProviderId: String,
+        resolvedTitleId: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        savedPos: Long,
+        reportOutageOnFailure: Boolean
+    ): Result<PlaybackResolution> {
         val resolveStartedMs = nowMs()
         val networkResult = when (resolvedProviderId) {
             MovieBoxProvider.PROVIDER_ID ->
@@ -2140,7 +2180,7 @@ class MoviesRepositoryImpl(
         }
 
         val resolveDurationMs = (nowMs() - resolveStartedMs).coerceIn(0L, 600_000L).toInt()
-        networkResult.fold(
+        return networkResult.fold(
             onSuccess = { resolution ->
                 if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID ||
                     resolvedProviderId == DevelopmentMoviesFixtureProvider.PROVIDER_ID
@@ -2153,16 +2193,20 @@ class MoviesRepositoryImpl(
                         Result.success(resolution.copy(startPositionMs = savedPos))
                     }
                     is PlaybackResolution.Unavailable -> {
-                        onAnalyticsError?.invoke("stream_resolution_failed", "player")
+                        if (reportOutageOnFailure) {
+                            onAnalyticsError?.invoke("stream_resolution_failed", "player")
+                        }
                         Result.success(resolution)
                     }
                 }
             },
             onFailure = { error ->
-                if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID) {
-                    recordPrimaryFallback("playback", error, screenId = "player")
+                if (reportOutageOnFailure) {
+                    if (resolvedProviderId == MovieBoxProvider.PROVIDER_ID) {
+                        recordPrimaryFallback("playback", error, screenId = "player")
+                    }
+                    onAnalyticsError?.invoke("stream_resolution_failed", "player")
                 }
-                onAnalyticsError?.invoke("stream_resolution_failed", "player")
                 Result.failure(error)
             },
         )
