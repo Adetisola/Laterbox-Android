@@ -184,7 +184,7 @@ jobs:
             --releases-json /tmp/staging_releases.json \
             --current-tag "$CURRENT_TAG" \
             --target-version "${{ steps.version_meta.outputs.version_name }}" \
-            --window 3)
+            --window 8)
           echo "Selected staging base releases: $SELECTED_JSON"
 
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name "aapt2" | sort -V | tail -n 1 || true)
