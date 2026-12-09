@@ -1574,6 +1574,18 @@ class MoviesHomeViewModel(
                     val effectiveTopRated = topRated.ifEmpty {
                         if (existingSnapshot != null) existingSnapshot.topRatedRail else emptyList()
                     }
+                    if (latestFacets.isEmpty() && userUnderstandingRepository != null) {
+                        val seededFacets = runCatching {
+                            userUnderstandingRepository.observeAllFacets().first().filter { facet ->
+                                !facet.isSuppressedByUser &&
+                                    (facet.surfaceScope == IntelligenceSurfaceScope.MOVIES.name ||
+                                        facet.surfaceScope == IntelligenceSurfaceScope.ALL.name)
+                            }
+                        }.getOrDefault(emptyList())
+                        if (seededFacets.isNotEmpty()) {
+                            latestFacets = seededFacets
+                        }
+                    }
                     val candidateBaseState = _uiState.value.copy(
                         feed = rawFeed,
                         topRatedRail = effectiveTopRated
