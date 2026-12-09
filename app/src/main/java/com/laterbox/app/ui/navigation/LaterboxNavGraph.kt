@@ -604,6 +604,9 @@ fun LaterboxApp(
         }
         val isLocalVideoViewerActive = activeViewerAsset?.mediaType == com.laterbox.app.media.domain.model.MediaType.VIDEO
 
+        val scrollToProfileCollections = remember {
+            kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        }
         val navigateTopLevel: (String) -> Unit = { route ->
             haptics.tick()
             if (route == currentRoute && route in topLevelBottomBarRoutes) {
@@ -616,6 +619,14 @@ fun LaterboxApp(
                     launchSingleTop = true
                     restoreState = true
                 }
+            }
+        }
+        val navigateToProfileCollections: () -> Unit = {
+            if (currentRoute == LaterboxDestination.Profile.route) {
+                scrollToProfileCollections.tryEmit(Unit)
+            } else {
+                navigateTopLevel(LaterboxDestination.Profile.route)
+                scrollToProfileCollections.tryEmit(Unit)
             }
         }
 
@@ -763,6 +774,7 @@ fun LaterboxApp(
                                         )
                                     )
                                 },
+                                onSeeAllCollections = navigateToProfileCollections,
                                 onContinueWatchingClick = { watchItem ->
                                     context.startActivity(
                                         com.laterbox.app.movies.playback.PlayerActivity.createStreamIntent(
@@ -1285,50 +1297,24 @@ fun LaterboxApp(
                             )
                         }
 
-                        // Collections Screen
+                        // Legacy Collections route: safely redirect to Profile's Collections section
+                        // (fixes NoSuchElementException from missing scrollToTopByRoute entry and retires
+                        // standalone Collections browsing from normal user flows).
                         composable(LaterboxDestination.Collections.route) {
-                            val collectionsViewModel: CollectionsViewModel = viewModel(factory = AppViewModelProvider.Factory)
-                            LaunchedEffect(createCollectionRequestNonce) {
-                                if (createCollectionRequestNonce > 0) {
-                                    collectionsViewModel.onOpenCreateDialog()
+                            LaunchedEffect(Unit) {
+                                navController.navigate(LaterboxDestination.Profile.route) {
+                                    popUpTo(LaterboxDestination.Collections.route) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
+                                scrollToProfileCollections.tryEmit(Unit)
                             }
-                            val uiState by collectionsViewModel.uiState.collectAsStateWithLifecycle()
-                            CollectionsScreen(
-                                uiState = uiState,
-                                onCollectionClick = { collection ->
-                                    navController.navigate(
-                                        LaterboxDestination.CollectionDetail.createRoute(
-                                            collection.id,
-                                            collection.name
-                                        )
-                                    )
-                                },
-                                onOpenCreateDialog = collectionsViewModel::onOpenCreateDialog,
-                                onCloseCreateDialog = collectionsViewModel::onCloseCreateDialog,
-                                onCreateCollection = collectionsViewModel::onCreateCollection,
-                                onOpenRenameDialog = collectionsViewModel::onOpenRenameDialog,
-                                onCloseRenameDialog = collectionsViewModel::onCloseRenameDialog,
-                                onRenameCollection = collectionsViewModel::onRenameCollection,
-                                onOpenDeleteDialog = collectionsViewModel::onOpenDeleteDialog,
-                                onCloseDeleteDialog = collectionsViewModel::onCloseDeleteDialog,
-                                onDeleteCollection = collectionsViewModel::onDeleteCollection,
-                                onSettingsClick = {
-                                    navController.navigate(LaterboxDestination.Settings.route)
-                                },
-                                onMenuClick = openMenuHandler,
-                                onAddLinkClick = { showSaveSheet = true },
-                                onAssistantClick = { openAssistantWithContext(null) },
-                                assistantEnabled = effectiveAssistantEnabled,
-                                onNotificationsClick = {
-                                    navController.navigate(LaterboxDestination.NotificationHistory.route)
-                                },
-                                unreadNotificationsCount = homeUiState.unreadNotificationCount,
-                                onToggleViewMode = collectionsViewModel::onToggleViewMode,
-                                onSearchQueryChange = collectionsViewModel::onSearchQueryChange,
-                                onClearSearch = collectionsViewModel::onClearSearch,
-                                gridState = collectionsGridState,
-                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Collections.route)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(colors.backgroundPrimary)
                             )
                         }
 
@@ -1947,9 +1933,28 @@ fun LaterboxApp(
                                 onOpenWatchlist = {
                                     navController.navigate(LaterboxDestination.MoviesWatchlist.route)
                                 },
-                                onOpenCollections = {
-                                    navController.navigate(LaterboxDestination.Collections.route)
+                                onOpenCollections = navigateToProfileCollections,
+                                onOpenCollection = { item ->
+                                    navController.navigate(
+                                        LaterboxDestination.CollectionDetail.createRoute(
+                                            collectionId = item.collection.id,
+                                            collectionName = item.collection.name
+                                        )
+                                    )
                                 },
+                                onCreateCollection = { name ->
+                                    profileViewModel.createCollection(name)
+                                    toastController.showSuccess("Created \"$name\"")
+                                },
+                                onRenameCollection = { id, name ->
+                                    profileViewModel.renameCollection(id, name)
+                                    toastController.showSuccess("Renamed collection")
+                                },
+                                onDeleteCollection = { id ->
+                                    profileViewModel.deleteCollection(id)
+                                    toastController.showSuccess("Deleted collection")
+                                },
+                                scrollToCollectionsSignal = scrollToProfileCollections,
                                 onOpenPrivacyPolicy = {
                                     BrowserLauncher.openUrl(
                                         context,

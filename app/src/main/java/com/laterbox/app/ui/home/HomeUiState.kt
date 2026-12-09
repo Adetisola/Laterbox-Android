@@ -2,6 +2,7 @@ package com.laterbox.app.ui.home
 
 import androidx.compose.runtime.Immutable
 import com.laterbox.app.domain.model.Collection
+import com.laterbox.app.domain.model.CollectionWithCount
 import com.laterbox.app.domain.model.SavedLink
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
@@ -30,6 +31,7 @@ data class HomeUiState(
     val upcomingReminders: List<HomeReminderItem> = emptyList(),
     val recentInbox: List<SavedLink> = emptyList(),
     val collections: List<Collection> = emptyList(),
+    val collectionPreviews: List<CollectionWithCount> = emptyList(),
     val watchPicks: List<MovieTitleSummary> = emptyList(),
     val watchPicksHeading: String = "Watch Next",
     val mediaReadyLinkIds: Set<Long> = emptySet(),

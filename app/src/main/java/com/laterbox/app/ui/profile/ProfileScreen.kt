@@ -71,9 +71,15 @@ fun ProfileScreen(
     onOpenHistoryEntry: (ProfileHistoryEntry) -> Unit,
     onOpenLikedTitles: () -> Unit,
     onOpenWatchlist: () -> Unit,
-    onOpenCollections: () -> Unit,
+    onOpenCollections: () -> Unit = {},
+    onOpenCollection: (com.laterbox.app.domain.model.CollectionWithCount) -> Unit = {},
+    onCreateCollection: ((String) -> Unit)? = null,
+    onRenameCollection: ((Long, String) -> Unit)? = null,
+    onDeleteCollection: ((Long) -> Unit)? = null,
     onOpenPrivacyPolicy: () -> Unit,
     onOpenTermsOfService: () -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    scrollToCollectionsSignal: kotlinx.coroutines.flow.Flow<Unit> = kotlinx.coroutines.flow.emptyFlow(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -87,6 +93,16 @@ fun ProfileScreen(
     var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val topBarHeightDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 64.dp
 
+    var showCreateCollectionDialog by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var renameTarget by remember { androidx.compose.runtime.mutableStateOf<com.laterbox.app.domain.model.CollectionWithCount?>(null) }
+    var deleteTarget by remember { androidx.compose.runtime.mutableStateOf<com.laterbox.app.domain.model.CollectionWithCount?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(scrollToCollectionsSignal, listState) {
+        scrollToCollectionsSignal.collect {
+            listState.animateScrollToItem(3)
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -94,6 +110,7 @@ fun ProfileScreen(
             .testTag("profile_screen")
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .laterboxBackdropSource(topBarHazeState),
@@ -129,10 +146,25 @@ fun ProfileScreen(
                     watchlistCount = uiState.watchlist.size,
                     watchlistPreviewUrl = uiState.watchlist.firstOrNull()?.posterUrl
                         ?: uiState.watchlist.firstOrNull()?.backdropUrl,
-                    collectionsCount = uiState.collections.size,
                     onOpenLikedTitles = onOpenLikedTitles,
                     onOpenWatchlist = onOpenWatchlist,
-                    onOpenCollections = onOpenCollections,
+                    modifier = Modifier.padding(horizontal = spacing.base)
+                )
+            }
+
+            item(key = "profile_collections_section") {
+                ProfileCollectionsSection(
+                    collections = uiState.collections,
+                    onCollectionClick = onOpenCollection,
+                    onCreateClick = if (onCreateCollection != null) {
+                        { showCreateCollectionDialog = true }
+                    } else null,
+                    onRenameCollection = if (onRenameCollection != null) {
+                        { target -> renameTarget = target }
+                    } else null,
+                    onDeleteCollection = if (onDeleteCollection != null) {
+                        { target -> deleteTarget = target }
+                    } else null,
                     modifier = Modifier.padding(horizontal = spacing.base)
                 )
             }
@@ -229,6 +261,141 @@ fun ProfileScreen(
                 )
             }
         )
+    }
+
+    if (showCreateCollectionDialog && onCreateCollection != null) {
+        var newName by remember { androidx.compose.runtime.mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showCreateCollectionDialog = false },
+            containerColor = colors.surfaceElevated,
+            title = {
+                Text(
+                    text = "New collection",
+                    style = typography.titleLarge.copy(fontSize = 18.sp),
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = "Collection name",
+                            style = typography.bodyPrimary,
+                            color = colors.textTertiary
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_create_collection_input")
+                )
+            },
+            confirmButton = {
+                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                    text = "Create",
+                    enabled = newName.trim().isNotEmpty(),
+                    onClick = {
+                        onCreateCollection(newName.trim())
+                        showCreateCollectionDialog = false
+                    },
+                    modifier = Modifier.testTag("profile_create_collection_confirm")
+                )
+            },
+            dismissButton = {
+                com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                    text = "Cancel",
+                    onClick = { showCreateCollectionDialog = false }
+                )
+            }
+        )
+    }
+
+    renameTarget?.let { target ->
+        if (onRenameCollection != null) {
+            var editedName by remember(target.collection.id) {
+                androidx.compose.runtime.mutableStateOf(target.collection.name)
+            }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { renameTarget = null },
+                containerColor = colors.surfaceElevated,
+                title = {
+                    Text(
+                        text = "Rename collection",
+                        style = typography.titleLarge.copy(fontSize = 18.sp),
+                        color = colors.textPrimary
+                    )
+                },
+                text = {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = editedName,
+                        onValueChange = { editedName = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                        text = "Save",
+                        enabled = editedName.trim().isNotEmpty(),
+                        onClick = {
+                            onRenameCollection(target.collection.id, editedName.trim())
+                            renameTarget = null
+                        }
+                    )
+                },
+                dismissButton = {
+                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                        text = "Cancel",
+                        onClick = { renameTarget = null }
+                    )
+                }
+            )
+        }
+    }
+
+    deleteTarget?.let { target ->
+        if (onDeleteCollection != null) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { deleteTarget = null },
+                containerColor = colors.surfaceElevated,
+                title = {
+                    Text(
+                        text = "Delete \"${target.collection.name}\"?",
+                        style = typography.titleLarge.copy(fontSize = 18.sp),
+                        color = colors.textPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Saved links and titles inside this collection will remain in your library.",
+                        style = typography.bodyPrimary,
+                        color = colors.textSecondary
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onDeleteCollection(target.collection.id)
+                            deleteTarget = null
+                        }
+                    ) {
+                        Text(
+                            text = "Delete",
+                            style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.statusDanger
+                        )
+                    }
+                },
+                dismissButton = {
+                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                        text = "Cancel",
+                        onClick = { deleteTarget = null }
+                    )
+                }
+            )
+        }
     }
 }
 
@@ -596,10 +763,8 @@ private fun ProfileLibrarySection(
     likedPreviewUrl: String?,
     watchlistCount: Int,
     watchlistPreviewUrl: String?,
-    collectionsCount: Int,
     onOpenLikedTitles: () -> Unit,
     onOpenWatchlist: () -> Unit,
-    onOpenCollections: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -633,14 +798,109 @@ private fun ProfileLibrarySection(
             testTag = "profile_library_watchlist_row",
             onClick = onOpenWatchlist
         )
-        ProfileLibraryRow(
-            title = "Collections",
-            countLabel = if (collectionsCount == 0) "No collections yet" else "$collectionsCount collection${if (collectionsCount == 1) "" else "s"}",
-            previewUrl = null,
-            fallbackIconRes = LaterboxIcons.Folder,
-            testTag = "profile_library_collections_row",
-            onClick = onOpenCollections
-        )
+    }
+}
+
+@Composable
+private fun ProfileCollectionsSection(
+    collections: List<com.laterbox.app.domain.model.CollectionWithCount>,
+    onCollectionClick: (com.laterbox.app.domain.model.CollectionWithCount) -> Unit,
+    onCreateClick: (() -> Unit)?,
+    onRenameCollection: ((com.laterbox.app.domain.model.CollectionWithCount) -> Unit)?,
+    onDeleteCollection: ((com.laterbox.app.domain.model.CollectionWithCount) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("profile_collections_section"),
+        verticalArrangement = Arrangement.spacedBy(spacing.sm)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Collections",
+                style = typography.titleLarge.copy(fontSize = 18.sp),
+                color = colors.textPrimary
+            )
+            if (onCreateClick != null) {
+                Surface(
+                    onClick = onCreateClick,
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surfacePrimary,
+                    border = androidx.compose.foundation.BorderStroke(spacing.hairline, colors.borderSubtle),
+                    modifier = Modifier.testTag("profile_collections_new_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(LaterboxIcons.Plus),
+                            contentDescription = null,
+                            tint = colors.accentPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "New",
+                            style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (collections.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfacePrimary,
+                border = androidx.compose.foundation.BorderStroke(spacing.hairline, colors.borderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_collections_empty")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "No collections yet",
+                            style = typography.uiLabel.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "Group saved links, movies, and series into collections.",
+                            style = typography.metaText,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            }
+        } else {
+            com.laterbox.app.ui.collections.LaterboxCollectionsGrid(
+                collections = collections,
+                onCollectionClick = onCollectionClick,
+                onRenameCollection = onRenameCollection,
+                onDeleteCollection = onDeleteCollection,
+                cardTestTagPrefix = "profile_collection_card"
+            )
+        }
     }
 }
 

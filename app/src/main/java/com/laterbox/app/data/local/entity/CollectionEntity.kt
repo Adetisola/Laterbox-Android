@@ -29,5 +29,7 @@ data class CollectionWithCountEntity(
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
     @ColumnInfo(name = "item_count")
-    val itemCount: Int
+    val itemCount: Int,
+    @ColumnInfo(name = "preview_image_url")
+    val previewImageUrl: String? = null
 )

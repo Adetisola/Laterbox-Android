@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 private data class HomeLinkInputs(
     val inbox: List<SavedLink> = emptyList(),
     val archivedCount: Int = 0,
-    val collections: List<com.laterbox.app.domain.model.Collection> = emptyList(),
+    val collections: List<com.laterbox.app.domain.model.CollectionWithCount> = emptyList(),
     val unreadNotifs: Int = 0,
     val mediaReadyIds: Set<Long> = emptySet()
 )
@@ -78,7 +78,7 @@ class HomeViewModel(
     private val linkInputsFlow = combine(
         linkRepository.inboxLinks,
         linkRepository.archivedLinksCount,
-        collectionRepository.collections,
+        collectionRepository.collectionsWithCountsSortedByRecency,
         notificationHistoryRepository?.unreadCount ?: flowOf(0),
         inspectionDao?.getCompletedInspectionLinkIds()?.map { it.toSet() } ?: flowOf(emptySet())
     ) { inbox, archivedCount, collections, unreadNotifs, mediaReady ->
@@ -256,7 +256,8 @@ class HomeViewModel(
             continueWatching = activeContinueWatching,
             upcomingReminders = allReminders,
             recentInbox = filteredInbox,
-            collections = linkIn.collections.take(6),
+            collections = linkIn.collections.take(4).map { it.collection },
+            collectionPreviews = linkIn.collections.take(4),
             watchPicks = watchPicks,
             watchPicksHeading = picksHeading,
             mediaReadyLinkIds = linkIn.mediaReadyIds,

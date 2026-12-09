@@ -98,6 +98,7 @@ fun HomeScreen(
     onOpenInboxTab: () -> Unit,
     onOpenWatchTab: () -> Unit,
     onOpenCollection: (Collection) -> Unit,
+    onSeeAllCollections: (() -> Unit)? = null,
     onContinueWatchingClick: (WatchHistoryItem) -> Unit,
     onRestartContinueWatching: ((WatchHistoryItem) -> Unit)? = null,
     onMarkContinueWatchingWatched: ((WatchHistoryItem) -> Unit)? = null,
@@ -555,40 +556,26 @@ fun HomeScreen(
                         }
                     }
 
-                    // 5. Quick Collection Jump Pills
-                    if (uiState.collections.isNotEmpty() && !uiState.isSearchActive) {
-                        item(key = "home_section_collections", contentType = "home_collections_row") {
-                            Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                    // 5. Collections 2-column 4:3 Grid (capped at 4 cards on Home)
+                    val homeCollections = (if (uiState.collectionPreviews.isNotEmpty()) {
+                        uiState.collectionPreviews
+                    } else {
+                        uiState.collections.map { com.laterbox.app.domain.model.CollectionWithCount(it, 0) }
+                    }).take(4)
+                    if (homeCollections.isNotEmpty() && !uiState.isSearchActive) {
+                        item(key = "home_section_collections", contentType = "home_collections_grid") {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
                                 HomeSectionHeader(
                                     title = "Collections",
-                                    actionLabel = null,
-                                    onActionClick = null
+                                    actionLabel = if (onSeeAllCollections != null) "See all" else null,
+                                    onActionClick = onSeeAllCollections
                                 )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = spacing.base),
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                                ) {
-                                    items(
-                                        items = uiState.collections,
-                                        key = { "col_pill_${it.id}" },
-                                        contentType = { "home_collection_pill" }
-                                    ) { collection ->
-                                        Surface(
-                                            onClick = { onOpenCollection(collection) },
-                                            shape = LaterboxShapeTokens.Chip,
-                                            color = colors.surfacePrimary,
-                                            border = BorderStroke(spacing.hairline, colors.borderSubtle),
-                                            modifier = Modifier.sizeIn(minHeight = 40.dp)
-                                        ) {
-                                            Text(
-                                                text = "#${collection.name}",
-                                                style = typography.uiMedium.copy(fontSize = 13.sp),
-                                                color = colors.textPrimary,
-                                                modifier = Modifier.padding(horizontal = spacing.md, vertical = 10.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                com.laterbox.app.ui.collections.LaterboxCollectionsGrid(
+                                    collections = homeCollections,
+                                    onCollectionClick = { onOpenCollection(it.collection) },
+                                    cardTestTagPrefix = "home_collection_card",
+                                    modifier = Modifier.padding(horizontal = spacing.base)
+                                )
                             }
                         }
                     }

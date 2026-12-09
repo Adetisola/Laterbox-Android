@@ -30,7 +30,27 @@ interface CollectionDao {
                    (SELECT COUNT(DISTINCT m.media_key)
                     FROM media_collection_cross_ref m
                     WHERE m.collection_id = c.id)
-               ) AS item_count
+               ) AS item_count,
+               COALESCE(
+                   (SELECT COALESCE(NULLIF(TRIM(m.backdrop_url), ''), NULLIF(TRIM(m.poster_url), ''))
+                    FROM media_collection_cross_ref m
+                    WHERE m.collection_id = c.id
+                      AND (NULLIF(TRIM(m.backdrop_url), '') IS NOT NULL
+                           OR NULLIF(TRIM(m.poster_url), '') IS NOT NULL)
+                    ORDER BY m.added_at DESC
+                    LIMIT 1),
+                   (SELECT NULLIF(TRIM(l.preview_image_url), '')
+                    FROM saved_links l
+                    WHERE l.is_archived = 0
+                      AND NULLIF(TRIM(l.preview_image_url), '') IS NOT NULL
+                      AND (l.collection_id = c.id
+                           OR EXISTS (
+                               SELECT 1 FROM link_collection_cross_ref x
+                               WHERE x.collection_id = c.id AND x.link_id = l.id
+                           ))
+                    ORDER BY l.created_at DESC
+                    LIMIT 1)
+               ) AS preview_image_url
         FROM collections c
         ORDER BY c.name ASC
     """)

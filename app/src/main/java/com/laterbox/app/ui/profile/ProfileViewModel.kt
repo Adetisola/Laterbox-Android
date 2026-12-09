@@ -108,7 +108,7 @@ class ProfileViewModel(
         mediaHistoryInputsFlow,
         rawWatchlistFlow,
         rawFeedbackFlow,
-        collectionRepository.collectionsWithCounts,
+        collectionRepository.collectionsWithCountsSortedByRecency,
         cachedPosterByKey
     ) { (history, recentlyViewed), watchlist, feedback, collections, cachedPosters ->
         val posterLookup = buildMap<String, MovieTitleSummary> {
@@ -160,6 +160,29 @@ class ProfileViewModel(
         val repo = moviesRepository ?: return
         viewModelScope.launch {
             runCatching { repo.setTitleReaction(summary, null) }
+        }
+    }
+
+    fun createCollection(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { collectionRepository.createCollection(trimmed) }
+        }
+    }
+
+    fun renameCollection(id: Long, name: String) {
+        val trimmed = name.trim()
+        if (id <= 0L || trimmed.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { collectionRepository.updateCollection(id, trimmed) }
+        }
+    }
+
+    fun deleteCollection(id: Long) {
+        if (id <= 0L) return
+        viewModelScope.launch {
+            runCatching { collectionRepository.deleteCollection(id) }
         }
     }
 

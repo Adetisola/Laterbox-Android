@@ -9,5 +9,6 @@ data class Collection(
 
 data class CollectionWithCount(
     val collection: Collection,
-    val itemCount: Int
+    val itemCount: Int,
+    val previewImageUrl: String? = null
 )

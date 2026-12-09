@@ -130,7 +130,8 @@ class CollectionRepository(
             createdAt = createdAt,
             updatedAt = updatedAt
         ),
-        itemCount = itemCount
+        itemCount = itemCount,
+        previewImageUrl = previewImageUrl?.takeIf { it.isNotBlank() }
     )
 
     companion object {
