@@ -57,7 +57,7 @@ class InboxUnifiedScopeAndOnboardingTest {
             }
         }
 
-        composeTestRule.onNodeWithText("Inbox").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_brand_lockup", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("inbox_scope_segmented_control").assertIsDisplayed()
         composeTestRule.onNodeWithText("Nothing archived yet").assertIsDisplayed()
 

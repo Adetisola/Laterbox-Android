@@ -906,6 +906,9 @@ class MoviePlayerViewModel(
         localAssetId: String?
     ) {
         if (providerId.isBlank() || titleId.isBlank()) return
+        if (moviesRepository.movieBoxAvailability.value.status == com.laterbox.app.movies.domain.model.MovieBoxAvailabilityStatus.UNAVAILABLE) {
+            return
+        }
         remoteDiscoveryJob?.cancel()
         remoteDiscoveryJob = viewModelScope.launch {
             _uiState.update { current ->

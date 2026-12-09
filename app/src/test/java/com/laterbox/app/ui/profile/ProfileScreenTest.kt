@@ -54,6 +54,7 @@ class ProfileScreenTest {
         )
         val entries = ProfileViewModel.buildProfileHistoryEntries(listOf(historyItem))
 
+        val profileListState = androidx.compose.foundation.lazy.LazyListState()
         composeTestRule.setContent {
             LaterboxTheme(darkTheme = true) {
                 ProfileScreen(
@@ -87,7 +88,8 @@ class ProfileScreenTest {
                     onOpenWatchlist = { watchlistClicked = true },
                     onOpenCollections = { collectionsClicked = true },
                     onOpenPrivacyPolicy = {},
-                    onOpenTermsOfService = {}
+                    onOpenTermsOfService = {},
+                    listState = profileListState
                 )
             }
         }
@@ -113,14 +115,19 @@ class ProfileScreenTest {
         assertTrue(likedClicked)
         composeTestRule.onNodeWithTag("profile_library_watchlist_row").performClick()
         assertTrue(watchlistClicked)
-        composeTestRule.onNodeWithTag("profile_library_collections_row").performClick()
-        assertTrue(collectionsClicked)
+        composeTestRule.onNodeWithTag("profile_library_collections_row").assertDoesNotExist()
 
+        composeTestRule.runOnIdle {
+            kotlinx.coroutines.runBlocking {
+                profileListState.scrollToItem(4)
+            }
+        }
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("© $expectedYear Laterbox").assertExists()
     }
 
     @Test
-    fun buildProfileHistoryEntries_groupsSeriesEpisodesIntoSingleRecentEntry() {
+    fun buildProfileHistoryEntries_keepsDistinctSeriesEpisodesAsSeparateRecentEntries() {
         val entries = ProfileViewModel.buildProfileHistoryEntries(
             listOf(
                 WatchHistoryItem(
@@ -160,10 +167,11 @@ class ProfileScreenTest {
             )
         )
 
-        assertEquals(2, entries.size)
+        assertEquals(3, entries.size)
         assertEquals("Andor", entries[0].title)
         assertEquals("S1 · E5", entries[0].episodeBadge)
-        assertEquals(2, entries[0].episodeCount)
         assertEquals("Dune", entries[1].title)
+        assertEquals("Andor", entries[2].title)
+        assertEquals("S1 · E2", entries[2].episodeBadge)
     }
 }

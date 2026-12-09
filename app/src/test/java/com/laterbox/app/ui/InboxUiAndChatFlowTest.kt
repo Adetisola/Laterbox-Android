@@ -343,7 +343,7 @@ class InboxUiAndChatFlowTest {
             }
         }
 
-        composeTestRule.onNodeWithText("Inbox").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_brand_lockup", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.runOnIdle {
             kotlinx.coroutines.runBlocking {
                 listState.scrollToItem(10)
