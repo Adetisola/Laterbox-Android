@@ -468,18 +468,18 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("player_unlock_button").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("player_lock_button").assertIsDisplayed()
 
-        // Test Speed Dialog via unified More menu
+        // Test Speed Popover via unified More menu
         composeTestRule.onNodeWithTag("player_more_button").performClick()
         composeTestRule.onNodeWithTag("player_more_menu").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_more_speed_item").performClick()
-        composeTestRule.onNodeWithTag("player_speed_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_speed_popover").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_speed_option_1.5").performClick()
 
-        // Test Subtitles Dialog via unified More menu
+        // Test Subtitles Popover via unified More menu
         composeTestRule.onNodeWithTag("player_more_button").performClick()
         composeTestRule.onNodeWithTag("player_more_menu").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_more_subtitles_item").performClick()
-        composeTestRule.onNodeWithTag("player_subtitles_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_subtitle_popover").assertIsDisplayed()
     }
 
     @Test
@@ -750,7 +750,7 @@ class MoviesUiAndNavigationTest {
         composeTestRule.onNodeWithTag("player_more_button").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("player_more_audio_item").assertIsDisplayed().performClick()
-        composeTestRule.onNodeWithTag("player_audio_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_audio_popover").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_audio_dub_id_fr").assertIsDisplayed().performClick()
         assertEquals("id_fr", selectedDubId)
     }
@@ -1127,7 +1127,7 @@ class MoviesUiAndNavigationTest {
 
         composeTestRule.onNodeWithTag("player_more_button").performClick()
         composeTestRule.onNodeWithTag("player_more_subtitles_item").performClick()
-        composeTestRule.onNodeWithTag("player_subtitles_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_subtitle_popover").assertIsDisplayed()
         composeTestRule.onNodeWithTag("player_subtitle_set_style_button").assertIsDisplayed().performClick()
 
         composeTestRule.onNodeWithTag("subtitle_style_dialog").assertIsDisplayed()

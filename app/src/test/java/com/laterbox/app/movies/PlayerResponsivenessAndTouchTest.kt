@@ -301,7 +301,7 @@ class PlayerResponsivenessAndTouchTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("player_more_quality_item").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("player_quality_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("player_quality_popover").assertIsDisplayed()
         composeTestRule.onNodeWithText("360p · MP4").performTouchInput {
             down(center)
             moveBy(Offset(2f, 2f))

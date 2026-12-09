@@ -97,6 +97,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -759,10 +761,8 @@ private fun ActiveVideoPlayerContent(
         mutableStateOf(false)
     }
 
-    var showQualityDialog by remember { mutableStateOf(false) }
-    var showSubtitleDialog by remember { mutableStateOf(false) }
-    var showAudioDialog by remember { mutableStateOf(false) }
-    var showSpeedDialog by remember { mutableStateOf(false) }
+    var activeMoreSubmenu by remember { mutableStateOf<com.laterbox.app.movies.ui.player.PlayerMoreSubmenu?>(null) }
+    var topControlBarBottomPx by remember { mutableIntStateOf(0) }
     var showDownloadDialog by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var aspectFeedbackText by remember { mutableStateOf<String?>(null) }
@@ -848,8 +848,7 @@ private fun ActiveVideoPlayerContent(
         }
     }
 
-    val hasBlockingModal = showMoreMenu || showQualityDialog || showSubtitleDialog ||
-        showAudioDialog || showSpeedDialog || showDownloadDialog || showSubtitleStyleDialog
+    val hasBlockingModal = showMoreMenu || activeMoreSubmenu != null || showDownloadDialog || showSubtitleStyleDialog
 
     val exitToMiniPlayerOrClose: () -> Unit = {
         val pos = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
@@ -943,11 +942,8 @@ private fun ActiveVideoPlayerContent(
 
     BackHandler(enabled = !isLocked) {
         when {
+            activeMoreSubmenu != null -> activeMoreSubmenu = null
             showMoreMenu -> showMoreMenu = false
-            showQualityDialog -> showQualityDialog = false
-            showSubtitleDialog -> showSubtitleDialog = false
-            showAudioDialog -> showAudioDialog = false
-            showSpeedDialog -> showSpeedDialog = false
             showDownloadDialog -> showDownloadDialog = false
             showSubtitleStyleDialog -> showSubtitleStyleDialog = false
             else -> exitToMiniPlayerOrClose()
@@ -956,6 +952,7 @@ private fun ActiveVideoPlayerContent(
 
     LaunchedEffect(effectiveIsLandscape, isLocked) {
         showMoreMenu = false
+        activeMoreSubmenu = null
         if (isLocked) {
             isHolding2x = false
             ignoreNextTap = false
@@ -1331,11 +1328,8 @@ private fun ActiveVideoPlayerContent(
         isPlaying,
         isBuffering,
         isLocked,
-        showQualityDialog,
-        showSubtitleDialog,
+        activeMoreSubmenu,
         showSubtitleStyleDialog,
-        showAudioDialog,
-        showSpeedDialog,
         showDownloadDialog,
         showMoreMenu,
         isSeeking,
@@ -1343,8 +1337,8 @@ private fun ActiveVideoPlayerContent(
         playerErrorText
     ) {
         if (showControls && isPlaying && !isBuffering && !isLocked && playerErrorText == null &&
-            !showQualityDialog && !showSubtitleDialog && !showSubtitleStyleDialog && !showAudioDialog &&
-            !showSpeedDialog && !showDownloadDialog && !showMoreMenu && !isSeeking && !isHorizontalScrubbing
+            activeMoreSubmenu == null && !showSubtitleStyleDialog &&
+            !showDownloadDialog && !showMoreMenu && !isSeeking && !isHorizontalScrubbing
         ) {
             delay(3_500L)
             showControls = false
@@ -1758,6 +1752,13 @@ private fun ActiveVideoPlayerContent(
                             )
                             .padding(horizontal = 8.dp, vertical = 8.dp)
                             .align(Alignment.TopCenter)
+                            .onGloballyPositioned { coords ->
+                                val bottom = (coords.positionInParent().y + coords.size.height).toInt()
+                                if (bottom > 0) {
+                                    topControlBarBottomPx = bottom
+                                }
+                            }
+                            .testTag("player_top_control_bar")
                             .isolatePlayerControlTouch(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1814,7 +1815,7 @@ private fun ActiveVideoPlayerContent(
                             }
                         }
 
-                        val canShowSubtitles = !isLocalFile || resolution.subtitles.isNotEmpty()
+                        val canShowSubtitles = !isLocalFile || resolution.subtitles.isNotEmpty() || remoteSubtitles.isNotEmpty() || failedSubtitleCount > 0
                         val canShowAudio = !isLocalFile || inStreamAudioTracks.size > 1 || availableDubs.isNotEmpty()
                         val canShowQuality = !isLocalFile
                         val activeAudioBadge = inStreamAudioTracks.firstOrNull { it.isSelected }?.languageCode?.uppercase(Locale.US)
@@ -1836,10 +1837,19 @@ private fun ActiveVideoPlayerContent(
                             )
                         }
 
-                        // Unified More Menu across portrait & landscape (Audio, Subtitles, Speed, Quality for streams only)
+                        // Unified More Menu across portrait & landscape with compact contextual popovers
+                        val popoverDensity = androidx.compose.ui.platform.LocalDensity.current
+                        val submenuOffset = remember(popoverDensity) {
+                            with(popoverDensity) {
+                                androidx.compose.ui.unit.IntOffset(x = 0, y = 42.dp.roundToPx())
+                            }
+                        }
                         Box {
                             IconButton(
-                                onClick = { showMoreMenu = true },
+                                onClick = {
+                                    activeMoreSubmenu = null
+                                    showMoreMenu = true
+                                },
                                 modifier = Modifier
                                     .size(36.dp)
                                     .testTag("player_more_button")
@@ -1871,7 +1881,7 @@ private fun ActiveVideoPlayerContent(
                                         },
                                         onClick = {
                                             showMoreMenu = false
-                                            showAudioDialog = true
+                                            activeMoreSubmenu = com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.AUDIO
                                         },
                                         modifier = Modifier.testTag("player_more_audio_item")
                                     )
@@ -1890,7 +1900,7 @@ private fun ActiveVideoPlayerContent(
                                         },
                                         onClick = {
                                             showMoreMenu = false
-                                            showSubtitleDialog = true
+                                            activeMoreSubmenu = com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.SUBTITLES
                                         },
                                         modifier = Modifier.testTag("player_more_subtitles_item")
                                     )
@@ -1907,7 +1917,7 @@ private fun ActiveVideoPlayerContent(
                                     },
                                     onClick = {
                                         showMoreMenu = false
-                                        showSpeedDialog = true
+                                        activeMoreSubmenu = com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.SPEED
                                     },
                                     modifier = Modifier.testTag("player_more_speed_item")
                                 )
@@ -1924,10 +1934,113 @@ private fun ActiveVideoPlayerContent(
                                         },
                                         onClick = {
                                             showMoreMenu = false
-                                            showQualityDialog = true
+                                            activeMoreSubmenu = com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.QUALITY
                                         },
                                         modifier = Modifier.testTag("player_more_quality_item")
                                     )
+                                }
+                            }
+
+                            com.laterbox.app.movies.ui.player.PlayerMoreSubmenuPopover(
+                                activeSubmenu = activeMoreSubmenu,
+                                anchorOffset = submenuOffset,
+                                onDismiss = { activeMoreSubmenu = null }
+                            ) {
+                                when (activeMoreSubmenu) {
+                                    com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.AUDIO -> {
+                                        com.laterbox.app.movies.ui.player.PlayerAudioSubmenuContent(
+                                            inStreamTracks = inStreamAudioTracks.mapIndexed { idx, opt ->
+                                                com.laterbox.app.movies.ui.player.PopoverAudioTrackItem(
+                                                    index = idx,
+                                                    label = opt.label,
+                                                    languageCode = opt.languageCode,
+                                                    isSelected = opt.isSelected
+                                                )
+                                            },
+                                            hasManualAudioOverride = hasManualAudioOverride,
+                                            availableDubs = availableDubs,
+                                            activeTitleId = activeTitleId,
+                                            remoteOptionsLoading = remoteOptionsLoading,
+                                            onSelectAutoAudio = {
+                                                hasManualAudioOverride = false
+                                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                    .buildUpon()
+                                                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                                                    .build()
+                                                onSelectInStreamAudio(null, null)
+                                                activeMoreSubmenu = null
+                                            },
+                                            onSelectInStreamTrack = { idx ->
+                                                inStreamAudioTracks.getOrNull(idx)?.let { option ->
+                                                    hasManualAudioOverride = true
+                                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                        .buildUpon()
+                                                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                                                        .addOverride(TrackSelectionOverride(option.group, option.trackIndex))
+                                                        .build()
+                                                    onSelectInStreamAudio(option.languageCode ?: option.label, option.label)
+                                                }
+                                                activeMoreSubmenu = null
+                                            },
+                                            onSelectAudioDub = { dub ->
+                                                activeMoreSubmenu = null
+                                                onSelectAudioDub(dub, exoPlayer.currentPosition)
+                                            }
+                                        )
+                                    }
+                                    com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.SUBTITLES -> {
+                                        com.laterbox.app.movies.ui.player.PlayerSubtitleSubmenuContent(
+                                            localSubtitles = resolution.subtitles,
+                                            remoteSubtitles = remoteSubtitles,
+                                            selectedSubtitle = selectedSubtitle,
+                                            downloadingSubtitleUrls = downloadingSubtitleUrls,
+                                            failedSubtitleCount = failedSubtitleCount,
+                                            isRetryingSubtitles = isRetryingSubtitles,
+                                            remoteOptionsLoading = remoteOptionsLoading,
+                                            onSelectSubtitle = { track ->
+                                                onSelectSubtitle(track, exoPlayer.currentPosition)
+                                                activeMoreSubmenu = null
+                                            },
+                                            onDownloadSubtitle = { track ->
+                                                onDownloadSubtitleTrack(track, exoPlayer.currentPosition)
+                                            },
+                                            onRetryFailedSubtitles = onRetryFailedSubtitles,
+                                            onOpenStyleDialog = {
+                                                activeMoreSubmenu = null
+                                                showSubtitleStyleDialog = true
+                                            }
+                                        )
+                                    }
+                                    com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.SPEED -> {
+                                        com.laterbox.app.movies.ui.player.PlayerSpeedSubmenuContent(
+                                            selectedSpeed = selectedSpeed,
+                                            onSelectSpeed = { spd ->
+                                                val snapped = com.laterbox.app.movies.ui.player.snapToSupportedPlaybackSpeed(spd)
+                                                selectedSpeed = snapped
+                                                exoPlayer.setPlaybackSpeed(snapped)
+                                            },
+                                            onPresetPicked = { activeMoreSubmenu = null }
+                                        )
+                                    }
+                                    com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.QUALITY -> {
+                                        com.laterbox.app.movies.ui.player.PlayerQualitySubmenuContent(
+                                            localAndStreamSources = resolution.sources,
+                                            remoteSources = remoteSources,
+                                            selectedSource = selectedSource,
+                                            remoteOptionsLoading = remoteOptionsLoading,
+                                            remoteOptionsError = remoteOptionsError,
+                                            isEnqueuingDownload = isEnqueuingDownload,
+                                            onSelectSource = { source ->
+                                                playerErrorText = null
+                                                onSelectSource(source, exoPlayer.currentPosition)
+                                                activeMoreSubmenu = null
+                                            },
+                                            onDownloadSource = { source ->
+                                                onDownloadSource(source)
+                                            }
+                                        )
+                                    }
+                                    null -> Unit
                                 }
                             }
                         }
@@ -2142,12 +2255,14 @@ private fun ActiveVideoPlayerContent(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (nextEpisodeTarget != null) {
+                                if (hasNextEpisode && nextEpisodeTarget != null) {
+                                    val nextThumbUrl = nextEpisodePreview?.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                    var nextThumbFailed by remember(nextThumbUrl) { mutableStateOf(false) }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = colors.accentPrimary,
                                         modifier = Modifier
-                                            .heightIn(min = 40.dp)
+                                            .height(40.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .clickable {
                                                 latestSaveEpisodeProgress(
@@ -2159,10 +2274,33 @@ private fun ActiveVideoPlayerContent(
                                             }
                                             .testTag("player_next_episode_button")
                                     ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(
+                                                start = if (nextThumbUrl != null && !nextThumbFailed) 6.dp else 10.dp,
+                                                end = 10.dp,
+                                                top = 4.dp,
+                                                bottom = 4.dp
+                                            )
                                         ) {
+                                            if (nextThumbUrl != null && !nextThumbFailed) {
+                                                coil.compose.AsyncImage(
+                                                    model = coil.request.ImageRequest.Builder(context)
+                                                        .data(nextThumbUrl)
+                                                        .size(96, 54)
+                                                        .crossfade(false)
+                                                        .build(),
+                                                    contentDescription = null,
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                    onError = { nextThumbFailed = true },
+                                                    modifier = Modifier
+                                                        .width(42.dp)
+                                                        .height(26.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .testTag("player_next_episode_thumbnail")
+                                                )
+                                            }
                                             Text(
                                                 text = "Next S${nextEpisodeTarget.first}·E${nextEpisodeTarget.second}",
                                                 style = typography.caption.copy(fontWeight = FontWeight.Bold),
@@ -2206,11 +2344,19 @@ private fun ActiveVideoPlayerContent(
             }
         }
 
-        // Unified Top-Center Translucent Feedback Overlay Slot
-        val topCenterHudModifier = Modifier
-            .align(Alignment.TopCenter)
-            .statusBarsPadding()
-            .padding(top = 18.dp)
+        // Unified Top-Center Translucent Feedback Overlay Slot anchored directly below the measured top control bar
+        val hudDensity = androidx.compose.ui.platform.LocalDensity.current
+        val topCenterHudModifier = if (topControlBarBottomPx > 0) {
+            val topBarBottomDp = with(hudDensity) { topControlBarBottomPx.toDp() }
+            Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topBarBottomDp + 8.dp)
+        } else {
+            Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp)
+        }
 
         PlayerBrightnessHud(
             visible = showBrightnessHud && playerErrorText == null,
@@ -2667,10 +2813,10 @@ private fun ActiveVideoPlayerContent(
                         exoPlayer.playWhenReady = true
                     }
                 },
-                secondaryLabel = if (resolution.sources.size > 1) "Switch Quality" else "Open Video Link",
+                secondaryLabel = if (resolution.sources.size > 1 || remoteSources.isNotEmpty()) "Switch Quality" else "Open Video Link",
                 onSecondaryClick = {
-                    if (resolution.sources.size > 1) {
-                        showQualityDialog = true
+                    if (resolution.sources.size > 1 || remoteSources.isNotEmpty()) {
+                        activeMoreSubmenu = com.laterbox.app.movies.ui.player.PlayerMoreSubmenu.QUALITY
                     } else {
                         onOpenExternalUrl(selectedSource.url)
                     }
@@ -2682,293 +2828,6 @@ private fun ActiveVideoPlayerContent(
         }
     }
 
-    if (showQualityDialog) {
-        AlertDialog(
-            onDismissRequest = { showQualityDialog = false },
-            containerColor = colors.surfaceElevated,
-            modifier = Modifier.testTag("player_quality_dialog"),
-            title = { Text("Playback Quality", style = typography.sheetTitle, color = colors.textPrimary) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    resolution.sources.forEach { source ->
-                        val isSelected = source.id == selectedSource.id
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    playerErrorText = null
-                                    onSelectSource(source, exoPlayer.currentPosition)
-                                    showQualityDialog = false
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = isSelected, onClick = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${source.qualityLabel} · ${source.format}",
-                                    style = typography.uiLabel,
-                                    color = colors.textPrimary
-                                )
-                                source.sizeMb?.let { mb ->
-                                    Text(
-                                        text = "${mb} MB",
-                                        style = typography.caption,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                            }
-                            if ((isPlayingOffline || isLocalFile) && isSelected) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                OfflineAvailabilityBadge(
-                                    availability = OfflineMediaAvailability(
-                                        com.laterbox.app.movies.domain.model.OfflineAvailabilityStatus.MOVIE_READY
-                                    ),
-                                    compact = true,
-                                    modifier = Modifier.testTag("player_quality_offline_badge")
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showQualityDialog = false }) {
-                    Text("Close", color = colors.accentPrimary)
-                }
-            }
-        )
-    }
-
-    if (showAudioDialog) {
-        AlertDialog(
-            onDismissRequest = { showAudioDialog = false },
-            containerColor = colors.surfaceElevated,
-            modifier = Modifier.testTag("player_audio_dialog"),
-            title = { Text("Audio Track & Dubs", style = typography.sheetTitle, color = colors.textPrimary) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (inStreamAudioTracks.isNotEmpty()) {
-                        Text(
-                            text = "Stream Audio Tracks",
-                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textSecondary
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    hasManualAudioOverride = false
-                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                        .buildUpon()
-                                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                                        .build()
-                                    onSelectInStreamAudio(null, null)
-                                    showAudioDialog = false
-                                }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = !hasManualAudioOverride, onClick = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Auto / Default", style = typography.uiLabel, color = colors.textPrimary)
-                        }
-                        inStreamAudioTracks.forEachIndexed { idx, option ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        hasManualAudioOverride = true
-                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                            .buildUpon()
-                                            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                                            .addOverride(TrackSelectionOverride(option.group, option.trackIndex))
-                                            .build()
-                                        onSelectInStreamAudio(option.languageCode ?: option.label, option.label)
-                                        showAudioDialog = false
-                                    }
-                                    .padding(vertical = 6.dp)
-                                    .testTag("player_audio_track_$idx"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = hasManualAudioOverride && option.isSelected,
-                                    onClick = null
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(option.label, style = typography.uiLabel, color = colors.textPrimary)
-                            }
-                        }
-                    }
-
-                    if (availableDubs.isNotEmpty()) {
-                        if (inStreamAudioTracks.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                        }
-                        Text(
-                            text = "Language Dubs",
-                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textSecondary
-                        )
-                        availableDubs.forEach { dub ->
-                            val hasRef = !dub.referenceId.isNullOrBlank()
-                            val isSelectedDub = hasRef && dub.referenceId == activeTitleId
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = hasRef) {
-                                        showAudioDialog = false
-                                        if (!isSelectedDub) {
-                                            onSelectAudioDub(dub, exoPlayer.currentPosition)
-                                        }
-                                    }
-                                    .padding(vertical = 6.dp)
-                                    .testTag("player_audio_dub_${dub.referenceId ?: dub.language}"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(selected = isSelectedDub, onClick = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = dub.label,
-                                    style = typography.uiLabel,
-                                    color = if (hasRef) colors.textPrimary else colors.textSecondary
-                                )
-                            }
-                        }
-                    }
-
-                    if (inStreamAudioTracks.isEmpty() && availableDubs.isEmpty()) {
-                        Text(
-                            text = "Only a single default audio track is available for this stream.",
-                            style = typography.metaText,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAudioDialog = false }) {
-                    Text("Close", color = colors.accentPrimary)
-                }
-            }
-        )
-    }
-
-    if (showSubtitleDialog) {
-        AlertDialog(
-            onDismissRequest = { showSubtitleDialog = false },
-            containerColor = colors.surfaceElevated,
-            modifier = Modifier.testTag("player_subtitles_dialog"),
-            title = { Text("Subtitles", style = typography.sheetTitle, color = colors.textPrimary) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selectedSubtitle == null) colors.accentContainer else Color.Transparent)
-                            .clickable {
-                                onSelectSubtitle(null, exoPlayer.currentPosition)
-                                showSubtitleDialog = false
-                            }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = selectedSubtitle == null, onClick = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Off",
-                            style = typography.uiLabel.copy(
-                                fontWeight = if (selectedSubtitle == null) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = if (selectedSubtitle == null) colors.accentPrimary else colors.textPrimary
-                        )
-                    }
-                    if (resolution.subtitles.isEmpty()) {
-                        Text(
-                            text = "No subtitle tracks were returned for this stream.",
-                            style = typography.metaText,
-                            color = colors.textSecondary,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    } else {
-                        resolution.subtitles.forEach { track ->
-                            val isSelected = track.id == selectedSubtitle?.id
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSelected) colors.accentContainer else Color.Transparent)
-                                    .clickable {
-                                        onSelectSubtitle(track, exoPlayer.currentPosition)
-                                        showSubtitleDialog = false
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(selected = isSelected, onClick = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = track.label,
-                                    style = typography.uiLabel.copy(
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                    ),
-                                    color = if (isSelected) colors.accentPrimary else colors.textPrimary,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (track.isOfflineLocal) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color(0xFF1B5E20).copy(alpha = 0.16f),
-                                        border = BorderStroke(0.75.dp, Color(0xFF4CAF50).copy(alpha = 0.55f)),
-                                        modifier = Modifier.semantics { contentDescription = "Downloaded offline" }
-                                    ) {
-                                        Text(
-                                            text = OfflineMediaAvailability.READY_LABEL,
-                                            style = typography.caption.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                            color = Color(0xFF4CAF50),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = {
-                        showSubtitleDialog = false
-                        showSubtitleStyleDialog = true
-                    },
-                    border = BorderStroke(1.dp, colors.borderSubtle),
-                    modifier = Modifier.testTag("player_subtitle_set_style_button")
-                ) {
-                    Text("Set style", color = colors.textPrimary)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSubtitleDialog = false }) {
-                    Text("Close", color = colors.accentPrimary)
-                }
-            }
-        )
-    }
-
     if (showSubtitleStyleDialog) {
         SubtitleStyleDialog(
             config = localSubtitleStyle,
@@ -2977,48 +2836,6 @@ private fun ActiveVideoPlayerContent(
                 onSubtitleStyleChange(updated)
             },
             onDismiss = { showSubtitleStyleDialog = false }
-        )
-    }
-
-    if (showSpeedDialog) {
-        val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-        AlertDialog(
-            onDismissRequest = { showSpeedDialog = false },
-            containerColor = colors.surfaceElevated,
-            modifier = Modifier.testTag("player_speed_dialog"),
-            title = { Text("Playback Speed", style = typography.sheetTitle, color = colors.textPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    speeds.forEach { spd ->
-                        val isSelected = abs(spd - selectedSpeed) < 0.01f
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedSpeed = spd
-                                    exoPlayer.setPlaybackSpeed(spd)
-                                    showSpeedDialog = false
-                                }
-                                .padding(vertical = 8.dp)
-                                .testTag("player_speed_option_$spd"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = isSelected, onClick = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (spd == 1.0f) "1.0x (Normal)" else "${spd}x",
-                                style = typography.uiLabel,
-                                color = colors.textPrimary
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSpeedDialog = false }) {
-                    Text("Close", color = colors.accentPrimary)
-                }
-            }
         )
     }
 
