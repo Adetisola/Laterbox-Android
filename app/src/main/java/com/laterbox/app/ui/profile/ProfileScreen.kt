@@ -735,13 +735,20 @@ private fun ProfileHistoryCarouselCard(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_history_title_row_${entry.key}"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
                 text = entry.title,
                 style = typography.uiMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
                 color = colors.textPrimary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
             if (!entry.episodeBadge.isNullOrBlank()) {
                 Text(
@@ -749,7 +756,8 @@ private fun ProfileHistoryCarouselCard(
                     style = typography.metaText.copy(fontSize = 11.sp, lineHeight = 14.sp),
                     color = colors.textSecondary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
                     modifier = Modifier.testTag("profile_history_episode_meta_${entry.key}")
                 )
             }
@@ -915,30 +923,35 @@ private fun ProfileLibraryRow(
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = 148.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(colors.surfacePrimary)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
             modifier = Modifier
-                .width(68.dp)
-                .aspectRatio(16f / 10f)
-                .clip(RoundedCornerShape(8.dp))
-                .background(colors.surfaceSecondary),
+                .width(88.dp)
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surfaceSecondary)
+                .testTag("${testTag}_poster"),
             contentAlignment = Alignment.Center
         ) {
             if (!previewUrl.isNullOrBlank()) {
+                val request = remember(previewUrl) {
+                    com.laterbox.app.movies.ui.LaterboxImageRequests.poster(context, previewUrl)
+                }
                 SubcomposeAsyncImage(
-                    model = previewUrl,
+                    model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -946,7 +959,7 @@ private fun ProfileLibraryRow(
                         Icon(
                             painter = painterResource(id = fallbackIconRes),
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(24.dp),
                             tint = colors.accentPrimary
                         )
                     }
@@ -955,7 +968,7 @@ private fun ProfileLibraryRow(
                 Icon(
                     painter = painterResource(id = fallbackIconRes),
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(24.dp),
                     tint = colors.accentPrimary
                 )
             }

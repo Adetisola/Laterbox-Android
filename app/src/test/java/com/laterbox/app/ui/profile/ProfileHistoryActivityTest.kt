@@ -138,12 +138,25 @@ class ProfileHistoryActivityTest {
             )
         )
 
+        val multiEpDuplicateOlder = WatchHistoryItem(
+            compositeId = "moviebox:tv_2",
+            providerId = "moviebox",
+            titleId = "tv_2",
+            title = "The Bear",
+            kind = MediaKind.TV_SERIES,
+            seasonNumber = 2,
+            episodeNumber = 6,
+            positionMs = 100_000L,
+            durationMs = 1_800_000L,
+            lastWatchedAt = 1_000L
+        )
         val entries = ProfileViewModel.buildProfileHistoryEntries(
             history = listOf(
                 movieItem,
                 singleEpisodeItem,
                 multiEpOlder,
                 multiEpLatest,
+                multiEpDuplicateOlder,
                 shortDramaItem,
                 trailerItem,
                 episodicMissingNumbers
@@ -151,13 +164,17 @@ class ProfileHistoryActivityTest {
             recentlyViewed = recentlyViewed
         )
 
-        // Expect 7 distinct entries (duplicate detail view of mov_1 suppressed; multiEp merged into 1)
-        assertEquals(7, entries.size)
-        // Sorted descending by activityTimestampMs: The Bear (6000), Past Lives (5500), Dune (5000), Severance (4500), Midnight CEO (3500), Interstellar (3000), Mystery Anthology (2500)
+        // Expect 8 distinct entries:
+        // - The Bear S2E6 (deduplicated against older S2E6 play) AND The Bear S1E2 remain SEPARATE cards
+        // - Duplicate detail view of mov_1 suppressed
+        assertEquals(8, entries.size)
+        // Sorted descending by activityTimestampMs:
+        // The Bear S2E6 (6000), Past Lives (5500), Dune (5000), Severance (4500), Midnight CEO (3500),
+        // Interstellar (3000), Mystery Anthology (2500), The Bear S1E2 (2000)
         assertEquals("The Bear", entries[0].title)
-        assertEquals(ViewingHistoryActivityType.SERIES.label, entries[0].activityLabel)
+        assertEquals(ViewingHistoryActivityType.EPISODE.label, entries[0].activityLabel)
         assertEquals("S2 · E6", entries[0].episodeBadge)
-        assertEquals(2, entries[0].episodeCount)
+        assertEquals(6_000L, entries[0].activityTimestampMs)
 
         assertEquals("Past Lives", entries[1].title)
         assertEquals(ViewingHistoryActivityType.DETAILS_VIEWED.label, entries[1].activityLabel)
@@ -185,6 +202,11 @@ class ProfileHistoryActivityTest {
         assertEquals("Mystery Anthology", entries[6].title)
         assertEquals(ViewingHistoryActivityType.EPISODE.label, entries[6].activityLabel)
         assertNull(entries[6].episodeBadge)
+
+        assertEquals("The Bear", entries[7].title)
+        assertEquals(ViewingHistoryActivityType.EPISODE.label, entries[7].activityLabel)
+        assertEquals("S1 · E2", entries[7].episodeBadge)
+        assertEquals(2_000L, entries[7].activityTimestampMs)
     }
 
     @Test
@@ -218,7 +240,9 @@ class ProfileHistoryActivityTest {
                 ProfileScreen(
                     uiState = ProfileUiState(
                         recentHistory = entries,
-                        totalHistoryCount = entries.size
+                        totalHistoryCount = entries.size,
+                        likedTitles = listOf(detailViewed),
+                        watchlist = listOf(detailViewed)
                     ),
                     accountState = AccountSessionState(),
                     unreadNotificationsCount = 0,
@@ -241,6 +265,7 @@ class ProfileHistoryActivityTest {
         val epEntry = entries.first { it.title == "Severance" }
         composeTestRule.onNodeWithTag("profile_history_activity_tag_${epEntry.key}", useUnmergedTree = true).assertExists()
         composeTestRule.onNodeWithText("Episode", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithTag("profile_history_title_row_${epEntry.key}", useUnmergedTree = true).assertExists()
         composeTestRule.onNodeWithTag("profile_history_episode_meta_${epEntry.key}", useUnmergedTree = true).assertExists()
         composeTestRule.onNodeWithText("S1 · E4", useUnmergedTree = true).assertExists()
 
@@ -248,6 +273,11 @@ class ProfileHistoryActivityTest {
         composeTestRule.onNodeWithTag("profile_history_card_${detailEntry.key}", useUnmergedTree = true).assertExists()
         composeTestRule.onNodeWithTag("profile_history_activity_tag_${detailEntry.key}", useUnmergedTree = true).assertExists()
         composeTestRule.onNodeWithText("Details Viewed", useUnmergedTree = true).assertExists()
+
+        // Enlarged 2:3 poster thumbnails on Profile Library rows (Liked titles & Watchlist only)
+        composeTestRule.onNodeWithTag("profile_library_liked_row_poster", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithTag("profile_library_watchlist_row_poster", useUnmergedTree = true).assertExists()
+        composeTestRule.onNodeWithTag("profile_library_collections_row").assertDoesNotExist()
     }
 
     @Test

@@ -195,105 +195,66 @@ class ProfileViewModel(
         ): List<ProfileHistoryEntry> {
             if (history.isEmpty() && recentlyViewed.isEmpty()) return emptyList()
             val sorted = history.sortedByDescending { it.lastWatchedAt }
-            val seenSeries = linkedMapOf<String, MutableList<WatchHistoryItem>>()
             val orderedKeys = mutableListOf<String>()
-            val singleByKey = linkedMapOf<String, WatchHistoryItem>()
+            val itemByKey = linkedMapOf<String, Pair<WatchHistoryItem, Boolean>>()
             val playbackTitleKeys = hashSetOf<String>()
 
             for (item in sorted) {
                 playbackTitleKeys.add(item.stableMediaKey)
                 playbackTitleKeys.add(item.compositeId)
-                val isSeries = !item.isTrailer && (
+                val isEpisodic = !item.isTrailer && (
                     item.kind == MediaKind.TV_SERIES ||
                         item.kind == MediaKind.SHORT_DRAMA ||
                         item.seasonNumber != null ||
                         item.episodeNumber != null
                     )
-                if (isSeries) {
-                    val seriesKey = "series:${item.stableMediaKey}"
-                    val bucket = seenSeries.getOrPut(seriesKey) {
-                        orderedKeys.add(seriesKey)
-                        mutableListOf()
-                    }
-                    bucket.add(item)
-                } else {
-                    val singleKey = if (item.isTrailer) {
-                        "trailer:${item.stableMediaKey}"
-                    } else {
-                        "movie:${item.stableMediaKey}"
-                    }
-                    if (singleKey !in singleByKey) {
-                        orderedKeys.add(singleKey)
-                        singleByKey[singleKey] = item
-                    }
+                val dedupKey = when {
+                    item.isTrailer -> "trailer:${item.stableMediaKey}"
+                    isEpisodic -> "episode:${item.stableMediaKey}:s${item.seasonNumber ?: 0}:e${item.episodeNumber ?: 0}"
+                    else -> "movie:${item.stableMediaKey}"
+                }
+                if (dedupKey !in itemByKey) {
+                    orderedKeys.add(dedupKey)
+                    itemByKey[dedupKey] = item to isEpisodic
                 }
             }
 
             val playbackEntries = orderedKeys.mapNotNull { key ->
-                val bucket = seenSeries[key]
-                if (bucket != null) {
-                    val latest = bucket.first()
-                    val fallbackSummary = posterLookup[latest.stableMediaKey] ?: posterLookup[latest.compositeId]
-                    val artwork = latest.backdropUrl?.takeIf { it.isNotBlank() }
-                        ?: latest.posterUrl?.takeIf { it.isNotBlank() }
-                        ?: fallbackSummary?.backdropUrl?.takeIf { it.isNotBlank() }
-                        ?: fallbackSummary?.posterUrl?.takeIf { it.isNotBlank() }
-                        ?: cachedPosters[latest.stableMediaKey]
-                    val badge = com.laterbox.app.movies.ui.ViewingHistoryActivityClassifier
-                        .formatCompactEpisodeSubtitle(latest)
-                    val activityType = com.laterbox.app.movies.ui.ViewingHistoryActivityClassifier
-                        .resolveForPlayback(latest, isAggregatedSeries = bucket.size > 1)
-                    val fraction = if (latest.durationMs > 0L) {
-                        (latest.positionMs.toFloat() / latest.durationMs.toFloat()).coerceIn(0f, 1f)
-                    } else if (latest.isCompleted) {
-                        1f
-                    } else {
-                        0f
-                    }
-                    ProfileHistoryEntry(
-                        key = key,
-                        primaryItem = latest,
-                        title = latest.title,
-                        artworkUrl = artwork,
-                        isSeries = true,
-                        episodeBadge = badge,
-                        episodeCount = bucket.size,
-                        progressFraction = fraction,
-                        activityLabel = activityType.label,
-                        isDetailsViewed = false,
-                        activityTimestampMs = latest.lastWatchedAt
-                    )
+                val (item, isEpisodic) = itemByKey[key] ?: return@mapNotNull null
+                val fallbackSummary = posterLookup[item.stableMediaKey] ?: posterLookup[item.compositeId]
+                val artwork = item.backdropUrl?.takeIf { it.isNotBlank() }
+                    ?: item.posterUrl?.takeIf { it.isNotBlank() }
+                    ?: fallbackSummary?.backdropUrl?.takeIf { it.isNotBlank() }
+                    ?: fallbackSummary?.posterUrl?.takeIf { it.isNotBlank() }
+                    ?: cachedPosters[item.stableMediaKey]
+                val badge = if (isEpisodic) {
+                    com.laterbox.app.movies.ui.ViewingHistoryActivityClassifier
+                        .formatCompactEpisodeSubtitle(item)
                 } else {
-                    val item = singleByKey[key] ?: return@mapNotNull null
-                    val fallbackSummary = posterLookup[item.stableMediaKey] ?: posterLookup[item.compositeId]
-                    val artwork = item.backdropUrl?.takeIf { it.isNotBlank() }
-                        ?: item.posterUrl?.takeIf { it.isNotBlank() }
-                        ?: fallbackSummary?.backdropUrl?.takeIf { it.isNotBlank() }
-                        ?: fallbackSummary?.posterUrl?.takeIf { it.isNotBlank() }
-                        ?: cachedPosters[item.stableMediaKey]
-                    val activityType = com.laterbox.app.movies.ui.ViewingHistoryActivityClassifier
-                        .resolveForPlayback(item, isAggregatedSeries = false)
-                    val fraction = if (item.durationMs > 0L) {
-                        (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
-                    } else if (item.isCompleted) {
-                        1f
-                    } else {
-                        0f
-                    }
-                    ProfileHistoryEntry(
-                        key = key,
-                        primaryItem = item,
-                        title = item.title,
-                        artworkUrl = artwork,
-                        isSeries = false,
-                        episodeBadge = null,
-                        episodeCount = 1,
-                        progressFraction = fraction,
-                        activityLabel = activityType.label,
-                        isDetailsViewed = false,
-                        activityTimestampMs = item.lastWatchedAt
-                    )
+                    null
                 }
+                val activityType = com.laterbox.app.movies.ui.ViewingHistoryActivityClassifier
+                    .resolveForPlayback(item, isAggregatedSeries = false)
+                val fraction = if (item.durationMs > 0L) {
+                    (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else if (item.isCompleted) {
+                    1f
+                } else {
+                    0f
+                }
+                ProfileHistoryEntry(
+                    key = key,
+                    primaryItem = item,
+                    title = item.title,
+                    artworkUrl = artwork,
+                    isSeries = isEpisodic,
+                    episodeBadge = badge,
+                    episodeCount = 1,
+                    progressFraction = fraction,
+                    activityLabel = activityType.label,
+                    isDetailsViewed = false,
+                    activityTimestampMs = item.lastWatchedAt
+                )
             }
 
             val seenDetailKeys = hashSetOf<String>()
