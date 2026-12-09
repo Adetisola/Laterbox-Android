@@ -1547,14 +1547,14 @@ class MoviesHomeViewModel(
                             }.getOrDefault(emptyList())
                         }
                         val resolvedNewest = if (boundedRailTimeoutMs != null) {
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            withContext(computeDispatcher) {
                                 kotlinx.coroutines.withTimeoutOrNull(boundedRailTimeoutMs) { newestDeferred.await() }
                             }.orEmpty()
                         } else {
                             newestDeferred.await()
                         }
                         val resolvedTopRated = if (boundedRailTimeoutMs != null) {
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            withContext(computeDispatcher) {
                                 kotlinx.coroutines.withTimeoutOrNull(boundedRailTimeoutMs) { topRatedDeferred.await() }
                             }.orEmpty()
                         } else {
@@ -1608,7 +1608,7 @@ class MoviesHomeViewModel(
                             }.getOrNull()
                         }
                         if (boundedEiTimeoutMs != null) {
-                            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            withContext(computeDispatcher) {
                                 kotlinx.coroutines.withTimeoutOrNull(boundedEiTimeoutMs) { fetchBlock() }
                             }
                         } else {
@@ -1786,7 +1786,7 @@ class MoviesHomeViewModel(
                                 sessionState = errState,
                                 layoutState = HomepageLayoutState.COMPLETE_LAYOUT_PINNED,
                                 isRefreshing = false,
-                                errorMessage = null,
+                                errorMessage = msg,
                                 actionErrorMessage = msg
                             ).copy(movieBoxAvailability = moviesRepository.movieBoxAvailability.value)
                         }
