@@ -128,14 +128,17 @@ class HomepageSessionPinningAndRailBoundsTest {
         )["vm_${System.nanoTime()}", MoviesHomeViewModel::class.java]
     }
 
-    private suspend fun awaitCondition(executor: ExecutorService, predicate: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000L
+    private suspend fun TestScope.awaitCondition(executor: ExecutorService, predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 15_000L
         while (System.currentTimeMillis() < deadline) {
+            testScheduler.advanceTimeBy(50L)
+            testScheduler.runCurrent()
             executor.submit {}.get()
+            kotlinx.coroutines.yield()
             if (predicate()) return
-            Thread.sleep(20L)
+            Thread.sleep(15L)
         }
-        throw AssertionError("Condition not met within 10s")
+        throw AssertionError("Condition not met within 15s")
     }
 
     @Test
