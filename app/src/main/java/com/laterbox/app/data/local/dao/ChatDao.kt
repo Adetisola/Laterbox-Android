@@ -14,6 +14,14 @@ interface ChatDao {
     @Query("SELECT * FROM chat_conversations ORDER BY is_pinned DESC, updated_at DESC LIMIT :limit")
     fun getRecentConversations(limit: Int = 30): Flow<List<ChatConversationEntity>>
 
+    @Query(
+        "SELECT * FROM chat_conversations c " +
+            "WHERE c.title LIKE '%' || :query || '%' " +
+            "OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id = c.id AND m.content LIKE '%' || :query || '%') " +
+            "ORDER BY c.is_pinned DESC, c.updated_at DESC LIMIT :limit"
+    )
+    fun searchConversations(query: String, limit: Int = 50): Flow<List<ChatConversationEntity>>
+
     @Query("SELECT * FROM chat_conversations WHERE id = :id LIMIT 1")
     suspend fun getConversationById(id: String): ChatConversationEntity?
 

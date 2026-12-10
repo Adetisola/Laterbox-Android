@@ -26,6 +26,15 @@ class ChatRepository(
     fun observeRecentConversations(limit: Int = 30): Flow<List<ChatConversationEntity>> =
         chatDao.getRecentConversations(limit)
 
+    fun searchConversations(query: String, limit: Int = 50): Flow<List<ChatConversationEntity>> {
+        val trimmed = query.trim()
+        return if (trimmed.isEmpty()) {
+            chatDao.getRecentConversations(limit)
+        } else {
+            chatDao.searchConversations(trimmed, limit)
+        }
+    }
+
     fun observeConversation(conversationId: String): Flow<ChatConversationEntity?> =
         chatDao.observeConversationById(conversationId)
 

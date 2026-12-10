@@ -69,6 +69,18 @@ import com.laterbox.app.data.local.entity.ChatMessageEntity
 import com.laterbox.app.data.repository.ChatMessageStatus
 import com.laterbox.app.data.repository.ChatRole
 import com.laterbox.app.ui.components.ComposerInsetHost
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextAlign
+import com.laterbox.app.ui.components.DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS
 import com.laterbox.app.ui.components.FloatingChatComposer
 import com.laterbox.app.ui.components.LaterboxBanner
 import com.laterbox.app.ui.components.LaterboxIconButton
@@ -76,6 +88,7 @@ import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.LaterboxPrimaryButton
 import com.laterbox.app.ui.components.LaterboxShapeTokens
 import com.laterbox.app.ui.components.MarkdownText
+import com.laterbox.app.ui.components.laterboxBackdropSource
 import com.laterbox.app.ui.theme.LaterboxTheme
 
 @Composable
@@ -118,16 +131,21 @@ fun ChatScreen(
     ttsPlayingMessageId: String? = uiState.ttsPlayingMessageId,
     onReadAloudClick: ((messageId: String, content: String) -> Unit)? = null,
     onBackClick: (() -> Unit)? = null,
-    onClearAttachedContext: () -> Unit = {}
+    onClearAttachedContext: () -> Unit = {},
+    onSelectConversation: (String) -> Unit = {},
+    onConversationSearchQueryChange: (String) -> Unit = {},
+    onDeleteConversationById: ((String) -> Unit)? = null,
+    composerHeaderContent: (@Composable () -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
     val listState = rememberLazyListState()
     var showContextTransparencyDialog by remember { mutableStateOf(false) }
-    var showConversationMenu by remember { mutableStateOf(false) }
+    var showHistoryPanel by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    val chatHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
 
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
@@ -205,106 +223,25 @@ fun ChatScreen(
             .background(colors.backgroundPrimary)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.base, vertical = spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
+            // Shared Frosted Branded Header: Left = Laterbox logo, Right = New Chat + Conversation History
+            com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+                translucent = true,
+                hazeState = chatHazeState,
+                modifier = Modifier.testTag("chat_header")
             ) {
-                if (onBackClick != null) {
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.ArrowLeft,
-                        contentDescription = "Back",
-                        onClick = onBackClick,
-                        modifier = Modifier.testTag("chat_back_button")
-                    )
-                    Spacer(modifier = Modifier.width(spacing.xs))
-                } else if (onMenuClick != null) {
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Menu,
-                        contentDescription = "Open navigation menu",
-                        onClick = onMenuClick
-                    )
-                    Spacer(modifier = Modifier.width(spacing.sm))
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = uiState.activeConversationTitle,
-                        style = typography.titleLarge.copy(fontSize = 18.sp),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (uiState.activeConversationTitle == "Laterbox Assistant") {
-                            "Library, transcripts & watch"
-                        } else {
-                            "Laterbox Assistant"
-                        },
-                        style = typography.metaText,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
                 LaterboxIconButton(
                     iconRes = LaterboxIcons.Chat,
                     contentDescription = "New chat",
-                    onClick = onNewChatClick
+                    onClick = onNewChatClick,
+                    modifier = Modifier.testTag("chat_new_chat_button")
                 )
-
-                if (uiState.activeConversationId != null) {
-                    Spacer(modifier = Modifier.width(spacing.xs))
-                    Box {
-                        LaterboxIconButton(
-                            iconRes = LaterboxIcons.MoreVertical,
-                            contentDescription = "Conversation actions",
-                            onClick = { showConversationMenu = true },
-                            modifier = Modifier.testTag("chat_more_actions_button")
-                        )
-                        androidx.compose.material3.DropdownMenu(
-                            expanded = showConversationMenu,
-                            onDismissRequest = { showConversationMenu = false },
-                            containerColor = colors.surfaceElevated
-                        ) {
-                            androidx.compose.material3.DropdownMenuItem(
-                                modifier = Modifier.testTag("chat_action_assistant_info"),
-                                text = { Text("Assistant Info", color = colors.textPrimary) },
-                                onClick = {
-                                    showConversationMenu = false
-                                    showContextTransparencyDialog = true
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                modifier = Modifier.testTag("chat_action_rename"),
-                                text = { Text("Rename", color = colors.textPrimary) },
-                                onClick = {
-                                    showConversationMenu = false
-                                    showRenameDialog = true
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                modifier = Modifier.testTag("chat_action_delete"),
-                                text = { Text("Delete", color = colors.statusDanger) },
-                                leadingIcon = {
-                                    Icon(
-                                        painter = painterResource(LaterboxIcons.Delete),
-                                        contentDescription = null,
-                                        tint = colors.statusDanger,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                onClick = {
-                                    showConversationMenu = false
-                                    showDeleteConfirmDialog = true
-                                }
-                            )
-                        }
-                    }
-                }
+                LaterboxIconButton(
+                    iconRes = LaterboxIcons.Menu,
+                    contentDescription = "Conversation history",
+                    selected = showHistoryPanel,
+                    onClick = { showHistoryPanel = !showHistoryPanel },
+                    modifier = Modifier.testTag("chat_history_panel_button")
+                )
             }
 
             if (!uiState.assistantEnabled) {
@@ -349,12 +286,14 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .laterboxBackdropSource(chatHazeState)
             ) {
                 if (uiState.messages.isEmpty()) {
                     ChatEmptyStarter(
                         assistantEnabled = uiState.assistantEnabled,
                         aiDisclosureAccepted = uiState.aiDisclosureAccepted,
                         attachedContext = uiState.attachedContext,
+                        newChatRotationSeed = uiState.newChatRotationSeed,
                         onQuickPromptClick = onQuickPromptClick
                     )
                 } else {
@@ -487,7 +426,12 @@ fun ChatScreen(
                         placeholder = if (attachedContext != null) {
                             "Ask about \"${attachedContext.title}\"..."
                         } else {
-                            "Ask about your links, downloads, or library..."
+                            DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS.first()
+                        },
+                        rotatingPlaceholders = if (attachedContext != null) {
+                            emptyList()
+                        } else {
+                            DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS
                         },
                         onAddLinkClick = onAddLinkClick,
                         onMicClick = onMicClick,
@@ -501,10 +445,77 @@ fun ChatScreen(
                         onAlwaysAllowAction = onAlwaysAllowMutatingAction,
                         showAudioConsent = showAudioConsent,
                         onAcceptAudioConsent = onAcceptAudioConsent,
-                        onDismissAudioConsent = onDismissAudioConsent
+                        onDismissAudioConsent = onDismissAudioConsent,
+                        headerContent = composerHeaderContent
                     )
                 }
             }
+        }
+
+        // Slide-in right-hand Conversation History panel
+        BackHandler(enabled = showHistoryPanel) {
+            showHistoryPanel = false
+        }
+        AnimatedVisibility(
+            visible = showHistoryPanel,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Close conversation history",
+                        onClick = { showHistoryPanel = false }
+                    )
+                    .testTag("chat_history_scrim")
+            )
+        }
+        AnimatedVisibility(
+            visible = showHistoryPanel,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            ChatHistorySidePanel(
+                conversations = uiState.conversationSearchResults,
+                activeConversationId = uiState.activeConversationId,
+                searchQuery = uiState.conversationSearchQuery,
+                onSearchQueryChange = onConversationSearchQueryChange,
+                onSelectConversation = { id ->
+                    showHistoryPanel = false
+                    onSelectConversation(id)
+                },
+                onNewChat = {
+                    showHistoryPanel = false
+                    onNewChatClick()
+                },
+                onRenameActive = if (uiState.activeConversationId != null) {
+                    {
+                        showHistoryPanel = false
+                        showRenameDialog = true
+                    }
+                } else null,
+                onDeleteConversation = { id ->
+                    if (onDeleteConversationById != null) {
+                        onDeleteConversationById(id)
+                    } else if (id == uiState.activeConversationId) {
+                        showHistoryPanel = false
+                        showDeleteConfirmDialog = true
+                    }
+                },
+                onOpenAssistantInfo = {
+                    showHistoryPanel = false
+                    showContextTransparencyDialog = true
+                },
+                onOpenSettings = {
+                    showHistoryPanel = false
+                    onOpenAiSettings()
+                },
+                onClose = { showHistoryPanel = false }
+            )
         }
 
         if (showContextTransparencyDialog) {
@@ -642,18 +653,46 @@ private fun AiDisclosureConsentCard(
     }
 }
 
+internal val ASSISTANT_STARTER_PROMPT_POOL: List<String> = listOf(
+    "Summarize what I saved recently",
+    "What's on my Watchlist tonight?",
+    "Find my unread videos",
+    "Check my active downloads",
+    "Recommend a movie based on my history",
+    "Extract a YouTube transcript for me",
+    "Find a sci-fi series to watch",
+    "Which links have upcoming reminders?",
+    "Help organize my saved articles",
+    "Resume what I was watching",
+    "Search my saved links for design notes",
+    "What are my top-rated Watchlist picks?",
+    "Find a short movie for tonight",
+    "Show my recently saved links",
+    "Why did a download fail?"
+)
+
+internal fun selectStarterPromptsForSeed(seed: Int): List<String> {
+    val poolSize = ASSISTANT_STARTER_PROMPT_POOL.size
+    val start = (Math.floorMod(seed, 3) * 5) % poolSize
+    return List(5) { offset ->
+        ASSISTANT_STARTER_PROMPT_POOL[(start + offset) % poolSize]
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatEmptyStarter(
     assistantEnabled: Boolean,
     aiDisclosureAccepted: Boolean,
     attachedContext: com.laterbox.app.ai.AssistantContextPayload?,
+    newChatRotationSeed: Int,
     onQuickPromptClick: (String) -> Unit
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
 
-    val starterPrompts = remember(attachedContext) {
+    val starterPrompts = remember(attachedContext, newChatRotationSeed) {
         when (attachedContext?.kind) {
             com.laterbox.app.ai.AssistantContextKind.ARTICLE -> listOf(
                 "Summarize the key takeaways",
@@ -675,20 +714,15 @@ private fun ChatEmptyStarter(
                 "Suggest a collection or reminder",
                 "Pull out key insights"
             )
-            null -> listOf(
-                "Can you extract YouTube transcripts?",
-                "Summarize what I saved recently",
-                "Why did a download or inspection fail?",
-                "Find my unread videos",
-                "How do I save links faster?"
-            )
+            null -> selectStarterPromptsForSeed(newChatRotationSeed)
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = spacing.base, vertical = spacing.lg),
+            .padding(horizontal = spacing.base, vertical = spacing.lg)
+            .testTag("chat_empty_starter"),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -703,13 +737,15 @@ private fun ChatEmptyStarter(
             Text(
                 text = "ASKING ABOUT ${attachedContext.kind.displayLabel.uppercase()}",
                 style = typography.metadataMono,
-                color = colors.accentPrimary
+                color = colors.accentPrimary,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(spacing.xxs))
             Text(
                 text = attachedContext.title,
                 style = typography.titleLarge,
                 color = colors.textPrimary,
+                textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -719,6 +755,7 @@ private fun ChatEmptyStarter(
                     text = sub,
                     style = typography.metaText,
                     color = colors.textSecondary,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -727,22 +764,26 @@ private fun ChatEmptyStarter(
             Text(
                 text = "Ask Laterbox anything",
                 style = typography.titleLarge,
-                color = colors.textPrimary
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(spacing.xs))
             Text(
-                text = "Search your saved library, extract YouTube transcripts, check downloads, or get recommendations.",
+                text = "Search your saved library, explore movies & shows, extract transcripts, or manage downloads.",
                 style = typography.bodySecondary,
-                color = colors.textSecondary
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center
             )
         }
         Spacer(modifier = Modifier.height(spacing.md))
 
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                .testTag("chat_starter_prompts"),
+            horizontalArrangement = Arrangement.spacedBy(spacing.xs, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(spacing.xs),
+            maxLines = 2
         ) {
             starterPrompts.forEach { prompt ->
                 StarterChip(
@@ -750,6 +791,257 @@ private fun ChatEmptyStarter(
                     enabled = assistantEnabled && aiDisclosureAccepted,
                     onClick = { onQuickPromptClick(prompt) }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatHistorySidePanel(
+    conversations: List<com.laterbox.app.data.local.entity.ChatConversationEntity>,
+    activeConversationId: String?,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectConversation: (String) -> Unit,
+    onNewChat: () -> Unit,
+    onRenameActive: (() -> Unit)?,
+    onDeleteConversation: (String) -> Unit,
+    onOpenAssistantInfo: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onClose: () -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+
+    Surface(
+        color = colors.surfaceElevated,
+        border = BorderStroke(spacing.hairline, colors.borderSubtle),
+        shadowElevation = 12.dp,
+        modifier = Modifier
+            .fillMaxHeight()
+            .fillMaxWidth(0.84f)
+            .testTag("chat_history_panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                .padding(horizontal = spacing.base, vertical = spacing.md)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "History",
+                    style = typography.titleLarge,
+                    color = colors.textPrimary
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Chat,
+                        contentDescription = "New chat",
+                        onClick = onNewChat
+                    )
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Close,
+                        contentDescription = "Close history",
+                        onClick = onClose,
+                        modifier = Modifier.testTag("chat_history_close_button")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(spacing.sm))
+
+            // Debounced persisted conversation search (titles + message content)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfacePrimary)
+                    .border(spacing.hairline, colors.borderSubtle, RoundedCornerShape(10.dp))
+                    .padding(horizontal = spacing.sm),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                ) {
+                    Icon(
+                        painter = painterResource(LaterboxIcons.Search),
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search conversations…",
+                                style = typography.bodySecondary,
+                                color = colors.textTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
+                            cursorBrush = SolidColor(colors.accentPrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_history_search_input")
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            painter = painterResource(LaterboxIcons.Close),
+                            contentDescription = "Clear history search",
+                            tint = colors.textSecondary,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable(role = Role.Button, onClick = { onSearchQueryChange("") })
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(spacing.sm))
+
+            if (conversations.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (searchQuery.isNotBlank()) "No matching conversations" else "No conversations yet",
+                        style = typography.bodySecondary,
+                        color = colors.textSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .testTag("chat_history_list"),
+                    verticalArrangement = Arrangement.spacedBy(spacing.xs)
+                ) {
+                    items(conversations.size, key = { idx -> conversations[idx].id }) { idx ->
+                        val conv = conversations[idx]
+                        val isActive = conv.id == activeConversationId
+                        Surface(
+                            onClick = { onSelectConversation(conv.id) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isActive) colors.accentContainer.copy(alpha = 0.65f) else colors.surfacePrimary,
+                            border = BorderStroke(
+                                spacing.hairline,
+                                if (isActive) colors.accentPrimary.copy(alpha = 0.45f) else colors.borderSubtle
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_history_item_${conv.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = spacing.sm, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = conv.title.ifBlank { "New conversation" },
+                                        style = typography.uiMedium.copy(
+                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    conv.lastMessagePreview?.takeIf { it.isNotBlank() }?.let { preview ->
+                                        Text(
+                                            text = preview,
+                                            style = typography.metaText,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (isActive && onRenameActive != null) {
+                                    LaterboxIconButton(
+                                        iconRes = LaterboxIcons.MoreVertical,
+                                        contentDescription = "Rename conversation",
+                                        onClick = onRenameActive
+                                    )
+                                }
+                                LaterboxIconButton(
+                                    iconRes = LaterboxIcons.Delete,
+                                    contentDescription = "Delete conversation",
+                                    onClick = { onDeleteConversation(conv.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(spacing.sm))
+            androidx.compose.material3.HorizontalDivider(
+                thickness = spacing.hairline,
+                color = colors.borderSubtle
+            )
+            Spacer(modifier = Modifier.height(spacing.xs))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(
+                    onClick = onOpenAssistantInfo,
+                    modifier = Modifier.testTag("chat_action_assistant_info")
+                ) {
+                    Text(
+                        text = "Assistant Info",
+                        style = typography.metaText,
+                        color = colors.textSecondary
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onOpenSettings)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("chat_history_settings_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(LaterboxIcons.Settings),
+                        contentDescription = "Assistant Settings",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Settings",
+                        style = typography.uiMedium,
+                        color = colors.textPrimary
+                    )
+                }
             }
         }
     }

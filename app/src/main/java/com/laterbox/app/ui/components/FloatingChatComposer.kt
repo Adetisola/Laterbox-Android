@@ -38,7 +38,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -83,6 +87,13 @@ import com.laterbox.app.ui.theme.rememberReducedMotion
  * Also hosts dictation status, the inline action-approval card and the audio consent prompt so they
  * visually extend from the composer without disturbing input focus or cursor selection.
  */
+val DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS: List<String> = listOf(
+    "Ask anything or type @ to mention a title or link…",
+    "Search your Watchlist, Continue Watching, or links…",
+    "Ask to play, download, or summarize something saved…",
+    "Type @ to reference a movie, series, or saved link…"
+)
+
 @Composable
 fun FloatingChatComposer(
     text: String,
@@ -90,6 +101,7 @@ fun FloatingChatComposer(
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = "Message...",
+    rotatingPlaceholders: List<String> = emptyList(),
     isStreaming: Boolean = false,
     onStopStreaming: (() -> Unit)? = null,
     onAddLinkClick: (() -> Unit)? = null,
@@ -104,7 +116,8 @@ fun FloatingChatComposer(
     onAlwaysAllowAction: () -> Unit = {},
     showAudioConsent: Boolean = false,
     onAcceptAudioConsent: () -> Unit = {},
-    onDismissAudioConsent: () -> Unit = {}
+    onDismissAudioConsent: () -> Unit = {},
+    headerContent: (@Composable () -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -171,8 +184,9 @@ fun FloatingChatComposer(
             ).lineCount > 1
         }
 
+        // Refined slightly rounded square-cut editorial composer shape (not a full pill)
         val cornerRadius by animateDpAsState(
-            targetValue = if (isMultiline || pendingApproval != null || showAudioConsent) 22.dp else 28.dp,
+            targetValue = if (isMultiline || pendingApproval != null || showAudioConsent || headerContent != null) 12.dp else 14.dp,
             animationSpec = LaterboxMotion.springSpec(reducedMotion = reducedMotion),
             label = "composer_corner_radius"
         )
@@ -192,6 +206,7 @@ fun FloatingChatComposer(
             border = BorderStroke(spacing.hairline, colors.borderSubtle)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                headerContent?.invoke()
                 AnimatedVisibility(
                     visible = pendingApproval != null,
                     enter = expandVertically(LaterboxMotion.springSpec(reducedMotion = reducedMotion)) + fadeIn(),
@@ -265,6 +280,8 @@ fun FloatingChatComposer(
                             }
                         },
                         placeholder = placeholder,
+                        rotatingPlaceholders = rotatingPlaceholders,
+                        reducedMotion = reducedMotion,
                         textStyle = textStyle,
                         multilineProgress = multilineProgress,
                         controlSize = controlSize,
@@ -294,6 +311,8 @@ private fun PersistentComposerBar(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     placeholder: String,
+    rotatingPlaceholders: List<String>,
+    reducedMotion: Boolean,
     textStyle: androidx.compose.ui.text.TextStyle,
     multilineProgress: Float,
     controlSize: Dp,
@@ -310,6 +329,29 @@ private fun PersistentComposerBar(
     val typography = LaterboxTheme.typography
     val density = LocalDensity.current
 
+    var isInputFocused by remember { mutableStateOf(false) }
+    var placeholderIndex by remember(rotatingPlaceholders) { mutableIntStateOf(0) }
+
+    LaunchedEffect(rotatingPlaceholders, isInputFocused, value.text.isEmpty(), reducedMotion) {
+        if (rotatingPlaceholders.size <= 1 || isInputFocused || value.text.isNotEmpty() || reducedMotion) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(4200L)
+            placeholderIndex = (placeholderIndex + 1) % rotatingPlaceholders.size
+        }
+    }
+
+    val activePlaceholder = remember(placeholder, rotatingPlaceholders, placeholderIndex, reducedMotion) {
+        if (rotatingPlaceholders.isEmpty()) {
+            placeholder
+        } else if (reducedMotion) {
+            rotatingPlaceholders.first()
+        } else {
+            rotatingPlaceholders[placeholderIndex % rotatingPlaceholders.size]
+        }
+    }
+
     val horizontalPadPx = with(density) { 6.dp.roundToPx() }
     val verticalPadPx = with(density) { 6.dp.roundToPx() }
     val gapPx = with(density) { 4.dp.roundToPx() }
@@ -325,12 +367,46 @@ private fun PersistentComposerBar(
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (value.text.isEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = typography.bodyPrimary.copy(fontSize = 15.sp),
-                        color = colors.textTertiary,
-                        maxLines = 1
-                    )
+                    if (reducedMotion || rotatingPlaceholders.size <= 1) {
+                        Text(
+                            text = activePlaceholder,
+                            style = typography.bodyPrimary.copy(fontSize = 15.sp),
+                            color = colors.textTertiary,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("floating_chat_placeholder")
+                        )
+                    } else {
+                        androidx.compose.animation.AnimatedContent(
+                            targetState = activePlaceholder,
+                            transitionSpec = {
+                                androidx.compose.animation.ContentTransform(
+                                    targetContentEnter = fadeIn(
+                                        animationSpec = androidx.compose.animation.core.tween(260)
+                                    ) + androidx.compose.animation.slideInVertically(
+                                        animationSpec = androidx.compose.animation.core.tween(260),
+                                        initialOffsetY = { it / 3 }
+                                    ),
+                                    initialContentExit = fadeOut(
+                                        animationSpec = androidx.compose.animation.core.tween(200)
+                                    ) + androidx.compose.animation.slideOutVertically(
+                                        animationSpec = androidx.compose.animation.core.tween(200),
+                                        targetOffsetY = { -it / 3 }
+                                    )
+                                )
+                            },
+                            label = "composer_rotating_placeholder"
+                        ) { targetPlaceholder ->
+                            Text(
+                                text = targetPlaceholder,
+                                style = typography.bodyPrimary.copy(fontSize = 15.sp),
+                                color = colors.textTertiary,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("floating_chat_placeholder")
+                            )
+                        }
+                    }
                 }
                 BasicTextField(
                     value = value,
@@ -346,6 +422,7 @@ private fun PersistentComposerBar(
                     keyboardActions = KeyboardActions(onSend = { onSend() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { isInputFocused = it.isFocused }
                         .testTag("floating_chat_input")
                 )
             }

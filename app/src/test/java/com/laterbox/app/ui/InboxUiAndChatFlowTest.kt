@@ -585,8 +585,8 @@ class InboxUiAndChatFlowTest {
         assertEquals(0, composeTestRule.onAllNodes(hasText("Local Library Context · Sent only on prompt")).fetchSemanticsNodes().size)
         assertEquals(0, composeTestRule.onAllNodesWithContentDescription("Run App Health Check").fetchSemanticsNodes().size)
 
-        // Open conversation top More menu exposes Assistant Info modal
-        composeTestRule.onNodeWithTag("chat_more_actions_button").performClick()
+        // Open conversation history panel exposes Assistant Info modal
+        composeTestRule.onNodeWithTag("chat_history_panel_button").performClick()
         composeTestRule.onNodeWithTag("chat_action_assistant_info").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithText("What Laterbox Shares on Prompt").assertIsDisplayed()
         composeTestRule.onNodeWithText("Got it").performClick()

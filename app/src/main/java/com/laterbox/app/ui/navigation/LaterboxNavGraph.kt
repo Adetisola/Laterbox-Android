@@ -1202,6 +1202,9 @@ fun LaterboxApp(
                                 uiState = chatUiState,
                                 onMenuClick = openMenuHandler,
                                 onNewChatClick = { chatViewModel.startNewChat() },
+                                onSelectConversation = chatViewModel::selectConversation,
+                                onConversationSearchQueryChange = chatViewModel::onConversationSearchQueryChange,
+                                onDeleteConversationById = chatViewModel::deleteConversation,
                                 onAcceptAiDisclosure = { chatViewModel.acceptAiDisclosure() },
                                 onOpenAiSettings = { navController.navigate(LaterboxDestination.SettingsRemindersAi.route) },
                                 onComposerTextChange = chatViewModel::onComposerTextChange,
@@ -2741,6 +2744,29 @@ fun LaterboxApp(
                             }
 
                             if (showHandsetBottomBar) {
+                                var isAssistantHudExpanded by rememberSaveable { mutableStateOf(false) }
+                                val hudChatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
+
+                                if (effectiveAssistantEnabled) {
+                                    com.laterbox.app.ui.chat.FloatingAssistantHud(
+                                        visible = isAssistantHudExpanded,
+                                        uiState = hudChatUiState,
+                                        onCollapse = { isAssistantHudExpanded = false },
+                                        onOpenFullAssistant = {
+                                            isAssistantHudExpanded = false
+                                            navController.navigate(LaterboxDestination.Chat.route) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onComposerTextChange = chatViewModel::onComposerTextChange,
+                                        onSendMessage = { chatViewModel.sendCurrentMessage() },
+                                        onStopStreaming = { chatViewModel.cancelStreaming() },
+                                        onDenyAction = { chatViewModel.dismissMutatingAction() },
+                                        onAllowActionOnce = { chatViewModel.confirmMutatingAction() },
+                                        onAlwaysAllowAction = { chatViewModel.alwaysAllowMutatingActionInConversation() }
+                                    )
+                                }
+
                                 val dockedDestination = when (currentRoute) {
                                     LaterboxDestination.Home.route -> DockedNavDestination.HOME
                                     LaterboxDestination.Inbox.route,
@@ -2765,6 +2791,27 @@ fun LaterboxApp(
                                     showWatchTab = moviesTvEnabled,
                                     ownNavigationBarInsets = true,
                                     hazeState = chromeHazeState,
+                                    showAssistantLip = effectiveAssistantEnabled,
+                                    isAssistantHudExpanded = isAssistantHudExpanded,
+                                    onAssistantLipTap = {
+                                        haptics.tick()
+                                        isAssistantHudExpanded = !isAssistantHudExpanded
+                                    },
+                                    onAssistantLipLongPress = {
+                                        haptics.tick()
+                                        isAssistantHudExpanded = false
+                                        navController.navigate(LaterboxDestination.Chat.route) {
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    onAssistantLipDragExpand = {
+                                        haptics.tick()
+                                        isAssistantHudExpanded = true
+                                    },
+                                    onAssistantLipDragCollapse = {
+                                        haptics.tick()
+                                        isAssistantHudExpanded = false
+                                    },
                                     onDestinationSelected = { dest ->
                                         val targetRoute = when (dest) {
                                             DockedNavDestination.HOME -> LaterboxDestination.Home.route

@@ -3,8 +3,11 @@ package com.laterbox.app.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,13 +38,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -89,6 +95,7 @@ enum class DockedContextualAction(
  * - Renders signed-in user avatar in the Profile tab when [profilePhotoUrl] is present.
  * - Coexists flush beneath the in-app MiniPlayerBar and owns bottom system nav insets via [ownNavigationBarInsets].
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun LaterboxDockedBottomBar(
     currentDestination: DockedNavDestination,
@@ -101,7 +108,13 @@ fun LaterboxDockedBottomBar(
     profilePhotoUrl: String? = null,
     showWatchTab: Boolean = true,
     ownNavigationBarInsets: Boolean = true,
-    hazeState: dev.chrisbanes.haze.HazeState? = LocalLaterboxHazeState.current
+    hazeState: dev.chrisbanes.haze.HazeState? = LocalLaterboxHazeState.current,
+    showAssistantLip: Boolean = false,
+    isAssistantHudExpanded: Boolean = false,
+    onAssistantLipTap: (() -> Unit)? = null,
+    onAssistantLipLongPress: (() -> Unit)? = null,
+    onAssistantLipDragExpand: (() -> Unit)? = null,
+    onAssistantLipDragCollapse: (() -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val reducedMotion = rememberReducedMotion()
@@ -154,32 +167,36 @@ fun LaterboxDockedBottomBar(
         )
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .laterboxFrostedChrome(
-                hazeState = hazeState,
-                baseColor = colors.surfacePrimary,
-                isDark = colors.isDark
-            )
-            .testTag("laterbox_docked_bottom_bar")
-    ) {
-        Column(
+    val lipProtrusionDp = if (showAssistantLip) 14.dp else 0.dp
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(topSheen)
-                .let { mod ->
-                    if (ownNavigationBarInsets) {
-                        mod.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                    } else {
-                        mod
-                    }
-                }
+                .padding(top = lipProtrusionDp)
+                .laterboxFrostedChrome(
+                    hazeState = hazeState,
+                    baseColor = colors.surfacePrimary,
+                    isDark = colors.isDark
+                )
+                .testTag("laterbox_docked_bottom_bar")
         ) {
-            HorizontalDivider(
-                thickness = LaterboxTheme.spacing.hairline,
-                color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.60f else 0.75f)
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(topSheen)
+                    .let { mod ->
+                        if (ownNavigationBarInsets) {
+                            mod.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                        } else {
+                            mod
+                        }
+                    }
+            ) {
+                HorizontalDivider(
+                    thickness = LaterboxTheme.spacing.hairline,
+                    color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.60f else 0.75f)
+                )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -324,6 +341,78 @@ fun LaterboxDockedBottomBar(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                    }
+                }
+            }
+        }
+        }
+
+        if (showAssistantLip) {
+            val lipContainerColor = if (colors.isDark) Color.White else Color(0xFF141414)
+            val lipContentColor = if (colors.isDark) Color(0xFF141414) else Color.White
+            val lipBorderColor = if (colors.isDark) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f)
+            val lipShape = RoundedCornerShape(
+                topStart = 12.dp,
+                topEnd = 12.dp,
+                bottomStart = 6.dp,
+                bottomEnd = 6.dp
+            )
+            var dragAccumulator by remember { mutableFloatStateOf(0f) }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .size(width = 58.dp, height = 28.dp)
+                    .pointerInput(isAssistantHudExpanded) {
+                        detectVerticalDragGestures(
+                            onDragStart = { dragAccumulator = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                dragAccumulator += dragAmount
+                            },
+                            onDragEnd = {
+                                if (dragAccumulator < -24f && !isAssistantHudExpanded) {
+                                    onAssistantLipDragExpand?.invoke() ?: onAssistantLipTap?.invoke()
+                                } else if (dragAccumulator > 24f && isAssistantHudExpanded) {
+                                    onAssistantLipDragCollapse?.invoke() ?: onAssistantLipTap?.invoke()
+                                }
+                                dragAccumulator = 0f
+                            },
+                            onDragCancel = { dragAccumulator = 0f }
+                        )
+                    }
+                    .combinedClickable(
+                        role = Role.Button,
+                        onClickLabel = if (isAssistantHudExpanded) "Collapse Laterbox Assistant" else "Expand Laterbox Assistant",
+                        onLongClickLabel = "Open full Laterbox Assistant",
+                        onClick = { onAssistantLipTap?.invoke() },
+                        onLongClick = { onAssistantLipLongPress?.invoke() }
+                    )
+                    .semantics {
+                        contentDescription = if (isAssistantHudExpanded) {
+                            "Collapse Laterbox Assistant"
+                        } else {
+                            "Open Laterbox Assistant"
+                        }
+                    }
+                    .testTag("dock_assistant_lip"),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Surface(
+                    shape = lipShape,
+                    color = lipContainerColor,
+                    border = BorderStroke(0.75.dp, lipBorderColor),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.size(width = 48.dp, height = 22.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(
+                                id = if (isAssistantHudExpanded) LaterboxIcons.ChevronDown else LaterboxIcons.Sparkles
+                            ),
+                            contentDescription = null,
+                            tint = lipContentColor,
+                            modifier = Modifier.size(13.dp)
+                        )
                     }
                 }
             }

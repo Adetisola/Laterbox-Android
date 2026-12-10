@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -138,7 +139,10 @@ data class ChatUiState(
     val manifestOutOfSync: Boolean = false,
     val ttsLoadingMessageId: String? = null,
     val ttsPlayingMessageId: String? = null,
-    val attachedContext: com.laterbox.app.ai.AssistantContextPayload? = null
+    val attachedContext: com.laterbox.app.ai.AssistantContextPayload? = null,
+    val conversationSearchQuery: String = "",
+    val conversationSearchResults: List<ChatConversationEntity> = recentConversations,
+    val newChatRotationSeed: Int = 0
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -289,6 +293,28 @@ class ChatViewModel(
     }
 
     private val _attachedContext = MutableStateFlow<com.laterbox.app.ai.AssistantContextPayload?>(null)
+    private val _conversationSearchQuery = MutableStateFlow("")
+    private val _newChatRotationSeed = MutableStateFlow(0)
+
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private val searchedConversationsFlow = _conversationSearchQuery
+        .debounce(180L)
+        .flatMapLatest { query ->
+            chatRepository.searchConversations(query, limit = 50)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private val historySearchTuple = combine(
+        _conversationSearchQuery,
+        searchedConversationsFlow,
+        _newChatRotationSeed
+    ) { query, results, seed ->
+        Triple(query, results, seed)
+    }
 
     private val auxiliaryTuple = combine(
         actionQueueCoordinator.pendingApproval,
@@ -307,7 +333,8 @@ class ChatViewModel(
         userPreferencesRepository.userPreferences,
         streamingTuple,
         auxiliaryTuple,
-        ttsTuple
+        ttsTuple,
+        historySearchTuple
     ) { args ->
         @Suppress("UNCHECKED_CAST")
         val activeId = args[0] as String?
@@ -321,6 +348,9 @@ class ChatViewModel(
         val aux = args[6] as AuxState
         @Suppress("UNCHECKED_CAST")
         val ttsState = args[7] as Pair<String?, String?>
+        @Suppress("UNCHECKED_CAST")
+        val historyTuple = args[8] as Triple<String, List<ChatConversationEntity>, Int>
+        val effectiveHistoryResults = if (historyTuple.first.isBlank()) recent else historyTuple.second
 
         ChatUiState(
             activeConversationId = activeId,
@@ -339,7 +369,10 @@ class ChatViewModel(
             manifestOutOfSync = aux.manifestOutOfSync,
             ttsLoadingMessageId = ttsState.first,
             ttsPlayingMessageId = ttsState.second,
-            attachedContext = aux.attachedContext
+            attachedContext = aux.attachedContext,
+            conversationSearchQuery = historyTuple.first,
+            conversationSearchResults = effectiveHistoryResults,
+            newChatRotationSeed = historyTuple.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -513,12 +546,17 @@ class ChatViewModel(
         _pendingUiActionDispatch.value = null
     }
 
+    fun onConversationSearchQueryChange(query: String) {
+        _conversationSearchQuery.value = query
+    }
+
     fun startNewChat() {
         cancelStreaming()
         clearPendingActionPipelineState(persistAbandonedMutating = true)
         pendingConsentConversationId = null
         _activeConversationId.value = null
         _statusNotice.value = null
+        _newChatRotationSeed.value = _newChatRotationSeed.value + 1
     }
 
     fun selectConversation(conversationId: String) {
