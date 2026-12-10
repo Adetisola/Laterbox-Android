@@ -37,6 +37,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -142,7 +143,12 @@ data class ChatUiState(
     val attachedContext: com.laterbox.app.ai.AssistantContextPayload? = null,
     val conversationSearchQuery: String = "",
     val conversationSearchResults: List<ChatConversationEntity> = recentConversations,
-    val newChatRotationSeed: Int = 0
+    val newChatRotationSeed: Int = 0,
+    val attachedTitles: List<AttachedTitleReference> = emptyList(),
+    val inlineLinkMentions: List<InlineLinkMention> = emptyList(),
+    val mentionSuggestions: List<MentionSuggestion> = emptyList(),
+    val pickerLinks: List<com.laterbox.app.domain.model.SavedLink> = emptyList(),
+    val pickerMedia: List<AttachedTitleReference> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -293,8 +299,58 @@ class ChatViewModel(
     }
 
     private val _attachedContext = MutableStateFlow<com.laterbox.app.ai.AssistantContextPayload?>(null)
+    private val _attachedTitles = MutableStateFlow<List<AttachedTitleReference>>(emptyList())
+    private val _inlineLinkMentions = MutableStateFlow<List<InlineLinkMention>>(emptyList())
+    private val _dismissedMentionQuery = MutableStateFlow<String?>(null)
     private val _conversationSearchQuery = MutableStateFlow("")
     private val _newChatRotationSeed = MutableStateFlow(0)
+
+    private val personalLibraryMediaFlow: Flow<List<AttachedTitleReference>> = combine(
+        moviesRepository?.observeWatchlist() ?: flowOf(emptyList()),
+        moviesRepository?.observeViewingHistory(40) ?: flowOf(emptyList())
+    ) { watchlist, history ->
+        val byKey = LinkedHashMap<String, AttachedTitleReference>()
+        history.forEach { item ->
+            val ref = AttachedTitleReference(
+                providerId = item.providerId,
+                titleId = item.titleId,
+                title = item.title,
+                mediaKind = item.kind.wireValue,
+                posterUrl = item.posterUrl,
+                recencyMs = item.lastWatchedAt
+            )
+            byKey.putIfAbsent(ref.compositeKey, ref)
+        }
+        watchlist.forEachIndexed { idx, item ->
+            val ref = AttachedTitleReference(
+                providerId = item.providerId,
+                titleId = item.id,
+                title = item.title,
+                mediaKind = item.kind.wireValue,
+                posterUrl = item.posterUrl,
+                releaseYear = item.releaseYear,
+                recencyMs = (1000L - idx).coerceAtLeast(1L)
+            )
+            byKey.putIfAbsent(ref.compositeKey, ref)
+        }
+        byKey.values.toList()
+    }
+
+    private val composerLibraryTuple = combine(
+        _attachedTitles,
+        _inlineLinkMentions,
+        linkRepository.inboxLinks,
+        personalLibraryMediaFlow,
+        _dismissedMentionQuery
+    ) { titles, linksMentions, inboxLinks, libraryMedia, dismissedQuery ->
+        ComposerLibraryState(
+            attachedTitles = titles,
+            inlineLinkMentions = linksMentions,
+            pickerLinks = inboxLinks,
+            pickerMedia = libraryMedia,
+            dismissedMentionQuery = dismissedQuery
+        )
+    }
 
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     private val searchedConversationsFlow = _conversationSearchQuery
@@ -334,7 +390,8 @@ class ChatViewModel(
         streamingTuple,
         auxiliaryTuple,
         ttsTuple,
-        historySearchTuple
+        historySearchTuple,
+        composerLibraryTuple
     ) { args ->
         @Suppress("UNCHECKED_CAST")
         val activeId = args[0] as String?
@@ -350,7 +407,20 @@ class ChatViewModel(
         val ttsState = args[7] as Pair<String?, String?>
         @Suppress("UNCHECKED_CAST")
         val historyTuple = args[8] as Triple<String, List<ChatConversationEntity>, Int>
+        val compLib = args[9] as ComposerLibraryState
         val effectiveHistoryResults = if (historyTuple.first.isBlank()) recent else historyTuple.second
+
+        val activeAt = extractActiveAtMentionQuery(stream.composer)
+        val mentionResults = if (activeAt != null && activeAt.query != compLib.dismissedMentionQuery) {
+            rankMentionSuggestions(
+                query = activeAt.query,
+                media = compLib.pickerMedia,
+                links = compLib.pickerLinks,
+                maxResults = 8
+            )
+        } else {
+            emptyList()
+        }
 
         ChatUiState(
             activeConversationId = activeId,
@@ -372,7 +442,12 @@ class ChatViewModel(
             attachedContext = aux.attachedContext,
             conversationSearchQuery = historyTuple.first,
             conversationSearchResults = effectiveHistoryResults,
-            newChatRotationSeed = historyTuple.third
+            newChatRotationSeed = historyTuple.third,
+            attachedTitles = compLib.attachedTitles,
+            inlineLinkMentions = compLib.inlineLinkMentions,
+            mentionSuggestions = mentionResults,
+            pickerLinks = compLib.pickerLinks,
+            pickerMedia = compLib.pickerMedia
         )
     }.stateIn(
         scope = viewModelScope,
@@ -385,19 +460,100 @@ class ChatViewModel(
         prefillDraft: Boolean = false
     ) {
         val clean = payload?.sanitized()
-        _attachedContext.value = clean
         if (clean != null) {
-            if (_activeConversationId.value != null) {
-                startNewChat()
+            startNewChat()
+            if (clean.kind == com.laterbox.app.ai.AssistantContextKind.MEDIA) {
+                val parsedParts = clean.targetId.split(":", limit = 2)
+                val providerId = clean.providerId ?: parsedParts.getOrNull(0).orEmpty().ifBlank { "moviebox" }
+                val titleId = if (parsedParts.size == 2) parsedParts[1] else clean.targetId
+                val ref = AttachedTitleReference(
+                    providerId = providerId,
+                    titleId = titleId,
+                    title = clean.title,
+                    mediaKind = clean.mediaKind ?: com.laterbox.app.movies.domain.model.MediaKind.MOVIE.wireValue,
+                    posterUrl = clean.posterUrl
+                )
+                _attachedTitles.value = listOf(ref)
+                // Keep structured context for backend excerpt/overview without injecting a verbose draft prefix
+                _attachedContext.value = clean
+            } else {
+                _attachedContext.value = clean
+                if (prefillDraft && _composerText.value.isBlank()) {
+                    _composerText.value = clean.defaultPrompt
+                }
             }
-            if (prefillDraft && _composerText.value.isBlank()) {
-                _composerText.value = clean.defaultPrompt
-            }
+        } else {
+            _attachedContext.value = null
         }
     }
 
     fun clearAttachedContext() {
         _attachedContext.value = null
+    }
+
+    fun attachTitleReference(reference: AttachedTitleReference) {
+        _attachedTitles.value = (_attachedTitles.value + reference).distinctBy { it.compositeKey }
+    }
+
+    fun removeAttachedTitle(compositeKey: String) {
+        _attachedTitles.value = _attachedTitles.value.filterNot { it.compositeKey == compositeKey }
+        val activeCtx = _attachedContext.value
+        if (activeCtx != null && activeCtx.kind == com.laterbox.app.ai.AssistantContextKind.MEDIA &&
+            (activeCtx.targetId == compositeKey || "${activeCtx.providerId}:${activeCtx.targetId}" == compositeKey)
+        ) {
+            _attachedContext.value = null
+        }
+    }
+
+    fun insertLinkMention(link: com.laterbox.app.domain.model.SavedLink, replaceActiveAt: Boolean = false) {
+        val displayLabel = link.title.ifBlank { link.domain }.take(48)
+        val token = "@$displayLabel"
+        val currentText = _composerText.value
+        val activeAt = if (replaceActiveAt) extractActiveAtMentionQuery(currentText) else null
+        val updatedText = if (activeAt != null) {
+            val before = currentText.substring(0, activeAt.startIndex)
+            val after = currentText.substring(activeAt.endIndex)
+            "$before$token ${after.trimStart()}"
+        } else if (currentText.isBlank()) {
+            "$token "
+        } else if (currentText.endsWith(" ")) {
+            "$currentText$token "
+        } else {
+            "$currentText $token "
+        }
+        _composerText.value = updatedText
+        _dismissedMentionQuery.value = null
+        val mention = InlineLinkMention(
+            linkId = link.id,
+            displayLabel = displayLabel,
+            url = link.originalUrl,
+            domain = link.domain
+        )
+        _inlineLinkMentions.value = (_inlineLinkMentions.value + mention).distinctBy { it.linkId }
+    }
+
+    fun selectMentionSuggestion(suggestion: MentionSuggestion) {
+        val currentText = _composerText.value
+        val activeAt = extractActiveAtMentionQuery(currentText)
+        when (suggestion) {
+            is MentionSuggestion.MediaSuggestion -> {
+                if (activeAt != null) {
+                    val before = currentText.substring(0, activeAt.startIndex).trimEnd()
+                    val after = currentText.substring(activeAt.endIndex).trimStart()
+                    _composerText.value = listOf(before, after).filter { it.isNotEmpty() }.joinToString(" ")
+                }
+                attachTitleReference(suggestion.reference)
+                _dismissedMentionQuery.value = null
+            }
+            is MentionSuggestion.LinkSuggestion -> {
+                insertLinkMention(suggestion.link, replaceActiveAt = true)
+            }
+        }
+    }
+
+    fun dismissMentionSuggestions() {
+        val activeAt = extractActiveAtMentionQuery(_composerText.value)
+        _dismissedMentionQuery.value = activeAt?.query
     }
 
     fun toggleReadAloud(messageId: String, text: String) {
@@ -637,20 +793,39 @@ class ChatViewModel(
 
     fun sendCurrentMessage() {
         val prompt = _composerText.value.trim()
-        if (prompt.isBlank() || _isStreaming.value) return
+        val hasStructuredAttachments = _attachedTitles.value.isNotEmpty() || _inlineLinkMentions.value.isNotEmpty()
+        if ((prompt.isBlank() && !hasStructuredAttachments) || _isStreaming.value) return
         _composerText.value = ""
-        sendMessage(prompt)
+        val fallbackPrompt = if (prompt.isBlank() && _attachedTitles.value.isNotEmpty()) {
+            "Tell me about ${_attachedTitles.value.first().title}"
+        } else {
+            prompt
+        }
+        sendMessage(fallbackPrompt)
     }
 
     fun sendMessage(prompt: String) {
         val trimmed = prompt.trim()
         if (trimmed.isBlank() || _isStreaming.value) return
         val activeContext = _attachedContext.value
-        val effectivePrompt = if (activeContext != null) {
-            _attachedContext.value = null
-            activeContext.buildContextualPrompt(trimmed)
-        } else {
-            trimmed
+        val attachedTitles = _attachedTitles.value
+        val linkMentions = _inlineLinkMentions.value
+        _attachedContext.value = null
+        _attachedTitles.value = emptyList()
+        _inlineLinkMentions.value = emptyList()
+        _dismissedMentionQuery.value = null
+
+        val structuredRefs = buildStructuredComposerReferencesBlock(attachedTitles, linkMentions)
+        val effectivePrompt = buildString {
+            if (activeContext != null) {
+                append(activeContext.buildContextualPrompt(trimmed))
+            } else {
+                append(trimmed)
+            }
+            if (structuredRefs.isNotBlank()) {
+                append("\n\n")
+                append(structuredRefs)
+            }
         }
 
         viewModelScope.launch {
@@ -1601,6 +1776,14 @@ class ChatViewModel(
         val notice: String?,
         val manifestOutOfSync: Boolean = false,
         val attachedContext: com.laterbox.app.ai.AssistantContextPayload? = null
+    )
+
+    private data class ComposerLibraryState(
+        val attachedTitles: List<AttachedTitleReference> = emptyList(),
+        val inlineLinkMentions: List<InlineLinkMention> = emptyList(),
+        val pickerLinks: List<com.laterbox.app.domain.model.SavedLink> = emptyList(),
+        val pickerMedia: List<AttachedTitleReference> = emptyList(),
+        val dismissedMentionQuery: String? = null
     )
 
     companion object {

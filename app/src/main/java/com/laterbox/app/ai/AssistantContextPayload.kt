@@ -23,7 +23,10 @@ data class AssistantContextPayload(
     val url: String? = null,
     val excerpt: String? = null,
     val sourceRoute: String? = null,
-    val defaultPrompt: String = "Summarize this and suggest next steps"
+    val defaultPrompt: String = "Summarize this and suggest next steps",
+    val posterUrl: String? = null,
+    val providerId: String? = null,
+    val mediaKind: String? = null
 ) {
     fun sanitized(): AssistantContextPayload {
         val cleanTitle = title.trim().ifBlank { subtitle?.trim().orEmpty() }.ifBlank { kind.displayLabel }.take(140)
@@ -35,6 +38,7 @@ data class AssistantContextPayload(
             ?.takeIf { it.isNotBlank() }
             ?.take(MAX_EXCERPT_CHARS)
         val cleanPrompt = defaultPrompt.trim().ifBlank { "Help me with this ${kind.displayLabel.lowercase()}" }.take(200)
+        val cleanPoster = posterUrl?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }?.take(512)
         return copy(
             targetId = targetId.trim().take(128),
             title = cleanTitle,
@@ -42,7 +46,10 @@ data class AssistantContextPayload(
             url = cleanUrl,
             excerpt = cleanExcerpt,
             sourceRoute = sourceRoute?.trim()?.take(128),
-            defaultPrompt = cleanPrompt
+            defaultPrompt = cleanPrompt,
+            posterUrl = cleanPoster,
+            providerId = providerId?.trim()?.takeIf { it.isNotBlank() }?.take(64),
+            mediaKind = mediaKind?.trim()?.takeIf { it.isNotBlank() }?.take(32)
         )
     }
 
@@ -53,6 +60,10 @@ data class AssistantContextPayload(
             append("[Context: ${clean.kind.displayLabel}] ")
             append(clean.title)
             clean.subtitle?.let { append(" ($it)") }
+            if (!clean.providerId.isNullOrBlank()) {
+                append("\nReference: provider=${clean.providerId}, target_id=${clean.targetId}")
+                clean.mediaKind?.let { append(", kind=$it") }
+            }
             clean.url?.let { append("\nURL: $it") }
             clean.excerpt?.let { append("\nExcerpt: $it") }
             append("\n\nUser request: ")
@@ -132,7 +143,10 @@ data class AssistantContextPayload(
                 subtitle = subtitle,
                 excerpt = synopsis,
                 sourceRoute = sourceRoute,
-                defaultPrompt = "Should I watch \"${summary.title}\"? Give me a spoiler-free overview."
+                defaultPrompt = "Should I watch \"${summary.title}\"? Give me a spoiler-free overview.",
+                posterUrl = summary.posterUrl,
+                providerId = summary.providerId,
+                mediaKind = summary.kind.wireValue
             ).sanitized()
         }
 

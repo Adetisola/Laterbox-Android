@@ -79,6 +79,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextAlign
 import com.laterbox.app.ui.components.DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS
 import com.laterbox.app.ui.components.FloatingChatComposer
@@ -135,6 +138,11 @@ fun ChatScreen(
     onSelectConversation: (String) -> Unit = {},
     onConversationSearchQueryChange: (String) -> Unit = {},
     onDeleteConversationById: ((String) -> Unit)? = null,
+    onAttachTitle: (AttachedTitleReference) -> Unit = {},
+    onRemoveAttachedTitle: (String) -> Unit = {},
+    onInsertLinkMention: (com.laterbox.app.domain.model.SavedLink) -> Unit = {},
+    onSelectMentionSuggestion: (MentionSuggestion) -> Unit = {},
+    onDismissMentionSuggestions: () -> Unit = {},
     composerHeaderContent: (@Composable () -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
@@ -363,7 +371,10 @@ fun ChatScreen(
             }
 
             val attachedContext = uiState.attachedContext
-            if (uiState.assistantEnabled && attachedContext != null) {
+            val showLegacyAttachedBanner = uiState.assistantEnabled &&
+                attachedContext != null &&
+                !(attachedContext.kind == com.laterbox.app.ai.AssistantContextKind.MEDIA && uiState.attachedTitles.isNotEmpty())
+            if (showLegacyAttachedBanner && attachedContext != null) {
                 Surface(
                     shape = LaterboxShapeTokens.Chip,
                     color = colors.accentContainer.copy(alpha = 0.55f),
@@ -416,38 +427,129 @@ fun ChatScreen(
 
             // Docked Floating Composer anchored calmly at the bottom
             if (uiState.assistantEnabled) {
-                ComposerInsetHost(horizontalPadding = spacing.base) {
-                    FloatingChatComposer(
-                        text = uiState.composerText,
-                        onTextChange = onComposerTextChange,
-                        onSend = onSendMessage,
-                        isStreaming = uiState.isStreaming,
-                        onStopStreaming = onStopStreaming,
-                        placeholder = if (attachedContext != null) {
-                            "Ask about \"${attachedContext.title}\"..."
-                        } else {
-                            DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS.first()
+                var showAddPopover by remember { mutableStateOf(false) }
+                var showLinkPicker by remember { mutableStateOf(false) }
+                var showMediaPicker by remember { mutableStateOf(false) }
+                var highlightedMentionIdx by remember(uiState.mentionSuggestions) { androidx.compose.runtime.mutableIntStateOf(0) }
+
+                if (showLinkPicker) {
+                    AssistantLinkPickerDialog(
+                        links = uiState.pickerLinks,
+                        onSelectLink = { link ->
+                            showLinkPicker = false
+                            onInsertLinkMention(link)
                         },
-                        rotatingPlaceholders = if (attachedContext != null) {
-                            emptyList()
-                        } else {
-                            DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS
-                        },
-                        onAddLinkClick = onAddLinkClick,
-                        onMicClick = onMicClick,
-                        speechState = speechState,
-                        onStopDictation = onStopDictation,
-                        onSendDictation = onSendDictation,
-                        onCancelDictation = onCancelDictation,
-                        pendingApproval = uiState.pendingMutatingAction,
-                        onDenyAction = onDismissMutatingAction,
-                        onAllowActionOnce = onConfirmMutatingAction,
-                        onAlwaysAllowAction = onAlwaysAllowMutatingAction,
-                        showAudioConsent = showAudioConsent,
-                        onAcceptAudioConsent = onAcceptAudioConsent,
-                        onDismissAudioConsent = onDismissAudioConsent,
-                        headerContent = composerHeaderContent
+                        onDismiss = { showLinkPicker = false }
                     )
+                }
+                if (showMediaPicker) {
+                    AssistantMediaPickerDialog(
+                        mediaItems = uiState.pickerMedia,
+                        onSelectMedia = { ref ->
+                            showMediaPicker = false
+                            onAttachTitle(ref)
+                        },
+                        onDismiss = { showMediaPicker = false }
+                    )
+                }
+
+                if (uiState.mentionSuggestions.isNotEmpty()) {
+                    MentionAutocompletePopup(
+                        suggestions = uiState.mentionSuggestions,
+                        highlightedIndex = highlightedMentionIdx.coerceIn(0, (uiState.mentionSuggestions.size - 1).coerceAtLeast(0)),
+                        onSelect = { suggestion -> onSelectMentionSuggestion(suggestion) },
+                        onDismiss = onDismissMentionSuggestions
+                    )
+                }
+
+                val combinedHeaderContent: (@Composable () -> Unit)? = if (
+                    uiState.attachedTitles.isNotEmpty() || composerHeaderContent != null
+                ) {
+                    {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            composerHeaderContent?.invoke()
+                            if (uiState.attachedTitles.isNotEmpty()) {
+                                ComposerTitleAttachmentsRow(
+                                    attachments = uiState.attachedTitles,
+                                    onRemove = onRemoveAttachedTitle
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                ComposerInsetHost(
+                    horizontalPadding = spacing.base,
+                    modifier = Modifier.onPreviewKeyEvent { keyEvent ->
+                        if (uiState.mentionSuggestions.isEmpty() ||
+                            keyEvent.type != androidx.compose.ui.input.key.KeyEventType.KeyDown
+                        ) {
+                            return@onPreviewKeyEvent false
+                        }
+                        when (keyEvent.key) {
+                            androidx.compose.ui.input.key.Key.DirectionDown -> {
+                                highlightedMentionIdx = (highlightedMentionIdx + 1) % uiState.mentionSuggestions.size
+                                true
+                            }
+                            androidx.compose.ui.input.key.Key.DirectionUp -> {
+                                highlightedMentionIdx = (highlightedMentionIdx - 1 + uiState.mentionSuggestions.size) % uiState.mentionSuggestions.size
+                                true
+                            }
+                            androidx.compose.ui.input.key.Key.Enter -> {
+                                uiState.mentionSuggestions.getOrNull(highlightedMentionIdx)?.let(onSelectMentionSuggestion)
+                                true
+                            }
+                            androidx.compose.ui.input.key.Key.Escape -> {
+                                onDismissMentionSuggestions()
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                ) {
+                    Box {
+                        AssistantAddPopoverMenu(
+                            expanded = showAddPopover,
+                            onDismiss = { showAddPopover = false },
+                            onAddLinkClick = { showLinkPicker = true },
+                            onAddMediaClick = { showMediaPicker = true }
+                        )
+                        FloatingChatComposer(
+                            text = uiState.composerText,
+                            onTextChange = onComposerTextChange,
+                            onSend = onSendMessage,
+                            isStreaming = uiState.isStreaming,
+                            onStopStreaming = onStopStreaming,
+                            placeholder = if (uiState.attachedTitles.isNotEmpty()) {
+                                "Ask about ${uiState.attachedTitles.first().title}..."
+                            } else if (attachedContext != null) {
+                                "Ask about \"${attachedContext.title}\"..."
+                            } else {
+                                DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS.first()
+                            },
+                            rotatingPlaceholders = if (attachedContext != null || uiState.attachedTitles.isNotEmpty()) {
+                                emptyList()
+                            } else {
+                                DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS
+                            },
+                            onAddLinkClick = { showAddPopover = true },
+                            onMicClick = onMicClick,
+                            speechState = speechState,
+                            onStopDictation = onStopDictation,
+                            onSendDictation = onSendDictation,
+                            onCancelDictation = onCancelDictation,
+                            pendingApproval = uiState.pendingMutatingAction,
+                            onDenyAction = onDismissMutatingAction,
+                            onAllowActionOnce = onConfirmMutatingAction,
+                            onAlwaysAllowAction = onAlwaysAllowMutatingAction,
+                            showAudioConsent = showAudioConsent,
+                            onAcceptAudioConsent = onAcceptAudioConsent,
+                            onDismissAudioConsent = onDismissAudioConsent,
+                            headerContent = combinedHeaderContent
+                        )
+                    }
                 }
             }
         }
