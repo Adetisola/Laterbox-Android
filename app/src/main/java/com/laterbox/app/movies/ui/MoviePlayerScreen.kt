@@ -303,6 +303,7 @@ fun MoviePlayerScreen(
                     availableDubs = uiState.availableDubs,
                     nextEpisodeTarget = uiState.nextEpisodeTarget,
                     nextEpisodePreview = uiState.nextEpisodePreview,
+                    isTransitioningNextEpisode = uiState.isTransitioningNextEpisode,
                     relatedTitles = uiState.relatedTitles,
                     playbackPreferences = uiState.playbackPreferences,
                     preferredAudioLanguage = uiState.preferredAudioLanguage,
@@ -674,6 +675,7 @@ private fun ActiveVideoPlayerContent(
     availableDubs: List<AudioDubInfo>,
     nextEpisodeTarget: Pair<Int, Int>?,
     nextEpisodePreview: NextEpisodePreview?,
+    isTransitioningNextEpisode: Boolean = false,
     relatedTitles: List<MovieTitleSummary>,
     playbackPreferences: PlayerPlaybackPreferences,
     preferredAudioLanguage: String?,
@@ -2227,7 +2229,7 @@ private fun ActiveVideoPlayerContent(
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Icon(
-                                                painter = painterResource(LaterboxIcons.Sparkles),
+                                                painter = painterResource(LaterboxIcons.Sun),
                                                 contentDescription = if (ambientModeEnabled) "Disable Ambient Mode" else "Enable Ambient Mode",
                                                 tint = Color.White,
                                                 modifier = Modifier.size(15.dp)
@@ -2241,7 +2243,7 @@ private fun ActiveVideoPlayerContent(
                                     } else {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                painter = painterResource(LaterboxIcons.Sparkles),
+                                                painter = painterResource(LaterboxIcons.Sun),
                                                 contentDescription = if (ambientModeEnabled) "Disable Ambient Mode" else "Enable Ambient Mode",
                                                 tint = Color.White,
                                                 modifier = Modifier.size(17.dp)
@@ -2256,15 +2258,33 @@ private fun ActiveVideoPlayerContent(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (hasNextEpisode && nextEpisodeTarget != null) {
-                                    val nextThumbUrl = nextEpisodePreview?.thumbnailUrl?.takeIf { it.isNotBlank() }
-                                    var nextThumbFailed by remember(nextThumbUrl) { mutableStateOf(false) }
+                                    // Strict target match: never display a stale preview from a previous episode.
+                                    val matchedNextPreview = nextEpisodePreview?.takeIf {
+                                        it.seasonNumber == nextEpisodeTarget.first &&
+                                            it.episodeNumber == nextEpisodeTarget.second
+                                    }
+                                    val nextThumbUrl = matchedNextPreview?.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                    val nextThumbIdentity = "${matchedNextPreview?.targetKey.orEmpty()}:${nextEpisodeTarget.first}:${nextEpisodeTarget.second}:${nextThumbUrl.orEmpty()}"
+                                    var nextThumbFailed by remember(nextThumbIdentity) { mutableStateOf(false) }
+                                    val nextThumbRequest = remember(context, nextThumbIdentity) {
+                                        nextThumbUrl?.let { url ->
+                                            val cacheKey = "next_ep:$nextThumbIdentity"
+                                            coil.request.ImageRequest.Builder(context)
+                                                .data(url)
+                                                .memoryCacheKey(cacheKey)
+                                                .diskCacheKey(cacheKey)
+                                                .size(96, 54)
+                                                .crossfade(false)
+                                                .build()
+                                        }
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = colors.accentPrimary,
                                         modifier = Modifier
                                             .height(40.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
+                                            .clickable(enabled = !isTransitioningNextEpisode) {
                                                 latestSaveEpisodeProgress(
                                                     exoPlayer.currentPosition,
                                                     exoPlayer.duration.coerceAtLeast(0L),
@@ -2278,19 +2298,23 @@ private fun ActiveVideoPlayerContent(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier.padding(
-                                                start = if (nextThumbUrl != null && !nextThumbFailed) 6.dp else 10.dp,
+                                                start = if (!isTransitioningNextEpisode && nextThumbRequest != null && !nextThumbFailed) 6.dp else 10.dp,
                                                 end = 10.dp,
                                                 top = 4.dp,
                                                 bottom = 4.dp
                                             )
                                         ) {
-                                            if (nextThumbUrl != null && !nextThumbFailed) {
+                                            if (isTransitioningNextEpisode) {
+                                                CircularProgressIndicator(
+                                                    color = colors.onAccentPrimary,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .testTag("player_next_episode_loading")
+                                                )
+                                            } else if (nextThumbRequest != null && !nextThumbFailed) {
                                                 coil.compose.AsyncImage(
-                                                    model = coil.request.ImageRequest.Builder(context)
-                                                        .data(nextThumbUrl)
-                                                        .size(96, 54)
-                                                        .crossfade(false)
-                                                        .build(),
+                                                    model = nextThumbRequest,
                                                     contentDescription = null,
                                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                                     onError = { nextThumbFailed = true },
@@ -2302,7 +2326,11 @@ private fun ActiveVideoPlayerContent(
                                                 )
                                             }
                                             Text(
-                                                text = "Next S${nextEpisodeTarget.first}·E${nextEpisodeTarget.second}",
+                                                text = if (isTransitioningNextEpisode) {
+                                                    "Loading S${nextEpisodeTarget.first}·E${nextEpisodeTarget.second}"
+                                                } else {
+                                                    "Next S${nextEpisodeTarget.first}·E${nextEpisodeTarget.second}"
+                                                },
                                                 style = typography.caption.copy(fontWeight = FontWeight.Bold),
                                                 color = colors.onAccentPrimary,
                                                 maxLines = 1

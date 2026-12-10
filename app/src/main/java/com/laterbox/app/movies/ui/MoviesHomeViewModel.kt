@@ -1337,6 +1337,10 @@ class MoviesHomeViewModel(
     }
 
     fun refresh() {
+        val currentSession = _feedSessionState.value
+        if (currentSession is WatchFeedSessionState.InitialLoadFailed && currentSession.isRetrying && loadJob?.isActive == true) {
+            return
+        }
         pendingExplicitRefreshApply = true
         val existing = activeSessionSnapshot?.takeIf { it.processSessionId == processSessionId }
         if (existing != null) {

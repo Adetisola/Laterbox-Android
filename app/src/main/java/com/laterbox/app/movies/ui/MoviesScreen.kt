@@ -415,12 +415,14 @@ fun MoviesScreen(
                                             Text(
                                                 text = "Couldn't load your Watch feed",
                                                 style = typography.titleLarge,
-                                                color = colors.textPrimary
+                                                color = colors.textPrimary,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                             )
                                             Text(
                                                 text = "Your recommendations couldn't be loaded right now. Check your connection and try again.",
                                                 style = typography.bodySecondary,
-                                                color = colors.textSecondary
+                                                color = colors.textSecondary,
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                                 com.laterbox.app.ui.components.LaterboxPrimaryButton(
@@ -649,7 +651,8 @@ fun MoviesScreen(
                                                     Text(
                                                         text = uiState.filteredError,
                                                         style = typography.bodySecondary,
-                                                        color = colors.textSecondary
+                                                        color = colors.textSecondary,
+                                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                                     )
                                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                                         com.laterbox.app.ui.components.LaterboxPrimaryButton(

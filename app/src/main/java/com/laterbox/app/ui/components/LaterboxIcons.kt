@@ -36,6 +36,7 @@ object LaterboxIcons {
     @DrawableRes val Refresh = R.drawable.ic_huge_refresh
     @DrawableRes val Filter = R.drawable.ic_huge_filter
     @DrawableRes val Sparkles = R.drawable.ic_huge_sparkles
+    @DrawableRes val Sun = R.drawable.ic_huge_sun
     @DrawableRes val User = R.drawable.ic_huge_user
     @DrawableRes val Globe = R.drawable.ic_platform_web
     @DrawableRes val Download = R.drawable.ic_huge_download

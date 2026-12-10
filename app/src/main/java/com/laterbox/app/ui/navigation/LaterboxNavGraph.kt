@@ -1724,7 +1724,10 @@ fun LaterboxApp(
                                 onOpenViewingHistory = {
                                     navController.navigate(LaterboxDestination.MoviesViewingHistory.route)
                                 },
-                                onRefreshMovies = moviesHomeViewModel::refresh,
+                                onRefreshMovies = {
+                                    appContainer?.connectivityObserver?.refresh(immediateOfflineWhenDisconnected = false)
+                                    moviesHomeViewModel.refresh()
+                                },
                                 onOpenSearch = {
                                     navController.navigate(
                                         LaterboxDestination.MoviesCatalogue.createRoute(

@@ -48,12 +48,25 @@ data class PlayerPlaybackPreferences(
     val ambientModeEnabled: Boolean = false
 )
 
+enum class NextEpisodeThumbnailSource {
+    EPISODE_STILL,
+    LOCAL_FRAME,
+    SERIES_POSTER,
+    NONE
+}
+
 data class NextEpisodePreview(
     val seasonNumber: Int,
     val episodeNumber: Int,
     val title: String,
     val episodeLabel: String,
-    val thumbnailUrl: String?
+    val thumbnailUrl: String?,
+    val targetKey: String = "",
+    val thumbnailSource: NextEpisodeThumbnailSource = if (thumbnailUrl.isNullOrBlank()) {
+        NextEpisodeThumbnailSource.NONE
+    } else {
+        NextEpisodeThumbnailSource.SERIES_POSTER
+    }
 )
 
 data class MoviePlayerUiState(
@@ -95,7 +108,9 @@ data class MoviePlayerUiState(
     val downloadingSubtitleUrls: Set<String> = emptySet(),
     val failedSubtitleCount: Int = 0,
     val isRetryingSubtitles: Boolean = false,
-    val nextEpisodeLocalAssetId: String? = null
+    val nextEpisodeLocalAssetId: String? = null,
+    val isTransitioningNextEpisode: Boolean = false,
+    val transitioningEpisodeLabel: String? = null
 ) {
     val episodeKey: String
         get() = "${activeTitleId}:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
@@ -155,6 +170,8 @@ class MoviePlayerViewModel(
     val uiState: StateFlow<MoviePlayerUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
+    private var nextEpisodeTransitionJob: Job? = null
+    private var inFlightNextEpisodeKey: String? = null
     private var segmentsJob: Job? = null
     private var remoteDiscoveryJob: Job? = null
     private var loadedKey: String? = null
@@ -219,7 +236,8 @@ class MoviePlayerViewModel(
         titleId: String,
         seasonNumber: Int? = null,
         episodeNumber: Int? = null,
-        forceReload: Boolean = false
+        forceReload: Boolean = false,
+        preResolvedAvailable: PlaybackResolution.Available? = null
     ) {
         val key = "$providerId:$titleId:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
         val activeStreamTarget = com.laterbox.app.movies.playback.LaterboxPlaybackBridge.activeTarget
@@ -236,7 +254,11 @@ class MoviePlayerViewModel(
             if (cached != null && cached.resolution is PlaybackResolution.Available) {
                 loadedKey = key
                 activeProviderId = providerId
-                _uiState.value = cached.copy(playbackPreferences = _uiState.value.playbackPreferences)
+                _uiState.value = cached.copy(
+                    playbackPreferences = _uiState.value.playbackPreferences,
+                    isTransitioningNextEpisode = false,
+                    transitioningEpisodeLabel = null
+                )
                 return
             }
         }
@@ -248,16 +270,39 @@ class MoviePlayerViewModel(
 
         val mySessionGen = playbackSessionGen.incrementAndGet()
         loadJob?.cancel()
+        nextEpisodeTransitionJob?.cancel()
+        nextEpisodeTransitionJob = null
+        inFlightNextEpisodeKey = null
         segmentsJob?.cancel()
         remoteDiscoveryJob?.cancel()
         loadedSegmentsKey = null
+
+        val previousState = _uiState.value
+        val sameSeriesTransition = previousState.summary != null &&
+            (previousState.activeTitleId == titleId || previousState.summary.id == titleId) &&
+            previousState.summary.providerId == providerId
+        val preservedSummary = if (sameSeriesTransition) previousState.summary else null
+        val preservedSeasons = if (sameSeriesTransition) previousState.seasons else emptyList()
+        val preservedDubs = if (sameSeriesTransition) previousState.availableDubs else emptyList()
+        val epLabelImmediate = if (seasonNumber != null && episodeNumber != null) {
+            "S$seasonNumber · E$episodeNumber"
+        } else null
+
         _uiState.update {
             MoviePlayerUiState(
                 isLoading = true,
                 activeTitleId = titleId,
+                summary = preservedSummary,
+                seasons = preservedSeasons,
+                availableDubs = preservedDubs,
                 seasonNumber = seasonNumber,
                 episodeNumber = episodeNumber,
-                playbackPreferences = it.playbackPreferences
+                episodeLabel = epLabelImmediate,
+                nextEpisodePreview = null,
+                nextEpisodeLocalAssetId = null,
+                playbackPreferences = it.playbackPreferences,
+                isTransitioningNextEpisode = false,
+                transitioningEpisodeLabel = null
             )
         }
         loadJob = viewModelScope.launch {
@@ -344,12 +389,21 @@ class MoviePlayerViewModel(
                         seasons = details?.seasons.orEmpty()
                     )
                     val nextPreview = nextTarget?.let { target ->
+                        val (thumbUrl, thumbSrc) = resolveNextEpisodeThumbnail(
+                            nextEpisodeStillUrl = null,
+                            currentEpisodeStillUrl = null,
+                            nextLocalThumbnailPath = null,
+                            currentLocalThumbnailPath = null,
+                            seriesPosterUrl = summary.posterUrl
+                        )
                         NextEpisodePreview(
                             seasonNumber = target.first,
                             episodeNumber = target.second,
                             title = "Episode ${target.second}",
                             episodeLabel = "S${target.first} · E${target.second}",
-                            thumbnailUrl = summary.backdropUrl ?: summary.posterUrl
+                            thumbnailUrl = thumbUrl,
+                            targetKey = "${summary.providerId}:${summary.id}:S${target.first}:E${target.second}",
+                            thumbnailSource = thumbSrc
                         )
                     }
                     val failedSubCount = subtitleDownloadManager
@@ -416,21 +470,55 @@ class MoviePlayerViewModel(
             val details: MediaDetails?
             val result: Result<PlaybackResolution>
 
-            if (!hasPreferredDubLang) {
-                // Common fast path: fetch details and resolve stream concurrently so neither blocks the other.
-                val (loadedDetails, loadedResult) = coroutineScope {
-                    val detailsDeferred = async {
-                        moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
-                    }
-                    val playbackDeferred = async {
-                        moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
-                    }
-                    detailsDeferred.await() to playbackDeferred.await()
-                }
+            if (preResolvedAvailable != null) {
                 preferredDubRef = null
                 effectiveTitleId = titleId
-                details = loadedDetails
-                result = loadedResult
+                details = moviesRepository.getCachedDetailsFast(providerId, titleId)?.details
+                    ?: preservedSummary?.let {
+                        MediaDetails(
+                            summary = it,
+                            fullDescription = it.summary.orEmpty(),
+                            seasons = preservedSeasons,
+                            audioDubs = preservedDubs
+                        )
+                    }
+                result = Result.success(preResolvedAvailable)
+            } else if (!hasPreferredDubLang) {
+                // Common fast path: when transitioning within the same series and details are already in memory,
+                // avoid blocking stream startup on a fresh getDetails() round-trip.
+                val cachedSeriesDetails = if (sameSeriesTransition && preservedSeasons.isNotEmpty()) {
+                    moviesRepository.getCachedDetailsFast(providerId, titleId)?.details
+                        ?: preservedSummary?.let {
+                            MediaDetails(
+                                summary = it,
+                                fullDescription = it.summary.orEmpty(),
+                                seasons = preservedSeasons,
+                                audioDubs = preservedDubs
+                            )
+                        }
+                } else {
+                    null
+                }
+                if (cachedSeriesDetails != null) {
+                    preferredDubRef = null
+                    effectiveTitleId = titleId
+                    details = cachedSeriesDetails
+                    result = moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
+                } else {
+                    val (loadedDetails, loadedResult) = coroutineScope {
+                        val detailsDeferred = async {
+                            moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
+                        }
+                        val playbackDeferred = async {
+                            moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
+                        }
+                        detailsDeferred.await() to playbackDeferred.await()
+                    }
+                    preferredDubRef = null
+                    effectiveTitleId = titleId
+                    details = loadedDetails
+                    result = loadedResult
+                }
             } else {
                 val initialDetails = moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
                 preferredDubRef = seriesPrefs?.preferredAudioLanguage?.takeIf { it.isNotBlank() }?.let { prefLang ->
@@ -504,12 +592,21 @@ class MoviePlayerViewModel(
                                 seasons = details?.seasons.orEmpty()
                             )
                             val initialNextPreview = nextTarget?.let { (nextS, nextE) ->
+                                val (thumbUrl, thumbSrc) = resolveNextEpisodeThumbnail(
+                                    nextEpisodeStillUrl = null,
+                                    currentEpisodeStillUrl = null,
+                                    nextLocalThumbnailPath = null,
+                                    currentLocalThumbnailPath = null,
+                                    seriesPosterUrl = summary.posterUrl
+                                )
                                 NextEpisodePreview(
                                     seasonNumber = nextS,
                                     episodeNumber = nextE,
                                     title = "Episode $nextE",
                                     episodeLabel = "S$nextS · E$nextE",
-                                    thumbnailUrl = summary.backdropUrl ?: summary.posterUrl
+                                    thumbnailUrl = thumbUrl,
+                                    targetKey = "${summary.providerId}:${summary.id}:S$nextS:E$nextE",
+                                    thumbnailSource = thumbSrc
                                 )
                             }
 
@@ -535,13 +632,16 @@ class MoviePlayerViewModel(
                                     recapWindow = resolution.recapWindow,
                                     errorMessage = null,
                                     fallbackDubLabel = fallbackDub,
-                                    playbackNoticeMessage = fallbackDub?.let { label -> "Playing $label version" }
+                                    playbackNoticeMessage = fallbackDub?.let { label -> "Playing $label version" },
+                                    isTransitioningNextEpisode = false,
+                                    transitioningEpisodeLabel = null
                                 )
                             }
 
                             // Enrich episode artwork & Up-Next preview in the background without stalling playback start.
                             if ((seasonNumber != null && episodeNumber != null) || nextTarget != null) {
                                 viewModelScope.launch {
+                                    if (mySessionGen != playbackSessionGen.get()) return@launch
                                     val currentSeasonEpisodes = if (seasonNumber != null && episodeNumber != null) {
                                         runCatching {
                                             moviesRepository.getEpisodes(
@@ -574,21 +674,47 @@ class MoviePlayerViewModel(
                                             }.getOrDefault(emptyList())
                                         }
                                         val nextEpItem = nextSeasonEpisodes.firstOrNull { it.episodeNumber == nextTarget.second }
+                                        val nextLocalAsset = runCatching {
+                                            moviesRepository.findOfflineEpisodeAsset(
+                                                summary.providerId,
+                                                summary.id,
+                                                nextTarget.first,
+                                                nextTarget.second
+                                            )
+                                        }.getOrNull()
+                                        val nextLocalThumb = nextLocalAsset?.assetId?.let { assetId ->
+                                            runCatching {
+                                                mediaRepository?.getAssetById(assetId)?.firstOrNull()?.let { asset ->
+                                                    asset.thumbnailPath?.takeIf { it.isNotBlank() }
+                                                        ?: asset.artworkUrl?.takeIf { it.isNotBlank() }
+                                                }
+                                            }.getOrNull()
+                                        }
+                                        val (thumbUrl, thumbSrc) = resolveNextEpisodeThumbnail(
+                                            nextEpisodeStillUrl = nextEpItem?.stillUrl,
+                                            currentEpisodeStillUrl = currentEpArtworkUrl,
+                                            nextLocalThumbnailPath = nextLocalThumb,
+                                            currentLocalThumbnailPath = null,
+                                            seriesPosterUrl = summary.posterUrl
+                                        )
                                         NextEpisodePreview(
                                             seasonNumber = nextTarget.first,
                                             episodeNumber = nextTarget.second,
                                             title = nextEpItem?.title?.takeIf { it.isNotBlank() }
                                                 ?: "Episode ${nextTarget.second}",
                                             episodeLabel = "S${nextTarget.first} · E${nextTarget.second}",
-                                            thumbnailUrl = nextEpItem?.stillUrl
-                                                ?: summary.backdropUrl
-                                                ?: summary.posterUrl
+                                            thumbnailUrl = thumbUrl,
+                                            targetKey = "${summary.providerId}:${summary.id}:S${nextTarget.first}:E${nextTarget.second}",
+                                            thumbnailSource = thumbSrc
                                         )
                                     } else {
                                         null
                                     }
                                     _uiState.update { state ->
-                                        if (state.activeTitleId == effectiveTitleId && state.episodeLabel == epLabel) {
+                                        if (mySessionGen == playbackSessionGen.get() &&
+                                            state.activeTitleId == effectiveTitleId &&
+                                            state.episodeLabel == epLabel
+                                        ) {
                                             state.copy(
                                                 episodeArtworkUrl = currentEpArtworkUrl ?: state.episodeArtworkUrl,
                                                 nextEpisodePreview = enrichedNextPreview ?: state.nextEpisodePreview
@@ -838,14 +964,23 @@ class MoviePlayerViewModel(
             val effectiveNextTarget = seasonNextTarget ?: localNextEpisode?.let { it.first to it.second }
             val nextPreview = effectiveNextTarget?.let { (ns, ne) ->
                 val matchingLocal = localNextEpisode?.takeIf { it.first == ns && it.second == ne }?.third
+                val (thumbUrl, thumbSrc) = resolveNextEpisodeThumbnail(
+                    nextEpisodeStillUrl = null,
+                    currentEpisodeStillUrl = asset.artworkUrl,
+                    nextLocalThumbnailPath = matchingLocal?.thumbnailPath?.takeIf { it.isNotBlank() }
+                        ?: matchingLocal?.artworkUrl,
+                    currentLocalThumbnailPath = asset.thumbnailPath?.takeIf { it.isNotBlank() }
+                        ?: asset.artworkUrl,
+                    seriesPosterUrl = resolvedSummary?.posterUrl
+                )
                 NextEpisodePreview(
                     seasonNumber = ns,
                     episodeNumber = ne,
                     title = matchingLocal?.title?.takeIf { it.isNotBlank() } ?: "Episode $ne",
                     episodeLabel = "S$ns · E$ne",
-                    thumbnailUrl = matchingLocal?.artworkUrl
-                        ?: resolvedSummary?.backdropUrl
-                        ?: resolvedSummary?.posterUrl
+                    thumbnailUrl = thumbUrl,
+                    targetKey = "${providerId ?: ""}:${titleId ?: ""}:S$ns:E$ne",
+                    thumbnailSource = thumbSrc
                 )
             }
             val matchingNextLocalId = localNextEpisode
@@ -990,21 +1125,37 @@ class MoviePlayerViewModel(
                 val seasonEpisodes = runCatching {
                     moviesRepository.getEpisodes(providerId, titleId, nextSeason).getOrNull()
                 }.getOrNull().orEmpty()
+                val currentEpStill = if (seasonNumber == nextSeason && episodeNumber != null) {
+                    seasonEpisodes.firstOrNull { it.episodeNumber == episodeNumber }?.stillUrl
+                } else {
+                    _uiState.value.episodeArtworkUrl
+                }
                 val nextEpItem = seasonEpisodes.firstOrNull { it.episodeNumber == nextEp }
-                val fallbackThumb = details?.summary?.backdropUrl
-                    ?: details?.summary?.posterUrl
-                    ?: _uiState.value.summary?.backdropUrl
-                    ?: _uiState.value.summary?.posterUrl
+                val seriesPoster = details?.summary?.posterUrl ?: _uiState.value.summary?.posterUrl
+                val nextLocalThumb = localNextMatch?.assetId?.let { assetId ->
+                    runCatching {
+                        mediaRepository?.getAssetById(assetId)?.firstOrNull()?.let { asset ->
+                            asset.thumbnailPath?.takeIf { it.isNotBlank() }
+                                ?: asset.artworkUrl?.takeIf { it.isNotBlank() }
+                        }
+                    }.getOrNull()
+                }
+                val (thumbUrl, thumbSrc) = resolveNextEpisodeThumbnail(
+                    nextEpisodeStillUrl = nextEpItem?.stillUrl,
+                    currentEpisodeStillUrl = currentEpStill,
+                    nextLocalThumbnailPath = nextLocalThumb,
+                    currentLocalThumbnailPath = null,
+                    seriesPosterUrl = seriesPoster
+                )
                 resolvedNextPreview = NextEpisodePreview(
                     seasonNumber = nextSeason,
                     episodeNumber = nextEp,
                     title = nextEpItem?.title?.takeIf { it.isNotBlank() }
-                        ?: resolvedNextPreview?.title
                         ?: "Episode $nextEp",
                     episodeLabel = "S$nextSeason · E$nextEp",
-                    thumbnailUrl = nextEpItem?.stillUrl?.takeIf { it.isNotBlank() }
-                        ?: resolvedNextPreview?.thumbnailUrl
-                        ?: fallbackThumb
+                    thumbnailUrl = thumbUrl,
+                    targetKey = "$providerId:$titleId:S$nextSeason:E$nextEp",
+                    thumbnailSource = thumbSrc
                 )
             }
 
@@ -1629,6 +1780,16 @@ class MoviePlayerViewModel(
     fun playNextEpisode(onSwitchLocalAsset: ((String) -> Unit)? = null) {
         val currentState = _uiState.value
         val (nextSeason, nextEpisode) = currentState.nextEpisodeTarget ?: return
+        val providerId = currentState.summary?.providerId ?: activeProviderId
+        val titleId = currentState.activeTitleId.ifBlank { currentState.summary?.id.orEmpty() }
+        if (providerId.isBlank() || titleId.isBlank()) return
+
+        val transitionKey = "$providerId:$titleId:$nextSeason:$nextEpisode"
+        // Operation-level guard: accept one valid next-episode transition at a time for the same target.
+        if (currentState.isTransitioningNextEpisode && inFlightNextEpisodeKey == transitionKey) {
+            return
+        }
+
         val summary = currentState.summary
         if (summary != null) {
             viewModelScope.launch {
@@ -1640,69 +1801,154 @@ class MoviePlayerViewModel(
                 )
             }
         }
-        val providerId = currentState.summary?.providerId ?: activeProviderId
-        val titleId = currentState.activeTitleId.ifBlank { currentState.summary?.id.orEmpty() }
-        if (providerId.isBlank() || titleId.isBlank()) return
+
+        // Immediate visual acknowledgment on the very first tap.
+        inFlightNextEpisodeKey = transitionKey
+        _uiState.update {
+            it.copy(
+                isTransitioningNextEpisode = true,
+                transitioningEpisodeLabel = "S$nextSeason · E$nextEpisode"
+            )
+        }
 
         // Local-first next episode transition: if the next episode is already downloaded locally,
         // transition directly to it without requiring internet.
         val knownLocalNextId = currentState.nextEpisodeLocalAssetId
         if (!knownLocalNextId.isNullOrBlank() && onSwitchLocalAsset != null) {
+            inFlightNextEpisodeKey = null
+            _uiState.update {
+                it.copy(
+                    isTransitioningNextEpisode = false,
+                    transitioningEpisodeLabel = null
+                )
+            }
             onSwitchLocalAsset(knownLocalNextId)
             return
         }
 
         if (currentState.isPlayingOffline) {
-            viewModelScope.launch {
-                val localNext = runCatching {
-                    moviesRepository.findOfflineEpisodeAsset(providerId, titleId, nextSeason, nextEpisode)
-                }.getOrNull()
-                if (localNext != null) {
-                    if (onSwitchLocalAsset != null) {
-                        onSwitchLocalAsset(localNext.assetId)
-                    } else {
+            val transitionSessionGen = playbackSessionGen.get()
+            nextEpisodeTransitionJob?.cancel()
+            nextEpisodeTransitionJob = viewModelScope.launch {
+                try {
+                    val localNext = runCatching {
+                        moviesRepository.findOfflineEpisodeAsset(providerId, titleId, nextSeason, nextEpisode)
+                    }.getOrNull()
+                    if (transitionSessionGen != playbackSessionGen.get()) return@launch
+                    if (localNext != null) {
+                        inFlightNextEpisodeKey = null
+                        _uiState.update {
+                            it.copy(isTransitioningNextEpisode = false, transitioningEpisodeLabel = null)
+                        }
+                        if (onSwitchLocalAsset != null) {
+                            onSwitchLocalAsset(localNext.assetId)
+                        } else {
+                            load(
+                                providerId = providerId,
+                                titleId = titleId,
+                                seasonNumber = nextSeason,
+                                episodeNumber = nextEpisode,
+                                forceReload = true
+                            )
+                        }
+                        return@launch
+                    }
+                    // Next episode is not downloaded: resolve online once and pass preResolvedAvailable
+                    // directly into load() so we never perform a duplicate resolvePlayback() network call.
+                    val probe = runCatching {
+                        moviesRepository.resolveRemotePlayback(providerId, titleId, nextSeason, nextEpisode)
+                    }.getOrElse { Result.failure(it) }
+                    if (transitionSessionGen != playbackSessionGen.get()) return@launch
+                    val probeAvail = probe.getOrNull() as? PlaybackResolution.Available
+                    if (probeAvail != null && probeAvail.sources.isNotEmpty()) {
+                        inFlightNextEpisodeKey = null
                         load(
                             providerId = providerId,
                             titleId = titleId,
                             seasonNumber = nextSeason,
                             episodeNumber = nextEpisode,
-                            forceReload = true
+                            forceReload = true,
+                            preResolvedAvailable = probeAvail
                         )
+                    } else {
+                        inFlightNextEpisodeKey = null
+                        _uiState.update {
+                            it.copy(
+                                isTransitioningNextEpisode = false,
+                                transitioningEpisodeLabel = null,
+                                playbackNoticeMessage = "S$nextSeason · E$nextEpisode isn't downloaded. Connect to the internet to stream it."
+                            )
+                        }
                     }
-                    return@launch
-                }
-                // Next episode is not downloaded: attempt to resolve online without disrupting
-                // the current local playback if the user is offline.
-                val probe = runCatching {
-                    moviesRepository.resolveRemotePlayback(providerId, titleId, nextSeason, nextEpisode)
-                }.getOrElse { Result.failure(it) }
-                val probeAvail = probe.getOrNull() as? PlaybackResolution.Available
-                if (probeAvail != null && probeAvail.sources.isNotEmpty()) {
-                    load(
-                        providerId = providerId,
-                        titleId = titleId,
-                        seasonNumber = nextSeason,
-                        episodeNumber = nextEpisode,
-                        forceReload = true
-                    )
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            playbackNoticeMessage = "S$nextSeason · E$nextEpisode isn't downloaded. Connect to the internet to stream it."
-                        )
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    if (transitionSessionGen == playbackSessionGen.get()) {
+                        inFlightNextEpisodeKey = null
+                        _uiState.update {
+                            it.copy(
+                                isTransitioningNextEpisode = false,
+                                transitioningEpisodeLabel = null,
+                                playbackNoticeMessage = "Couldn't load S$nextSeason · E$nextEpisode right now. Please try again."
+                            )
+                        }
                     }
                 }
             }
             return
         }
 
-        load(
-            providerId = providerId,
-            titleId = titleId,
-            seasonNumber = nextSeason,
-            episodeNumber = nextEpisode,
-            forceReload = true
-        )
+        val transitionSessionGen = playbackSessionGen.get()
+        nextEpisodeTransitionJob?.cancel()
+        nextEpisodeTransitionJob = viewModelScope.launch {
+            try {
+                val resolved = runCatching {
+                    moviesRepository.resolvePlayback(providerId, titleId, nextSeason, nextEpisode)
+                }.getOrElse { Result.failure(it) }
+                if (transitionSessionGen != playbackSessionGen.get()) return@launch
+                val available = resolved.getOrNull() as? PlaybackResolution.Available
+                if (available != null && available.sources.isNotEmpty()) {
+                    inFlightNextEpisodeKey = null
+                    load(
+                        providerId = providerId,
+                        titleId = titleId,
+                        seasonNumber = nextSeason,
+                        episodeNumber = nextEpisode,
+                        forceReload = true,
+                        preResolvedAvailable = available
+                    )
+                } else {
+                    inFlightNextEpisodeKey = null
+                    val errMsg = resolved.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: (resolved.getOrNull() as? PlaybackResolution.Unavailable)?.reason?.takeIf { it.isNotBlank() }
+                        ?: "Couldn't load S$nextSeason · E$nextEpisode right now. Please try again."
+                    _uiState.update {
+                        it.copy(
+                            isTransitioningNextEpisode = false,
+                            transitioningEpisodeLabel = null,
+                            errorMessage = errMsg,
+                            playbackNoticeMessage = errMsg
+                        )
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (transitionSessionGen == playbackSessionGen.get()) {
+                    inFlightNextEpisodeKey = null
+                    val errMsg = t.message?.takeIf { it.isNotBlank() }
+                        ?: "Couldn't load S$nextSeason · E$nextEpisode right now. Please try again."
+                    _uiState.update {
+                        it.copy(
+                            isTransitioningNextEpisode = false,
+                            transitioningEpisodeLabel = null,
+                            errorMessage = errMsg,
+                            playbackNoticeMessage = errMsg
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun logAutoplayRejected() {
@@ -2038,6 +2284,40 @@ class MoviePlayerViewModel(
     }
 
     companion object {
+        /**
+         * Resolves the Next Episode preview thumbnail using strict 4-tier priority:
+         * 1. Actual next-episode still URL (must be distinct from current episode's still)
+         * 2. Local frame/thumbnail of the downloaded next episode (must be distinct from current episode's local thumbnail)
+         * 3. Series poster URL (never series backdrop or current episode image)
+         * 4. Null (no thumbnail; render label only)
+         */
+        fun resolveNextEpisodeThumbnail(
+            nextEpisodeStillUrl: String?,
+            currentEpisodeStillUrl: String?,
+            nextLocalThumbnailPath: String?,
+            currentLocalThumbnailPath: String?,
+            seriesPosterUrl: String?
+        ): Pair<String?, NextEpisodeThumbnailSource> {
+            val cleanCurrentStill = currentEpisodeStillUrl?.trim()?.takeIf { it.isNotBlank() }
+            val cleanNextStill = nextEpisodeStillUrl?.trim()?.takeIf { it.isNotBlank() }
+            if (cleanNextStill != null && !cleanNextStill.equals(cleanCurrentStill, ignoreCase = true)) {
+                return cleanNextStill to NextEpisodeThumbnailSource.EPISODE_STILL
+            }
+            val cleanCurrentLocal = currentLocalThumbnailPath?.trim()?.takeIf { it.isNotBlank() }
+            val cleanNextLocal = nextLocalThumbnailPath?.trim()?.takeIf { it.isNotBlank() }
+            if (cleanNextLocal != null &&
+                !cleanNextLocal.equals(cleanCurrentLocal, ignoreCase = true) &&
+                !cleanNextLocal.equals(cleanCurrentStill, ignoreCase = true)
+            ) {
+                return cleanNextLocal to NextEpisodeThumbnailSource.LOCAL_FRAME
+            }
+            val cleanPoster = seriesPosterUrl?.trim()?.takeIf { it.isNotBlank() }
+            if (cleanPoster != null) {
+                return cleanPoster to NextEpisodeThumbnailSource.SERIES_POSTER
+            }
+            return null to NextEpisodeThumbnailSource.NONE
+        }
+
         fun pickPreferredSource(
             sources: List<PlaybackSource>,
             preferredQualityHeight: Int
