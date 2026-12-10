@@ -328,7 +328,7 @@ interface MoviesRepository {
     suspend fun setSeriesRemindersMuted(providerId: String, titleId: String, muted: Boolean) = Unit
 
     // Offline availability lookup
-    fun observeOfflineAvailability(): Flow<List<OfflineMediaMatch>> = kotlinx.coroutines.flow.emptyFlow()
+    fun observeOfflineAvailability(): Flow<List<OfflineMediaMatch>> = kotlinx.coroutines.flow.flowOf(emptyList())
     suspend fun reconcileOfflineAssetsExist() = Unit
     fun observeTitleCompleted(providerId: String, titleId: String): Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)
     fun observeCompletedTitleKeys(): Flow<Set<String>> = kotlinx.coroutines.flow.flowOf(emptySet())

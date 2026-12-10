@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -110,7 +111,9 @@ class HomeViewModel(
             }.toMap()
         }.distinctUntilChanged(),
         cachedDiscoveryFlow,
-        moviesRepository.observeOfflineAvailability().distinctUntilChanged()
+        moviesRepository.observeOfflineAvailability()
+            .onStart { emit(emptyList()) }
+            .distinctUntilChanged()
     ) { args: Array<Any?> ->
         HomeMediaInputs(
             continueWatching = args[0] as List<WatchHistoryItem>,

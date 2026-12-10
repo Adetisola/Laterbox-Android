@@ -870,11 +870,13 @@ class MoviesUiAndNavigationTest {
 
         composeTestRule.onNodeWithTag("movies_home_list").performScrollToNode(hasTestTag("movies_home_top_rated_rail"))
         composeTestRule.onNodeWithTag("movies_home_top_rated_rail").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Highest-rated movies & TV series").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Top Rated").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Highest-rated movies & TV series").assertDoesNotExist()
         composeTestRule.onNodeWithTag("movies_home_newest_rail").assertDoesNotExist()
         composeTestRule.onNodeWithTag("movies_home_list").performScrollToNode(hasTestTag("movies_home_recently_added_rail"))
         composeTestRule.onNodeWithTag("movies_home_recently_added_rail").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Latest verified additions & releases").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Recently Added").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Latest verified additions & releases").assertDoesNotExist()
         assertEquals(null, clickedSortSeeAll)
     }
 

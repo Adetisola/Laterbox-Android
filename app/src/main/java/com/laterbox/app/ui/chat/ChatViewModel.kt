@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -308,8 +309,8 @@ class ChatViewModel(
     private val _messageSourcesById = MutableStateFlow<Map<String, List<com.laterbox.app.ai.AssistantResponseSource>>>(emptyMap())
 
     private val personalLibraryMediaFlow: Flow<List<AttachedTitleReference>> = combine(
-        moviesRepository?.observeWatchlist() ?: flowOf(emptyList()),
-        moviesRepository?.observeViewingHistory(40) ?: flowOf(emptyList())
+        (moviesRepository?.observeWatchlist() ?: flowOf(emptyList())).onStart { emit(emptyList()) },
+        (moviesRepository?.observeViewingHistory(40) ?: flowOf(emptyList())).onStart { emit(emptyList()) }
     ) { watchlist, history ->
         val byKey = LinkedHashMap<String, AttachedTitleReference>()
         history.forEach { item ->
@@ -356,7 +357,7 @@ class ChatViewModel(
 
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     private val searchedConversationsFlow = _conversationSearchQuery
-        .debounce(180L)
+        .debounce { query -> if (query.isBlank()) 0L else 180L }
         .flatMapLatest { query ->
             chatRepository.searchConversations(query, limit = 50)
         }

@@ -898,6 +898,8 @@ class SearchInputSpaceAndDebounceTest {
                 )
             }
         }
+        composeTestRule.onNodeWithTag("inbox_header_search_toggle").performClick()
+        composeTestRule.waitForIdle()
         val inboxInput = composeTestRule.onNode(androidx.compose.ui.test.hasSetTextAction())
         inboxInput.performClick()
         inboxInput.performTextInput("the matrix")

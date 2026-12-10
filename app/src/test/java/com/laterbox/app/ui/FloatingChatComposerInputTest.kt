@@ -230,7 +230,7 @@ class FloatingChatComposerInputTest {
 
         val input = composeTestRule.onNodeWithTag("floating_chat_input")
         // Verify ChatScreen custom placeholder doesn't interfere either
-        composeTestRule.onNodeWithText("Ask about your links, downloads, or library...").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ask anything or type @ to mention a title or link…").assertIsDisplayed()
 
         // 1 & 2. Type and delete char by char including final char
         input.performClick()

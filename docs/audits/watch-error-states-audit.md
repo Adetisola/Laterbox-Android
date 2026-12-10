@@ -160,3 +160,4 @@ UI Retry Control (disabled while in-flight)
 | --- | --- | --- |
 | 2026-12-09 | `d62d364` | Baseline after Milestones 1–6 (unified playback, player popovers, Downloads redesign, Collections crash fix & grids, Profile history/library, shared headers/hero) and outage-prefetch fix. |
 | 2026-12-09 | `793f1d9` | Remediated Watch error states & broken Retry actions across Domains A–E, added `WatchErrorMessageMapper` and `WatchReliabilityAndRetryAuditTest` (10/10 tests verified). |
+| 2026-12-10 | `9b3139d` | Refreshed `connectivityObserver` before manual Watch Retry in `LaterboxNavGraph`, guarded duplicate rapid Retry taps while `InitialLoadFailed.isRetrying` in `MoviesHomeViewModel`, and centre-aligned standalone Watch error text in `MoviesScreen`. |
