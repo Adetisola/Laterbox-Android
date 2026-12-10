@@ -72,14 +72,15 @@ class HomeScreenTest {
         assertEquals(0, composeTestRule.onAllNodesWithText("Due & Upcoming").fetchSemanticsNodes().size)
         assertEquals(0, composeTestRule.onAllNodesWithText("Recent Inbox").fetchSemanticsNodes().size)
 
-        composeTestRule.onNodeWithTag("home_quick_save_button")
-            .assertHeightIsAtLeast(48.dp)
-            .assertWidthIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag("home_quick_save_bar")
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_quick_save_submit")
             .performClick()
         assertEquals(1, saveClicks)
 
-        composeTestRule.onNodeWithContentDescription("Open Laterbox Assistant").performClick()
-        assertEquals(1, assistantClicks)
+        // Assistant entry moved out of Home header to global dock lip
+        composeTestRule.onNodeWithContentDescription("Open Laterbox Assistant").assertDoesNotExist()
+        assertEquals(0, assistantClicks)
     }
 
     @Test

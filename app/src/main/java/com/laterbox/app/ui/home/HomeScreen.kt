@@ -38,11 +38,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -73,6 +76,7 @@ import com.laterbox.app.ui.components.EmptyStateView
 import com.laterbox.app.ui.components.InboxSkeletonList
 import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.LaterboxPrimaryTopBar
+import com.laterbox.app.ui.components.laterboxFrostedChrome
 import com.laterbox.app.ui.components.LaterboxQuickSaveButton
 import com.laterbox.app.ui.components.LaterboxSecondaryButton
 import com.laterbox.app.ui.components.LaterboxShapeTokens
@@ -125,6 +129,8 @@ fun HomeScreen(
     onDelete: (SavedLink) -> Unit,
     onReminderClick: (HomeReminderItem) -> Unit,
     onDismissReminder: (HomeReminderItem) -> Unit,
+    onQuickSaveUrlChange: ((String) -> Unit)? = null,
+    onQuickSaveSubmit: (() -> Unit)? = null,
     onSeedStarterGuide: (() -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     scrollToTopSignal: Flow<Unit> = emptyFlow(),
@@ -191,92 +197,17 @@ fun HomeScreen(
 
         if (uiState.isLoading || uiState.isFirstRunEmpty) {
             Spacer(modifier = Modifier.height(topBarHeightDp))
-            // Search & Immediate Save Strip
-            Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.base, vertical = spacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .clip(LaterboxShapeTokens.InputField)
-                    .background(colors.surfacePrimary)
-                    .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
-                    .padding(horizontal = spacing.md),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        painter = painterResource(id = LaterboxIcons.Search),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = colors.textSecondary
-                    )
-                    Spacer(modifier = Modifier.width(spacing.sm))
-
-                    val searchController = rememberSyncedTextFieldController(uiState.searchQuery)
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (searchController.text.isEmpty()) {
-                            Text(
-                                text = "Search links, shows, reminders…",
-                                style = typography.bodySecondary,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = searchController.text,
-                            onValueChange = { next ->
-                                searchController.onLocalTextChange(next, onSearchQueryChange)
-                            },
-                            singleLine = true,
-                            textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
-                            cursorBrush = SolidColor(colors.accentPrimary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("home_search_input")
-                        )
-                    }
-
-                    if (searchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(LaterboxShapeTokens.IconButton)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = "Clear search",
-                                    onClick = { searchController.clearLocal(onClearSearch) }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = LaterboxIcons.Close),
-                                contentDescription = "Clear search",
-                                modifier = Modifier.size(16.dp),
-                                tint = colors.textSecondary
-                            )
-                        }
-                    }
-                }
-            }
-
-            LaterboxQuickSaveButton(
-                onClick = onAddLinkClick,
-                compact = false,
-                modifier = Modifier.testTag("home_quick_save_button")
+            HomeQuickSaveLinkBar(
+                url = uiState.quickSaveUrl,
+                status = uiState.quickSaveStatus,
+                message = uiState.quickSaveMessage,
+                onUrlChange = { next -> onQuickSaveUrlChange?.invoke(next) },
+                onSubmit = {
+                    keyboardController?.hide()
+                    if (onQuickSaveSubmit != null) onQuickSaveSubmit() else onAddLinkClick()
+                },
+                modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
             )
-        }
 
         HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.45f), thickness = spacing.hairline)
         }
@@ -357,95 +288,19 @@ fun HomeScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(spacing.md)
                 ) {
-                    item(key = "home_search_strip", contentType = "home_search_strip") {
+                    item(key = "home_quick_save_strip", contentType = "home_quick_save_strip") {
                         Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = spacing.base, vertical = spacing.xs),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clip(LaterboxShapeTokens.InputField)
-                                        .background(colors.surfacePrimary)
-                                        .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
-                                        .padding(horizontal = spacing.md),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(id = LaterboxIcons.Search),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = colors.textSecondary
-                                        )
-                                        Spacer(modifier = Modifier.width(spacing.sm))
-
-                                        val searchController = rememberSyncedTextFieldController(uiState.searchQuery)
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            if (searchController.text.isEmpty()) {
-                                                Text(
-                                                    text = "Search links, shows, reminders…",
-                                                    style = typography.bodySecondary,
-                                                    color = colors.textSecondary.copy(alpha = 0.72f),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            BasicTextField(
-                                                value = searchController.text,
-                                                onValueChange = { next ->
-                                                    searchController.onLocalTextChange(next, onSearchQueryChange)
-                                                },
-                                                singleLine = true,
-                                                textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
-                                                cursorBrush = SolidColor(colors.accentPrimary),
-                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                                keyboardActions = KeyboardActions(onSearch = {
-                                                    keyboardController?.hide()
-                                                }),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("home_search_input")
-                                            )
-                                        }
-
-                                        if (searchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .clip(LaterboxShapeTokens.IconButton)
-                                                    .clickable(
-                                                        role = Role.Button,
-                                                        onClickLabel = "Clear search",
-                                                        onClick = { searchController.clearLocal(onClearSearch) }
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    painter = painterResource(id = LaterboxIcons.Close),
-                                                    contentDescription = "Clear search",
-                                                    modifier = Modifier.size(16.dp),
-                                                    tint = colors.textSecondary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                LaterboxQuickSaveButton(
-                                    onClick = onAddLinkClick,
-                                    compact = false,
-                                    modifier = Modifier.testTag("home_quick_save_button")
-                                )
-                            }
+                            HomeQuickSaveLinkBar(
+                                url = uiState.quickSaveUrl,
+                                status = uiState.quickSaveStatus,
+                                message = uiState.quickSaveMessage,
+                                onUrlChange = { next -> onQuickSaveUrlChange?.invoke(next) },
+                                onSubmit = {
+                                    keyboardController?.hide()
+                                    if (onQuickSaveSubmit != null) onQuickSaveSubmit() else onAddLinkClick()
+                                },
+                                modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
+                            )
                             HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.45f), thickness = spacing.hairline)
                         }
                     }
@@ -618,63 +473,327 @@ fun HomeScreen(
             }
         }
 
-        LaterboxPrimaryTopBar(
-            title = greetingTitle,
-            subtitle = null,
-            titleContent = {
-                androidx.compose.animation.AnimatedContent(
-                    targetState = showBrandIntro,
-                    transitionSpec = {
-                        androidx.compose.animation.ContentTransform(
-                            targetContentEnter = androidx.compose.animation.fadeIn(
-                                animationSpec = androidx.compose.animation.core.tween(320)
-                            ) + androidx.compose.animation.slideInVertically(
-                                animationSpec = androidx.compose.animation.core.tween(320),
-                                initialOffsetY = { it / 4 }
-                            ),
-                            initialContentExit = androidx.compose.animation.fadeOut(
-                                animationSpec = androidx.compose.animation.core.tween(240)
-                            ) + androidx.compose.animation.slideOutVertically(
-                                animationSpec = androidx.compose.animation.core.tween(240),
-                                targetOffsetY = { -it / 4 }
-                            )
-                        )
-                    },
-                    label = "home_header_brand_to_greeting"
-                ) { isIntro ->
-                    if (isIntro) {
-                        com.laterbox.app.ui.components.LaterboxBrandLockup(
-                            compact = true,
-                            modifier = Modifier.testTag("home_cold_start_brand_intro")
-                        )
-                    } else {
-                        val titleStyle = if (greetingTitle.length > 14) {
-                            typography.editorialDisplay.copy(fontSize = 22.sp, lineHeight = 26.sp)
-                        } else {
-                            typography.editorialDisplay
-                        }
-                        Text(
-                            text = greetingTitle,
-                            style = titleStyle,
-                            color = colors.textPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("home_header_greeting")
-                        )
-                    }
-                }
-            },
-            showAssistant = assistantEnabled,
-            onAssistantClick = onAssistantClick,
-            unreadNotificationsCount = uiState.unreadNotificationCount,
-            onNotificationsClick = onNotificationHistoryClick,
-            onSettingsClick = null,
-            translucent = true,
-            hazeState = topBarHazeState,
+        var isHeaderSearchExpanded by remember { mutableStateOf(uiState.searchQuery.isNotBlank()) }
+        var searchFieldHadFocus by remember { mutableStateOf(false) }
+        val headerSearchFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+
+        LaunchedEffect(isHeaderSearchExpanded) {
+            if (isHeaderSearchExpanded) {
+                searchFieldHadFocus = false
+                runCatching { headerSearchFocusRequester.requestFocus() }
+                keyboardController?.show()
+            } else {
+                keyboardController?.hide()
+            }
+        }
+
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .laterboxFrostedChrome(
+                    hazeState = topBarHazeState,
+                    baseColor = colors.surfacePrimary,
+                    isDark = colors.isDark
+                )
                 .onSizeChanged { topBarHeightPx = it.height }
-        )
+                .testTag("home_header")
+        ) {
+            LaterboxPrimaryTopBar(
+                title = greetingTitle,
+                subtitle = null,
+                titleContent = {
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = showBrandIntro,
+                        transitionSpec = {
+                            androidx.compose.animation.ContentTransform(
+                                targetContentEnter = androidx.compose.animation.fadeIn(
+                                    animationSpec = androidx.compose.animation.core.tween(320)
+                                ) + androidx.compose.animation.slideInVertically(
+                                    animationSpec = androidx.compose.animation.core.tween(320),
+                                    initialOffsetY = { it / 4 }
+                                ),
+                                initialContentExit = androidx.compose.animation.fadeOut(
+                                    animationSpec = androidx.compose.animation.core.tween(240)
+                                ) + androidx.compose.animation.slideOutVertically(
+                                    animationSpec = androidx.compose.animation.core.tween(240),
+                                    targetOffsetY = { -it / 4 }
+                                )
+                            )
+                        },
+                        label = "home_header_brand_to_greeting"
+                    ) { isIntro ->
+                        if (isIntro) {
+                            com.laterbox.app.ui.components.LaterboxBrandLockup(
+                                compact = false,
+                                modifier = Modifier.testTag("home_cold_start_brand_intro")
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                androidx.compose.foundation.Image(
+                                    painter = painterResource(id = com.laterbox.app.R.drawable.ic_laterbox_brand_mark),
+                                    contentDescription = "Laterbox logo",
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .testTag("home_header_logo")
+                                )
+                                val titleStyle = if (greetingTitle.length > 14) {
+                                    typography.editorialDisplay.copy(fontSize = 20.sp, lineHeight = 24.sp)
+                                } else {
+                                    typography.editorialDisplay.copy(fontSize = 22.sp, lineHeight = 26.sp)
+                                }
+                                Text(
+                                    text = greetingTitle,
+                                    style = titleStyle,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("home_header_greeting")
+                                )
+                            }
+                        }
+                    }
+                },
+                extraLeadingActions = {
+                    com.laterbox.app.ui.components.LaterboxIconButton(
+                        iconRes = LaterboxIcons.Search,
+                        contentDescription = if (isHeaderSearchExpanded) "Close search" else "Search",
+                        selected = isHeaderSearchExpanded || uiState.searchQuery.isNotBlank(),
+                        onClick = {
+                            if (isHeaderSearchExpanded) {
+                                isHeaderSearchExpanded = false
+                                if (uiState.searchQuery.isNotBlank()) {
+                                    onClearSearch()
+                                }
+                            } else {
+                                isHeaderSearchExpanded = true
+                            }
+                        },
+                        modifier = Modifier.testTag("home_header_search_toggle")
+                    )
+                },
+                showAssistant = false,
+                onAssistantClick = null,
+                unreadNotificationsCount = uiState.unreadNotificationCount,
+                onNotificationsClick = onNotificationHistoryClick,
+                onSettingsClick = null,
+                translucent = false
+            )
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isHeaderSearchExpanded || uiState.searchQuery.isNotBlank(),
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
+                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = spacing.base, end = spacing.base, bottom = spacing.sm)
+                        .testTag("home_header_search_row"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val searchController = rememberSyncedTextFieldController(uiState.searchQuery)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(LaterboxShapeTokens.InputField)
+                            .background(colors.surfacePrimary.copy(alpha = 0.92f))
+                            .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
+                            .padding(horizontal = spacing.md),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                painter = painterResource(id = LaterboxIcons.Search),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.textSecondary
+                            )
+                            Spacer(modifier = Modifier.width(spacing.sm))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchController.text.isEmpty()) {
+                                    Text(
+                                        text = "Search links, shows, reminders…",
+                                        style = typography.bodySecondary,
+                                        color = colors.textSecondary.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchController.text,
+                                    onValueChange = { next ->
+                                        searchController.onLocalTextChange(next, onSearchQueryChange)
+                                    },
+                                    singleLine = true,
+                                    textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
+                                    cursorBrush = SolidColor(colors.accentPrimary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = {
+                                        keyboardController?.hide()
+                                    }),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(headerSearchFocusRequester)
+                                        .onFocusChanged { focusState ->
+                                            if (focusState.isFocused) {
+                                                searchFieldHadFocus = true
+                                            } else if (searchFieldHadFocus && searchController.text.isBlank()) {
+                                                isHeaderSearchExpanded = false
+                                            }
+                                        }
+                                        .testTag("home_search_input")
+                                )
+                            }
+                            if (searchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(LaterboxShapeTokens.IconButton)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "Clear search",
+                                            onClick = { searchController.clearLocal(onClearSearch) }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = LaterboxIcons.Close),
+                                        contentDescription = "Clear search",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                thickness = spacing.hairline,
+                color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.50f else 0.68f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickSaveLinkBar(
+    url: String,
+    status: HomeQuickSaveStatus,
+    message: String?,
+    onUrlChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    val quickSaveController = rememberSyncedTextFieldController(url)
+    val barShape = RoundedCornerShape(10.dp)
+    val isSaving = status == HomeQuickSaveStatus.SAVING
+    val borderColor = when (status) {
+        HomeQuickSaveStatus.ERROR -> colors.statusDanger.copy(alpha = 0.65f)
+        HomeQuickSaveStatus.SAVED, HomeQuickSaveStatus.DUPLICATE -> colors.statusSuccess.copy(alpha = 0.65f)
+        else -> colors.borderSubtle
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("home_quick_save_bar"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(barShape)
+                .background(colors.surfacePrimary)
+                .border(spacing.hairline, borderColor, barShape)
+                .padding(start = spacing.md, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+        ) {
+            Icon(
+                painter = painterResource(id = LaterboxIcons.Link),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = colors.textSecondary
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (quickSaveController.text.isEmpty()) {
+                    Text(
+                        text = "Paste a link to save…",
+                        style = typography.bodySecondary,
+                        color = colors.textSecondary.copy(alpha = 0.75f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = quickSaveController.text,
+                    onValueChange = { next ->
+                        quickSaveController.onLocalTextChange(next, onUrlChange)
+                    },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
+                    cursorBrush = SolidColor(colors.accentPrimary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_quick_save_input")
+                )
+            }
+            Surface(
+                onClick = onSubmit,
+                enabled = !isSaving,
+                shape = RoundedCornerShape(8.dp),
+                color = colors.accentPrimary,
+                contentColor = Color.White,
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("home_quick_save_submit")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isSaving) "Saving…" else "Save Link",
+                        style = typography.uiMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        if (!message.isNullOrBlank()) {
+            val messageColor = when (status) {
+                HomeQuickSaveStatus.ERROR -> colors.statusDanger
+                HomeQuickSaveStatus.SAVED, HomeQuickSaveStatus.DUPLICATE -> colors.statusSuccess
+                else -> colors.textSecondary
+            }
+            Text(
+                text = message,
+                style = typography.metaText,
+                color = messageColor,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .testTag("home_quick_save_message")
+            )
+        }
     }
 }
 

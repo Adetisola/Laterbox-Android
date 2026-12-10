@@ -861,6 +861,8 @@ fun LaterboxApp(
                                         }
                                     }
                                 },
+                                onQuickSaveUrlChange = homeViewModel::onQuickSaveUrlChange,
+                                onQuickSaveSubmit = homeViewModel::submitQuickSaveLink,
                                 onReminderClick = { reminder ->
                                     when {
                                         reminder.link != null -> handleCardTap(reminder.link)
@@ -903,6 +905,9 @@ fun LaterboxApp(
                                 onFilterDateRange = inboxViewModel::onFilterDateRange,
                                 onFilterQuickFilter = inboxViewModel::onFilterQuickFilter,
                                 onSelectTabScope = inboxViewModel::onSelectTabScope,
+                                onOpenArchive = {
+                                    navController.navigate(LaterboxDestination.Archive.route)
+                                },
                                 onArchiveAllRead = {
                                     inboxViewModel.onArchiveAllRead { archivedIds ->
                                         coroutineScope.launch {

@@ -61,7 +61,12 @@ class HomeViewModel(
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
+    private val _quickSaveState = MutableStateFlow(Triple("", HomeQuickSaveStatus.IDLE, null as String?))
     private var migrationChecked = false
+
+    private val homeControlsFlow = combine(_searchQuery, _quickSaveState) { query, quickSave ->
+        query to quickSave
+    }
 
     private val cachedDiscoveryFlow = flow {
         val cached = runCatching {
@@ -136,9 +141,9 @@ class HomeViewModel(
         linkInputsFlow,
         mediaInputsFlow,
         homePrefsFlow,
-        _searchQuery,
+        homeControlsFlow,
         remoteFlagsFlow
-    ) { linkIn, mediaIn, (userName, hasCompletedOnboardingPref), query, (moviesEnabled, recsEnabled) ->
+    ) { linkIn, mediaIn, (userName, hasCompletedOnboardingPref), (query, quickSaveTriple), (moviesEnabled, recsEnabled) ->
         val hasExistingUserData = linkIn.inbox.isNotEmpty() ||
             linkIn.archivedCount > 0 ||
             mediaIn.hasWatchHistory
@@ -268,7 +273,10 @@ class HomeViewModel(
             shouldShowWelcomeSheet = !effectiveCompletedOnboarding,
             hasCompletedOnboarding = effectiveCompletedOnboarding,
             titleReactions = mediaIn.titleReactions,
-            offlineMatches = mediaIn.offlineMatches
+            offlineMatches = mediaIn.offlineMatches,
+            quickSaveUrl = quickSaveTriple.first,
+            quickSaveStatus = quickSaveTriple.second,
+            quickSaveMessage = quickSaveTriple.third
         )
     }.distinctUntilChanged()
         .flowOn(
@@ -290,6 +298,84 @@ class HomeViewModel(
 
     fun clearSearch() {
         _searchQuery.value = ""
+    }
+
+    fun onQuickSaveUrlChange(raw: String) {
+        val prev = _quickSaveState.value
+        val nextStatus = if (prev.second == HomeQuickSaveStatus.SAVING) prev.second else HomeQuickSaveStatus.IDLE
+        val nextMsg = if (prev.second == HomeQuickSaveStatus.SAVING) prev.third else null
+        _quickSaveState.value = Triple(raw, nextStatus, nextMsg)
+    }
+
+    fun submitQuickSaveLink() {
+        val current = _quickSaveState.value
+        if (current.second == HomeQuickSaveStatus.SAVING) return
+        val trimmed = current.first.trim()
+        if (trimmed.isEmpty()) {
+            _quickSaveState.value = Triple(
+                current.first,
+                HomeQuickSaveStatus.ERROR,
+                "Paste or enter a link to save."
+            )
+            return
+        }
+        val normalizedCandidate = normalizeQuickSaveCandidate(trimmed)
+        if (normalizedCandidate == null) {
+            _quickSaveState.value = Triple(
+                current.first,
+                HomeQuickSaveStatus.ERROR,
+                "Enter a valid link (e.g. https://example.com)."
+            )
+            return
+        }
+        _quickSaveState.value = Triple(current.first, HomeQuickSaveStatus.SAVING, null)
+        viewModelScope.launch {
+            try {
+                val duplicate = runCatching { linkRepository.findDuplicate(normalizedCandidate) }.getOrNull()
+                linkRepository.saveLink(
+                    originalUrl = normalizedCandidate,
+                    autoFetchMetadata = true
+                )
+                if (duplicate != null) {
+                    _quickSaveState.value = Triple(
+                        "",
+                        HomeQuickSaveStatus.DUPLICATE,
+                        "Already in Laterbox — updated in Inbox"
+                    )
+                } else {
+                    _quickSaveState.value = Triple(
+                        "",
+                        HomeQuickSaveStatus.SAVED,
+                        "Saved to Inbox"
+                    )
+                }
+            } catch (_: Throwable) {
+                // Retain the user's entered URL on failure so they can edit or retry.
+                _quickSaveState.value = Triple(
+                    current.first,
+                    HomeQuickSaveStatus.ERROR,
+                    "Couldn't save link right now. Please try again."
+                )
+            }
+        }
+    }
+
+    private fun normalizeQuickSaveCandidate(raw: String): String? {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty() || cleaned.any { it.isWhitespace() }) return null
+        val withScheme = if (cleaned.startsWith("http://", ignoreCase = true) ||
+            cleaned.startsWith("https://", ignoreCase = true)
+        ) {
+            cleaned
+        } else {
+            "https://$cleaned"
+        }
+        val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
+        val host = uri.host?.trim().orEmpty()
+        if (host.isEmpty() || !host.contains('.') || host.startsWith('.') || host.endsWith('.')) {
+            return null
+        }
+        return withScheme
     }
 
     fun dismissLinkReminder(linkId: Long) {

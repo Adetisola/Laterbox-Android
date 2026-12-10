@@ -117,6 +117,9 @@ import androidx.compose.material3.TextButton
 import com.laterbox.app.ui.components.LaterboxConfirmDialog
 import com.laterbox.app.ui.components.LaterboxHazeHelper
 import com.laterbox.app.ui.components.laterboxBackdropSource
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import com.laterbox.app.ui.components.laterboxFrostedChrome
 import com.laterbox.app.ui.components.rememberLaterboxHazeState
 import kotlin.math.roundToInt
@@ -132,6 +135,7 @@ fun InboxScreen(
     onFilterDateRange: (DateRangeFilter) -> Unit,
     onFilterQuickFilter: (InboxQuickFilter) -> Unit = {},
     onSelectTabScope: (InboxTabScope) -> Unit = {},
+    onOpenArchive: (() -> Unit)? = null,
     onArchiveAllRead: () -> Unit = {},
     onLinkClick: (SavedLink) -> Unit,
     onQuickOpenClick: (SavedLink) -> Unit,
@@ -353,90 +357,95 @@ fun InboxScreen(
                 )
             }
         } else {
+            var isHeaderSearchExpanded by remember {
+                mutableStateOf(uiState.searchQuery.isNotBlank() || uiState.activeDateRangeFilter != DateRangeFilter.ALL)
+            }
+            var inboxSearchHadFocus by remember { mutableStateOf(false) }
+            val inboxSearchFocusRequester = remember { FocusRequester() }
+
+            LaunchedEffect(isHeaderSearchExpanded) {
+                if (isHeaderSearchExpanded) {
+                    inboxSearchHadFocus = false
+                    runCatching { inboxSearchFocusRequester.requestFocus() }
+                    keyboardController?.show()
+                } else {
+                    keyboardController?.hide()
+                }
+            }
+
             com.laterbox.app.ui.components.LaterboxPrimaryTopBar(
                 title = "Inbox",
                 subtitle = null,
                 titleContent = {
                     com.laterbox.app.ui.components.LaterboxBrandLockup(
-                        compact = true,
+                        compact = false,
                         modifier = Modifier.testTag("inbox_brand_lockup")
                     )
                 },
-                onQuickSaveClick = onAddLinkClick,
-                showAssistant = showAssistantButton,
-                onAssistantClick = onAssistantClick,
+                extraLeadingActions = {
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Search,
+                        contentDescription = if (isHeaderSearchExpanded) "Close search" else "Search inbox",
+                        selected = isHeaderSearchExpanded || uiState.searchQuery.isNotBlank() || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
+                        onClick = {
+                            if (isHeaderSearchExpanded) {
+                                isHeaderSearchExpanded = false
+                                showDateFilterRow = false
+                                if (uiState.searchQuery.isNotBlank()) {
+                                    onClearSearch()
+                                }
+                            } else {
+                                isHeaderSearchExpanded = true
+                            }
+                        },
+                        modifier = Modifier.testTag("inbox_header_search_toggle")
+                    )
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Archive,
+                        contentDescription = "Archive",
+                        selected = uiState.activeTabScope == InboxTabScope.ARCHIVE,
+                        onClick = {
+                            if (onOpenArchive != null) {
+                                onOpenArchive()
+                            } else {
+                                onSelectTabScope(InboxTabScope.ARCHIVE)
+                            }
+                        },
+                        modifier = Modifier.testTag("inbox_header_archive_button")
+                    )
+                },
+                onQuickSaveClick = null,
+                showAssistant = false,
+                onAssistantClick = null,
                 unreadNotificationsCount = uiState.unreadNotificationCount,
                 onNotificationsClick = onNotificationHistoryClick,
-                onSettingsClick = onSettingsClick,
+                onSettingsClick = null,
                 translucent = false
             )
 
-            // Collapsible scope & search controls: scroll away cleanly while frosted top bar stays pinned
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clipToBounds()
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        val clampedOffset = if (placeable.height > 0) {
-                            headerOffsetPx.roundToInt().coerceIn(-placeable.height, 0)
-                        } else {
-                            0
-                        }
-                        val currentHeight = (placeable.height + clampedOffset).coerceAtLeast(0)
-                        layout(placeable.width, currentHeight) {
-                            placeable.place(0, clampedOffset)
-                        }
-                    }
+            // Expandable Search + Date Filter inside header
+            AnimatedVisibility(
+                visible = isHeaderSearchExpanded || uiState.searchQuery.isNotBlank() || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onSizeChanged { size ->
-                            val nextH = size.height.toFloat()
-                            headerHeightPx = nextH
-                            if (nextH > 0f) {
-                                headerOffsetPx = headerOffsetPx.coerceIn(-nextH, 0f)
-                            }
-                        }
+                        .testTag("inbox_header_search_section")
                 ) {
-                    // Unified Unread | All | Archive Scope Switcher
-                    val scopeOptions = remember(uiState.unreadInboxCount, uiState.archivedLinksCount) {
-                        InboxTabScope.entries.map { scope ->
-                            val label = when (scope) {
-                                InboxTabScope.UNREAD -> if (uiState.unreadInboxCount > 0) "Unread (${uiState.unreadInboxCount})" else "Unread"
-                                InboxTabScope.ALL -> "All"
-                                InboxTabScope.ARCHIVE -> if (uiState.archivedLinksCount > 0) "Archive (${uiState.archivedLinksCount})" else "Archive"
-                            }
-                            label
-                        }
-                    }
-                    com.laterbox.app.ui.components.LaterboxSegmentedControl(
-                        options = scopeOptions,
-                        selectedIndex = InboxTabScope.entries.indexOf(uiState.activeTabScope).coerceAtLeast(0),
-                        onOptionSelected = { index ->
-                            InboxTabScope.entries.getOrNull(index)?.let(onSelectTabScope)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = spacing.base, vertical = spacing.xxs)
-                            .testTag("inbox_scope_segmented_control")
-                    )
-
-                    // Search Row: [Search Field (weight 1f)] [Date Filter Button] [View Toggle Button]
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = spacing.base, vertical = spacing.xs),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Search Input Field
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp)
                                 .clip(LaterboxShapeTokens.InputField)
-                                .background(colors.surfacePrimary)
+                                .background(colors.surfacePrimary.copy(alpha = 0.92f))
                                 .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
                                 .padding(horizontal = spacing.md),
                             contentAlignment = Alignment.CenterStart
@@ -475,7 +484,22 @@ fun InboxScreen(
                                             keyboardController?.hide()
                                             onSearchSubmit(inboxSearchController.text)
                                         }),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(inboxSearchFocusRequester)
+                                            .onFocusChanged { focusState ->
+                                                if (focusState.isFocused) {
+                                                    inboxSearchHadFocus = true
+                                                } else if (
+                                                    inboxSearchHadFocus &&
+                                                    inboxSearchController.text.isBlank() &&
+                                                    uiState.activeDateRangeFilter == DateRangeFilter.ALL &&
+                                                    !showDateFilterRow
+                                                ) {
+                                                    isHeaderSearchExpanded = false
+                                                }
+                                            }
+                                            .testTag("inbox_search_input")
                                     )
                                 }
 
@@ -504,35 +528,16 @@ fun InboxScreen(
 
                         Spacer(modifier = Modifier.width(spacing.xs))
 
-                        // Date Filter Toggle Button
+                        // Date Filter Toggle Button paired with expanded Search
                         LaterboxIconButton(
                             iconRes = LaterboxIcons.Filter,
                             contentDescription = "Filter by date",
-                            selected = uiState.activeDateRangeFilter != DateRangeFilter.ALL,
-                            onClick = { showDateFilterRow = !showDateFilterRow }
-                        )
-
-                        Spacer(modifier = Modifier.width(spacing.xs))
-
-                        // View Mode Toggle button (Hero -> Compact -> Editorial) right beside search
-                        val viewToggleDesc = when (uiState.viewMode) {
-                            InboxViewMode.HERO -> "Hero view (tap for compact)"
-                            InboxViewMode.COMPACT -> "Compact view (tap for editorial)"
-                            InboxViewMode.EDITORIAL -> "Editorial view (tap for hero)"
-                        }
-                        LaterboxIconButton(
-                            iconRes = if (uiState.viewMode == InboxViewMode.COMPACT) LaterboxIcons.ViewCard else LaterboxIcons.ViewList,
-                            contentDescription = viewToggleDesc,
-                            selected = uiState.viewMode != InboxViewMode.HERO,
-                            onClick = {
-                                pendingViewModeAnchor =
-                                    listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-                                onToggleViewMode()
-                            }
+                            selected = showDateFilterRow || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
+                            onClick = { showDateFilterRow = !showDateFilterRow },
+                            modifier = Modifier.testTag("inbox_date_filter_toggle")
                         )
                     }
 
-                    // Expandable Date Filter Chips Row
                     AnimatedVisibility(
                         visible = showDateFilterRow || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
                         enter = fadeIn() + expandVertically(),
@@ -542,7 +547,8 @@ fun InboxScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = spacing.base, vertical = spacing.xxs),
+                                .padding(horizontal = spacing.base, vertical = spacing.xxs)
+                                .testTag("inbox_date_filter_chips"),
                             horizontalArrangement = Arrangement.spacedBy(spacing.xs)
                         ) {
                             DateRangeFilter.entries.forEach { filter ->
@@ -558,11 +564,12 @@ fun InboxScreen(
             }
         }
 
-        // Sticky Content Type & Triage Filter Chips Row (transparent over frosted chrome)
+        // Responsive Quick Filters + View Mode Toggle on the same row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = spacing.base, vertical = spacing.xs),
+                .padding(horizontal = spacing.base, vertical = spacing.xs)
+                .testTag("inbox_quick_filters_row"),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
@@ -582,13 +589,11 @@ fun InboxScreen(
                         }
                     }
                 )
-                if (uiState.activeTabScope == InboxTabScope.ALL) {
-                    FilterChip(
-                        text = InboxQuickFilter.UNREAD.label,
-                        isSelected = uiState.activeQuickFilter == InboxQuickFilter.UNREAD,
-                        onClick = { onFilterQuickFilter(InboxQuickFilter.UNREAD) }
-                    )
-                }
+                FilterChip(
+                    text = if (uiState.unreadInboxCount > 0) "Unread (${uiState.unreadInboxCount})" else InboxQuickFilter.UNREAD.label,
+                    isSelected = uiState.activeQuickFilter == InboxQuickFilter.UNREAD,
+                    onClick = { onFilterQuickFilter(InboxQuickFilter.UNREAD) }
+                )
                 FilterChip(
                     text = InboxQuickFilter.MEDIA_READY.label,
                     isSelected = uiState.activeQuickFilter == InboxQuickFilter.MEDIA_READY,
@@ -645,18 +650,23 @@ fun InboxScreen(
                 }
             }
 
-            if (isScrolled && !uiState.isSelectionMode) {
+            if (!uiState.isSelectionMode) {
                 Spacer(modifier = Modifier.width(spacing.xs))
+                val viewToggleDesc = when (uiState.viewMode) {
+                    InboxViewMode.HERO -> "Hero view (tap for compact)"
+                    InboxViewMode.COMPACT -> "Compact view (tap for editorial)"
+                    InboxViewMode.EDITORIAL -> "Editorial view (tap for hero)"
+                }
                 LaterboxIconButton(
-                    iconRes = LaterboxIcons.Search,
-                    contentDescription = "Search",
+                    iconRes = if (uiState.viewMode == InboxViewMode.COMPACT) LaterboxIcons.ViewCard else LaterboxIcons.ViewList,
+                    contentDescription = viewToggleDesc,
+                    selected = uiState.viewMode != InboxViewMode.HERO,
                     onClick = {
-                        scrollJob?.cancel()
-                        scrollJob = coroutineScope.launch {
-                            headerOffsetPx = 0f
-                            listState.animateScrollToItem(0)
-                        }
-                    }
+                        pendingViewModeAnchor =
+                            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                        onToggleViewMode()
+                    },
+                    modifier = Modifier.testTag("inbox_view_mode_toggle")
                 )
             }
         }

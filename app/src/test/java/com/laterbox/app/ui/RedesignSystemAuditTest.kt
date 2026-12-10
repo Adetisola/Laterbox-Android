@@ -229,13 +229,13 @@ class RedesignSystemAuditTest {
         }
 
         assertTrue(observedReducedMotion)
-        composeTestRule.onNodeWithTag("home_quick_save_button")
+        composeTestRule.onNodeWithTag("home_quick_save_bar")
             .assertIsDisplayed()
-            .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
         composeTestRule.runOnIdle { activeTab = DockedNavDestination.INBOX }
-        composeTestRule.onNodeWithTag("inbox_scope_segmented_control").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_quick_filters_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_view_mode_toggle").assertIsDisplayed()
         composeTestRule.onNodeWithText("Unread (2)").assertIsDisplayed()
 
         composeTestRule.runOnIdle { activeTab = DockedNavDestination.PROFILE }

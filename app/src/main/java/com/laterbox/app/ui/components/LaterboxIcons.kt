@@ -39,6 +39,7 @@ object LaterboxIcons {
     @DrawableRes val Sun = R.drawable.ic_huge_sun
     @DrawableRes val User = R.drawable.ic_huge_user
     @DrawableRes val Globe = R.drawable.ic_platform_web
+    @DrawableRes val Link = R.drawable.ic_huge_link
     @DrawableRes val Download = R.drawable.ic_huge_download
     @DrawableRes val Menu = R.drawable.ic_huge_menu
     @DrawableRes val Chat = R.drawable.ic_huge_chat

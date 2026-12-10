@@ -20,6 +20,14 @@ data class HomeReminderItem(
     val mediaTitleId: String? = null
 )
 
+enum class HomeQuickSaveStatus {
+    IDLE,
+    SAVING,
+    SAVED,
+    DUPLICATE,
+    ERROR
+}
+
 @Immutable
 data class HomeUiState(
     val isLoading: Boolean = true,
@@ -40,7 +48,10 @@ data class HomeUiState(
     val shouldShowWelcomeSheet: Boolean = false,
     val hasCompletedOnboarding: Boolean = true,
     val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
-    val offlineMatches: List<OfflineMediaMatch> = emptyList()
+    val offlineMatches: List<OfflineMediaMatch> = emptyList(),
+    val quickSaveUrl: String = "",
+    val quickSaveStatus: HomeQuickSaveStatus = HomeQuickSaveStatus.IDLE,
+    val quickSaveMessage: String? = null
 ) {
     fun reactionFor(entry: WatchHistoryItem): com.laterbox.app.data.local.entity.TitleReaction? =
         titleReactions[entry.stableMediaKey] ?: titleReactions[entry.compositeId]

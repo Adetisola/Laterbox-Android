@@ -58,11 +58,10 @@ class InboxUnifiedScopeAndOnboardingTest {
         }
 
         composeTestRule.onNodeWithTag("inbox_brand_lockup", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("inbox_scope_segmented_control").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_scope_segmented_control").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("inbox_quick_filters_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_header_archive_button").assertIsDisplayed()
         composeTestRule.onNodeWithText("Nothing archived yet").assertIsDisplayed()
-
-        composeTestRule.onNodeWithText("Unread (3)").performClick()
-        assertEquals(InboxTabScope.UNREAD, selectedScope)
 
         composeTestRule.onNodeWithText("Show Inbox").performClick()
         assertEquals(InboxTabScope.ALL, selectedScope)

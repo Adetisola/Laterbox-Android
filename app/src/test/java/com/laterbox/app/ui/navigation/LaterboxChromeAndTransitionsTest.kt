@@ -216,7 +216,8 @@ class LaterboxChromeAndTransitionsTest {
             }
         }
         composeTestRule.onNodeWithTag("inbox_brand_lockup", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("inbox_scope_segmented_control").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_quick_filters_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("inbox_scope_segmented_control").assertDoesNotExist()
     }
 
     @Test
