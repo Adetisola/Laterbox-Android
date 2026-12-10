@@ -67,6 +67,21 @@ data class RecentActionReceipt(
     val detail: String = ""
 )
 
+data class AssistantResponseSource(
+    val kind: String, // "title" or "link"
+    val title: String,
+    val providerId: String? = null,
+    val titleId: String? = null,
+    val year: String? = null,
+    val mediaKind: String? = null,
+    val posterUrl: String? = null,
+    val url: String? = null,
+    val domain: String? = null
+) {
+    val stableKey: String
+        get() = if (kind == "title") "title:${providerId.orEmpty()}:${titleId.orEmpty()}" else "link:${url.orEmpty()}"
+}
+
 sealed interface BackendAiStreamEvent {
     data class Started(
         val manifestRevision: String,
@@ -91,7 +106,8 @@ sealed interface BackendAiStreamEvent {
         val displayText: String,
         val actions: List<ChatAction>,
         val webGrounded: Boolean,
-        val groundingSources: List<AiGroundingSource>
+        val groundingSources: List<AiGroundingSource>,
+        val responseSources: List<AssistantResponseSource> = emptyList()
     ) : BackendAiStreamEvent
 
     data class Error(
@@ -326,12 +342,67 @@ class LaterboxBackendAiClient(
                                         }
                                     }
                                 }
+                                val structuredSourcesArr = obj.optJSONArray("sources")
+                                val parsedResponseSources = buildList {
+                                    if (structuredSourcesArr != null) {
+                                        for (i in 0 until structuredSourcesArr.length()) {
+                                            val sObj = structuredSourcesArr.optJSONObject(i) ?: continue
+                                            val kind = sObj.optString("kind", "").trim().lowercase()
+                                            val sTitle = sObj.optString("title", "").trim()
+                                            if (kind == "title") {
+                                                val pId = sObj.optString("providerId", "").trim()
+                                                val tId = sObj.optString("titleId", "").trim()
+                                                if (pId.isNotEmpty() && tId.isNotEmpty() && sTitle.isNotEmpty()) {
+                                                    add(
+                                                        AssistantResponseSource(
+                                                            kind = "title",
+                                                            title = sTitle,
+                                                            providerId = pId,
+                                                            titleId = tId,
+                                                            year = sObj.optString("year", "").trim().takeIf { it.isNotEmpty() },
+                                                            mediaKind = sObj.optString("mediaKind", "").trim().takeIf { it.isNotEmpty() },
+                                                            posterUrl = sObj.optString("posterUrl", "").trim().takeIf {
+                                                                it.startsWith("http://", true) || it.startsWith("https://", true)
+                                                            }
+                                                        )
+                                                    )
+                                                }
+                                            } else if (kind == "link") {
+                                                val sUrl = sObj.optString("url", "").trim()
+                                                if (sUrl.startsWith("https://", true) || sUrl.startsWith("http://", true)) {
+                                                    val domain = runCatching { java.net.URI(sUrl).host?.removePrefix("www.") }.getOrNull()
+                                                    add(
+                                                        AssistantResponseSource(
+                                                            kind = "link",
+                                                            title = sTitle.ifBlank { domain ?: sUrl },
+                                                            url = sUrl,
+                                                            domain = domain
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        sources.forEach { gs ->
+                                            val domain = runCatching { java.net.URI(gs.url).host?.removePrefix("www.") }.getOrNull()
+                                            add(
+                                                AssistantResponseSource(
+                                                    kind = "link",
+                                                    title = gs.title.ifBlank { domain ?: gs.url },
+                                                    url = gs.url,
+                                                    domain = domain
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
                                 BackendAiStreamEvent.Completed(
                                     fullText = fullText,
                                     displayText = displayText,
                                     actions = actions,
                                     webGrounded = webGrounded,
-                                    groundingSources = sources
+                                    groundingSources = sources,
+                                    responseSources = parsedResponseSources
                                 )
                             }
                             "response_error" -> BackendAiStreamEvent.Error(

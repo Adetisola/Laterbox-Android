@@ -720,3 +720,125 @@ private fun PickerSearchBox(
         }
     }
 }
+
+/**
+ * Compact, provenance-verified Sources strip rendered on Assistant responses ONLY when
+ * genuine consulted titles or links exist.
+ * - Title sources show a compact 1:1 poster thumbnail (32dp) + title + optional year -> opens title detail.
+ * - Link sources show a compact 1:1 link icon (32dp) + title + domain -> opens link.
+ */
+@Composable
+fun AssistantResponseSourcesSection(
+    messageId: String,
+    sources: List<com.laterbox.app.ai.AssistantResponseSource>,
+    onOpenTitle: (providerId: String, titleId: String, title: String) -> Unit,
+    onOpenLink: (url: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (sources.isEmpty()) return
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val context = LocalContext.current
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .testTag("chat_sources_section_$messageId"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "Sources",
+            style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+            color = colors.textTertiary
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            sources.distinctBy { it.stableKey }.forEach { src ->
+                val isTitle = src.kind == "title" && !src.providerId.isNullOrBlank() && !src.titleId.isNullOrBlank()
+                Surface(
+                    onClick = {
+                        if (isTitle) {
+                            onOpenTitle(src.providerId!!, src.titleId!!, src.title)
+                        } else if (!src.url.isNullOrBlank()) {
+                            onOpenLink(src.url)
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.surfaceSecondary,
+                    border = BorderStroke(0.5.dp, colors.borderSubtle),
+                    modifier = Modifier.testTag("chat_source_card_${src.stableKey}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isTitle && !src.posterUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = remember(src.posterUrl, context) {
+                                    ImageRequest.Builder(context)
+                                        .data(src.posterUrl)
+                                        .size(96, 96)
+                                        .crossfade(false)
+                                        .build()
+                                },
+                                contentDescription = src.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.surfacePrimary)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.accentContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(if (isTitle) LaterboxIcons.Movies else LaterboxIcons.Link),
+                                    contentDescription = null,
+                                    tint = colors.accentPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.width(126.dp)) {
+                            Text(
+                                text = src.title,
+                                style = typography.uiMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sub = if (isTitle) {
+                                listOfNotNull(
+                                    src.mediaKind?.let { MediaKind.fromWire(it).label },
+                                    src.year
+                                ).joinToString(" · ")
+                            } else {
+                                src.domain.orEmpty()
+                            }
+                            if (sub.isNotBlank()) {
+                                Text(
+                                    text = sub,
+                                    style = typography.metaText.copy(fontSize = 10.sp),
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

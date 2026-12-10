@@ -342,7 +342,8 @@ fun ChatScreen(
                                 onMessageCopied = onMessageCopied,
                                 isTtsLoading = ttsLoadingMessageId == message.id,
                                 isTtsPlaying = ttsPlayingMessageId == message.id,
-                                onReadAloudClick = onReadAloudClick
+                                onReadAloudClick = onReadAloudClick,
+                                sources = uiState.messageSourcesById[message.id].orEmpty()
                             )
                         }
                     }
@@ -1191,7 +1192,8 @@ private fun ChatMessageBubble(
     onMessageCopied: (() -> Unit)? = null,
     isTtsLoading: Boolean = false,
     isTtsPlaying: Boolean = false,
-    onReadAloudClick: ((messageId: String, content: String) -> Unit)? = null
+    onReadAloudClick: ((messageId: String, content: String) -> Unit)? = null,
+    sources: List<com.laterbox.app.ai.AssistantResponseSource> = emptyList()
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -1259,6 +1261,23 @@ private fun ChatMessageBubble(
                             isStreaming = isStreamingThis,
                             selectable = !isStreamingThis,
                             onLinkClick = onMarkdownLinkClick
+                        )
+                    }
+
+                    if (!isUser && !isStreamingThis && sources.isNotEmpty()) {
+                        AssistantResponseSourcesSection(
+                            messageId = message.id,
+                            sources = sources,
+                            onOpenTitle = { providerId, titleId, title ->
+                                onActionClick(
+                                    ChatAction.OpenMovieDetail(
+                                        providerId = providerId,
+                                        titleId = titleId,
+                                        title = title
+                                    )
+                                )
+                            },
+                            onOpenLink = { url -> onMarkdownLinkClick?.invoke(url) }
                         )
                     }
 

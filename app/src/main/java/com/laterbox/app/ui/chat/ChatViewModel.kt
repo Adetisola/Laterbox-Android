@@ -148,7 +148,8 @@ data class ChatUiState(
     val inlineLinkMentions: List<InlineLinkMention> = emptyList(),
     val mentionSuggestions: List<MentionSuggestion> = emptyList(),
     val pickerLinks: List<com.laterbox.app.domain.model.SavedLink> = emptyList(),
-    val pickerMedia: List<AttachedTitleReference> = emptyList()
+    val pickerMedia: List<AttachedTitleReference> = emptyList(),
+    val messageSourcesById: Map<String, List<com.laterbox.app.ai.AssistantResponseSource>> = emptyMap()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -304,6 +305,7 @@ class ChatViewModel(
     private val _dismissedMentionQuery = MutableStateFlow<String?>(null)
     private val _conversationSearchQuery = MutableStateFlow("")
     private val _newChatRotationSeed = MutableStateFlow(0)
+    private val _messageSourcesById = MutableStateFlow<Map<String, List<com.laterbox.app.ai.AssistantResponseSource>>>(emptyMap())
 
     private val personalLibraryMediaFlow: Flow<List<AttachedTitleReference>> = combine(
         moviesRepository?.observeWatchlist() ?: flowOf(emptyList()),
@@ -391,7 +393,8 @@ class ChatViewModel(
         auxiliaryTuple,
         ttsTuple,
         historySearchTuple,
-        composerLibraryTuple
+        composerLibraryTuple,
+        _messageSourcesById
     ) { args ->
         @Suppress("UNCHECKED_CAST")
         val activeId = args[0] as String?
@@ -408,6 +411,8 @@ class ChatViewModel(
         @Suppress("UNCHECKED_CAST")
         val historyTuple = args[8] as Triple<String, List<ChatConversationEntity>, Int>
         val compLib = args[9] as ComposerLibraryState
+        @Suppress("UNCHECKED_CAST")
+        val msgSources = args[10] as Map<String, List<com.laterbox.app.ai.AssistantResponseSource>>
         val effectiveHistoryResults = if (historyTuple.first.isBlank()) recent else historyTuple.second
 
         val activeAt = extractActiveAtMentionQuery(stream.composer)
@@ -447,7 +452,8 @@ class ChatViewModel(
             inlineLinkMentions = compLib.inlineLinkMentions,
             mentionSuggestions = mentionResults,
             pickerLinks = compLib.pickerLinks,
-            pickerMedia = compLib.pickerMedia
+            pickerMedia = compLib.pickerMedia,
+            messageSourcesById = msgSources
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1572,6 +1578,9 @@ class ChatViewModel(
                             }
                             is com.laterbox.app.ai.BackendAiStreamEvent.Completed -> {
                                 receivedTerminal = true
+                                if (event.responseSources.isNotEmpty()) {
+                                    _messageSourcesById.value = _messageSourcesById.value + (placeholder.id to event.responseSources)
+                                }
                                 val finalDisplay = event.displayText.ifBlank {
                                     AssistantActionHandler.parseModelResponse(event.fullText).displayText
                                 }
