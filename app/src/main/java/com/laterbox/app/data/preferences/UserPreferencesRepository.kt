@@ -212,7 +212,11 @@ data class UserPreferences(
     val alarmsMigratedV2: Boolean = false,
     val tier3BudgetDayEpoch: Long = 0L,
     val tier3DailyCount: Int = 0,
+    val tier3InboxDailyCount: Int = 0,
+    val tier3MoviesDailyCount: Int = 0,
     val lastTier3NotificationAt: Long = 0L,
+    val lastInboxTier3NotificationAt: Long = 0L,
+    val lastMoviesTier3NotificationAt: Long = 0L,
     val tier3CategoryBackoffUntil: Set<String> = emptySet(),
     val tier3SwipeStreak: Set<String> = emptySet(),
     val tier3HourlyPostedCounts: List<Int> = List(24) { 0 },
@@ -448,7 +452,11 @@ class UserPreferencesRepository(
         val ALARMS_MIGRATED_V2 = booleanPreferencesKey("alarms_migrated_v2")
         val TIER3_BUDGET_DAY_EPOCH = longPreferencesKey("tier3_budget_day_epoch")
         val TIER3_DAILY_COUNT = intPreferencesKey("tier3_daily_count")
+        val TIER3_INBOX_DAILY_COUNT = intPreferencesKey("tier3_inbox_daily_count")
+        val TIER3_MOVIES_DAILY_COUNT = intPreferencesKey("tier3_movies_daily_count")
         val LAST_TIER3_NOTIFICATION_AT = longPreferencesKey("last_tier3_notif_at")
+        val LAST_INBOX_TIER3_NOTIFICATION_AT = longPreferencesKey("last_inbox_tier3_notif_at")
+        val LAST_MOVIES_TIER3_NOTIFICATION_AT = longPreferencesKey("last_movies_tier3_notif_at")
         val TIER3_CATEGORY_BACKOFF_UNTIL = stringSetPreferencesKey("tier3_cat_backoff_until")
         val TIER3_SWIPE_STREAK = stringSetPreferencesKey("tier3_swipe_streak")
         val TIER3_HOURLY_POSTED_COUNTS = stringPreferencesKey("tier3_hourly_posted_counts")
@@ -750,7 +758,11 @@ class UserPreferencesRepository(
             alarmsMigratedV2 = preferences[PreferencesKeys.ALARMS_MIGRATED_V2] ?: false,
             tier3BudgetDayEpoch = preferences[PreferencesKeys.TIER3_BUDGET_DAY_EPOCH] ?: 0L,
             tier3DailyCount = (preferences[PreferencesKeys.TIER3_DAILY_COUNT] ?: 0).coerceAtLeast(0),
+            tier3InboxDailyCount = (preferences[PreferencesKeys.TIER3_INBOX_DAILY_COUNT] ?: 0).coerceAtLeast(0),
+            tier3MoviesDailyCount = (preferences[PreferencesKeys.TIER3_MOVIES_DAILY_COUNT] ?: 0).coerceAtLeast(0),
             lastTier3NotificationAt = preferences[PreferencesKeys.LAST_TIER3_NOTIFICATION_AT] ?: 0L,
+            lastInboxTier3NotificationAt = preferences[PreferencesKeys.LAST_INBOX_TIER3_NOTIFICATION_AT] ?: 0L,
+            lastMoviesTier3NotificationAt = preferences[PreferencesKeys.LAST_MOVIES_TIER3_NOTIFICATION_AT] ?: 0L,
             tier3CategoryBackoffUntil = preferences[PreferencesKeys.TIER3_CATEGORY_BACKOFF_UNTIL] ?: emptySet(),
             tier3SwipeStreak = preferences[PreferencesKeys.TIER3_SWIPE_STREAK] ?: emptySet(),
             tier3HourlyPostedCounts = parseHourlyCounts(preferences[PreferencesKeys.TIER3_HOURLY_POSTED_COUNTS]),
@@ -1518,10 +1530,24 @@ class UserPreferencesRepository(
                 preferences[PreferencesKeys.TIER3_RECENT_POST_TOKENS] = appendTokenList(recent, cleanToken)
             }
             val currentDay = preferences[PreferencesKeys.TIER3_BUDGET_DAY_EPOCH] ?: 0L
+            val isSameDay = currentDay == dayEpoch
             val currentCount = (preferences[PreferencesKeys.TIER3_DAILY_COUNT] ?: 0).coerceAtLeast(0)
+            val currentInboxCount = if (isSameDay) (preferences[PreferencesKeys.TIER3_INBOX_DAILY_COUNT] ?: 0).coerceAtLeast(0) else 0
+            val currentMoviesCount = if (isSameDay) (preferences[PreferencesKeys.TIER3_MOVIES_DAILY_COUNT] ?: 0).coerceAtLeast(0) else 0
             preferences[PreferencesKeys.TIER3_BUDGET_DAY_EPOCH] = dayEpoch
-            preferences[PreferencesKeys.TIER3_DAILY_COUNT] = if (currentDay == dayEpoch) currentCount + 1 else 1
+            preferences[PreferencesKeys.TIER3_DAILY_COUNT] = if (isSameDay) currentCount + 1 else 1
             preferences[PreferencesKeys.LAST_TIER3_NOTIFICATION_AT] = timestampMs
+
+            val isMoviesCat = categoryName?.startsWith("MOVIES_") == true
+            if (isMoviesCat) {
+                preferences[PreferencesKeys.TIER3_MOVIES_DAILY_COUNT] = currentMoviesCount + 1
+                preferences[PreferencesKeys.TIER3_INBOX_DAILY_COUNT] = currentInboxCount
+                preferences[PreferencesKeys.LAST_MOVIES_TIER3_NOTIFICATION_AT] = timestampMs
+            } else {
+                preferences[PreferencesKeys.TIER3_INBOX_DAILY_COUNT] = currentInboxCount + 1
+                preferences[PreferencesKeys.TIER3_MOVIES_DAILY_COUNT] = currentMoviesCount
+                preferences[PreferencesKeys.LAST_INBOX_TIER3_NOTIFICATION_AT] = timestampMs
+            }
 
             if (localHour != null && localHour in 0..23) {
                 val hourly = parseHourlyCounts(preferences[PreferencesKeys.TIER3_HOURLY_POSTED_COUNTS]).toMutableList()
@@ -1667,7 +1693,11 @@ class UserPreferencesRepository(
         dataStore.edit { preferences ->
             preferences.remove(PreferencesKeys.TIER3_BUDGET_DAY_EPOCH)
             preferences.remove(PreferencesKeys.TIER3_DAILY_COUNT)
+            preferences.remove(PreferencesKeys.TIER3_INBOX_DAILY_COUNT)
+            preferences.remove(PreferencesKeys.TIER3_MOVIES_DAILY_COUNT)
             preferences.remove(PreferencesKeys.LAST_TIER3_NOTIFICATION_AT)
+            preferences.remove(PreferencesKeys.LAST_INBOX_TIER3_NOTIFICATION_AT)
+            preferences.remove(PreferencesKeys.LAST_MOVIES_TIER3_NOTIFICATION_AT)
             preferences.remove(PreferencesKeys.TIER3_CATEGORY_BACKOFF_UNTIL)
             preferences.remove(PreferencesKeys.TIER3_SWIPE_STREAK)
             preferences.remove(PreferencesKeys.TIER3_HOURLY_POSTED_COUNTS)

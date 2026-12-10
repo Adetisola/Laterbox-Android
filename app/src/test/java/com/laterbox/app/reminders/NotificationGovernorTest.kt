@@ -576,11 +576,11 @@ class NotificationGovernorTest {
             quietHoursEnabled = false
         )
         assertEquals(
-            GovernorDecision.Suppress("global_paused"),
+            GovernorDecision.Suppress("admin_disabled"),
             pausedGov.evaluate(NotificationCategory.CONTEXTUAL_SUMMARY, prefs, nowMs = nowMs, currentHour = 14)
         )
         assertEquals(
-            GovernorDecision.Suppress("global_paused"),
+            GovernorDecision.Suppress("admin_disabled"),
             pausedGov.evaluate(NotificationCategory.MOVIES_CONTINUE_WATCHING, prefs, nowMs = nowMs, currentHour = 14)
         )
         assertEquals(
@@ -608,15 +608,15 @@ class NotificationGovernorTest {
             quietHoursEnabled = false
         )
         assertEquals(
-            GovernorDecision.Suppress("domain_disabled"),
+            GovernorDecision.Suppress("admin_disabled"),
             domainDisabledGov.evaluate(NotificationCategory.MOVIES_CONTINUE_WATCHING, prefs, nowMs = nowMs, currentHour = 14)
         )
         assertEquals(
-            GovernorDecision.Suppress("domain_disabled"),
+            GovernorDecision.Suppress("admin_disabled"),
             domainDisabledGov.evaluate(NotificationCategory.MOVIES_NEW_SEASON, prefs, nowMs = nowMs, currentHour = 14)
         )
         assertEquals(
-            GovernorDecision.Suppress("domain_disabled"),
+            GovernorDecision.Suppress("admin_disabled"),
             domainDisabledGov.evaluate(NotificationCategory.MOVIES_WATCHLIST, prefs, nowMs = nowMs, currentHour = 14)
         )
         assertEquals(
@@ -745,7 +745,7 @@ class NotificationGovernorTest {
 
         // At +7h (beyond base 6h, below 12h fatigued spacing), CONTEXTUAL_SUMMARY is still suppressed
         assertEquals(
-            GovernorDecision.Suppress("spacing_cooldown"),
+            GovernorDecision.Suppress("category_spacing_cooldown"),
             fatiguedGov.evaluate(
                 category = NotificationCategory.CONTEXTUAL_SUMMARY,
                 prefs = prefs,
@@ -841,7 +841,9 @@ class NotificationGovernorTest {
             smartNotificationsMoviesTv = true,
             quietHoursEnabled = false,
             tier3DailyCount = 0,
+            tier3MoviesDailyCount = 0,
             lastTier3NotificationAt = 0L,
+            lastMoviesTier3NotificationAt = 0L,
             lastMoviesNotificationAt = 0L
         )
         val profile = prefs.toHourlyEngagementProfile()

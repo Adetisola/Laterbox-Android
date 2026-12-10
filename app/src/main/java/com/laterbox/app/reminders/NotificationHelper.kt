@@ -265,11 +265,30 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 5. Image & Branding: fetch OG preview image, or recognized platform brand bitmap, or site logo
-        val previewBitmap: Bitmap? = fetchPreviewImage(context, effectiveLink.previewImageUrl)
+        // Action: "Remind me later" (+3h snooze) for Smart Digest; "Dismiss" for manual reminders
+        val snoozeIntent = Intent(context, ReminderReceiver::class.java).apply {
+            action = ReminderReceiver.ACTION_SNOOZE_LINK_REMINDER
+            putExtra(ReminderReceiver.EXTRA_LINK_ID, effectiveLink.id)
+            putExtra(ReminderReceiver.EXTRA_TITLE, effectiveLink.title)
+            putExtra(ReminderReceiver.EXTRA_URL, effectiveLink.originalUrl)
+            putExtra(ReminderReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(ReminderReceiver.EXTRA_NOTIFICATION_CATEGORY, openCategory.name)
+        }
+        val snoozePendingIntent = PendingIntent.getBroadcast(
+            context,
+            NotificationIds.linkActionRemindLaterRequestCode(effectiveLink.id),
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // 5. Image & Branding: fetch OG preview image (must meet rich-preview size so favicons
+        // are NEVER stretched into BigPictureStyle), or recognized platform brand bitmap, or site logo
+        val rawPreviewBitmap: Bitmap? = fetchPreviewImage(context, effectiveLink.previewImageUrl)
+        val richPreviewBitmap: Bitmap? = rawPreviewBitmap?.takeIf { isRichPreviewBitmap(it) }
+        val smallPreviewAsIcon: Bitmap? = if (richPreviewBitmap == null) rawPreviewBitmap else null
         val brand = com.laterbox.app.domain.util.PlatformBrandResolver.resolve(effectiveLink.domain)
-        val fallbackLogoBitmap: Bitmap? = if (previewBitmap == null) {
-            if (brand != null) {
+        val fallbackLogoBitmap: Bitmap? = if (richPreviewBitmap == null) {
+            smallPreviewAsIcon ?: if (brand != null) {
                 renderVectorToBitmap(context, brand.iconRes)
             } else {
                 fetchSiteLogo(context, effectiveLink)
@@ -291,11 +310,20 @@ object NotificationHelper {
                 "Open Link",
                 openBrowserPendingIntent
             )
-            .addAction(
+
+        if (isManual) {
+            builder.addAction(
                 R.drawable.ic_huge_close,
                 "Dismiss",
                 dismissPendingIntent
             )
+        } else {
+            builder.addAction(
+                R.drawable.ic_stat_laterbox,
+                "Remind me later",
+                snoozePendingIntent
+            )
+        }
 
         if (!isManual) {
             builder.setDeleteIntent(
@@ -307,11 +335,11 @@ object NotificationHelper {
             )
         }
 
-        if (previewBitmap != null) {
-            builder.setLargeIcon(previewBitmap)
+        if (richPreviewBitmap != null) {
+            builder.setLargeIcon(richPreviewBitmap)
             builder.setStyle(
                 NotificationCompat.BigPictureStyle()
-                    .bigPicture(previewBitmap)
+                    .bigPicture(richPreviewBitmap)
                     .setBigContentTitle(title)
                     .setSummaryText(body)
             )
@@ -342,16 +370,45 @@ object NotificationHelper {
         )
     }
 
-    private fun hasNotificationPermission(context: Context): Boolean {
+    /**
+     * Checks OS notification permission, app-level notification toggle, and channel importance,
+     * returning a granular suppression reason (`os_permission_denied` or `channel_disabled`),
+     * or `null` when delivery is permitted.
+     */
+    fun checkDeliveryBlockReason(context: Context, channelId: String = CHANNEL_ID_REMINDERS): String? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return false
+            if (!granted) return "os_permission_denied"
         }
-        return androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (!androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            return "os_permission_denied"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            createNotificationChannels(context)
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val channel = nm?.getNotificationChannel(channelId)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+                return "channel_disabled"
+            }
+        }
+        return null
     }
+
+    /**
+     * Returns true only for bitmaps large enough to render crisply in BigPictureStyle
+     * without stretching small favicons (e.g., 32x32, 64x64, 128x128).
+     */
+    internal fun isRichPreviewBitmap(bitmap: Bitmap): Boolean =
+        bitmap.width >= MIN_BIG_PICTURE_WIDTH_PX && bitmap.height >= MIN_BIG_PICTURE_HEIGHT_PX
+
+    private const val MIN_BIG_PICTURE_WIDTH_PX = 200
+    private const val MIN_BIG_PICTURE_HEIGHT_PX = 120
+
+    private fun hasNotificationPermission(context: Context): Boolean =
+        checkDeliveryBlockReason(context, CHANNEL_ID_REMINDERS) == null
 
     suspend fun showExtractionFailedNotification(
         context: Context,
@@ -790,7 +847,8 @@ object NotificationHelper {
             notificationId = notificationId,
             mode = NotificationOpenActivity.MODE_OPEN_DESTINATION,
             destination = destinationRoute,
-            category = category
+            category = category,
+            actionType = "body_tap"
         )
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -800,6 +858,7 @@ object NotificationHelper {
         )
 
         val posterBitmap = fetchPreviewImage(context, posterUrl)
+        val richPosterBitmap = posterBitmap?.takeIf { isRichPreviewBitmap(it) }
         val builder = NotificationCompat.Builder(context, CHANNEL_ID_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_laterbox)
             .setContentTitle(title)
@@ -810,15 +869,130 @@ object NotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
 
-        if (posterBitmap != null) {
-            builder.setLargeIcon(posterBitmap)
+        // Contextual quick actions per Movies & TV notification category
+        when (category) {
+            NotificationCategory.MOVIES_CONTINUE_WATCHING,
+            NotificationCategory.MOVIES_NEW_SEASON -> {
+                val playIntent = NotificationOpenActivity.createIntent(
+                    context = context,
+                    linkId = -1L,
+                    url = deepLinkUrl,
+                    notificationRecordId = recordId,
+                    notificationId = notificationId,
+                    mode = NotificationOpenActivity.MODE_OPEN_DESTINATION,
+                    destination = destinationRoute,
+                    category = category,
+                    actionType = "play"
+                )
+                val playPi = PendingIntent.getActivity(
+                    context,
+                    NotificationIds.moviesActionPrimaryRequestCode(notificationId),
+                    playIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val remindLaterIntent = Intent(context, ReminderReceiver::class.java).apply {
+                    action = ReminderReceiver.ACTION_MOVIES_REMIND_LATER
+                    putExtra(ReminderReceiver.EXTRA_PROVIDER_ID, providerId)
+                    putExtra(ReminderReceiver.EXTRA_TITLE_ID, titleId)
+                    putExtra(ReminderReceiver.EXTRA_TITLE, title)
+                    putExtra(ReminderReceiver.EXTRA_POSTER_URL, posterUrl)
+                    putExtra(ReminderReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                    putExtra(ReminderReceiver.EXTRA_NOTIFICATION_CATEGORY, category.name)
+                }
+                val remindLaterPi = PendingIntent.getBroadcast(
+                    context,
+                    NotificationIds.moviesActionRemindLaterRequestCode(notificationId),
+                    remindLaterIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(R.drawable.ic_huge_arrow_up_right, "Play", playPi)
+                builder.addAction(R.drawable.ic_stat_laterbox, "Remind me later", remindLaterPi)
+            }
+            NotificationCategory.MOVIES_WATCHLIST -> {
+                val watchNowIntent = NotificationOpenActivity.createIntent(
+                    context = context,
+                    linkId = -1L,
+                    url = deepLinkUrl,
+                    notificationRecordId = recordId,
+                    notificationId = notificationId,
+                    mode = NotificationOpenActivity.MODE_OPEN_DESTINATION,
+                    destination = destinationRoute,
+                    category = category,
+                    actionType = "open_title"
+                )
+                val watchNowPi = PendingIntent.getActivity(
+                    context,
+                    NotificationIds.moviesActionPrimaryRequestCode(notificationId),
+                    watchNowIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val remindLaterIntent = Intent(context, ReminderReceiver::class.java).apply {
+                    action = ReminderReceiver.ACTION_MOVIES_REMIND_LATER
+                    putExtra(ReminderReceiver.EXTRA_PROVIDER_ID, providerId)
+                    putExtra(ReminderReceiver.EXTRA_TITLE_ID, titleId)
+                    putExtra(ReminderReceiver.EXTRA_TITLE, title)
+                    putExtra(ReminderReceiver.EXTRA_POSTER_URL, posterUrl)
+                    putExtra(ReminderReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                    putExtra(ReminderReceiver.EXTRA_NOTIFICATION_CATEGORY, category.name)
+                }
+                val remindLaterPi = PendingIntent.getBroadcast(
+                    context,
+                    NotificationIds.moviesActionRemindLaterRequestCode(notificationId),
+                    remindLaterIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(R.drawable.ic_huge_arrow_up_right, "Watch now", watchNowPi)
+                builder.addAction(R.drawable.ic_stat_laterbox, "Remind me later", remindLaterPi)
+            }
+            NotificationCategory.MOVIES_DISCOVERY -> {
+                val addWatchlistIntent = Intent(context, ReminderReceiver::class.java).apply {
+                    action = ReminderReceiver.ACTION_MOVIES_ADD_WATCHLIST
+                    putExtra(ReminderReceiver.EXTRA_PROVIDER_ID, providerId)
+                    putExtra(ReminderReceiver.EXTRA_TITLE_ID, titleId)
+                    putExtra(ReminderReceiver.EXTRA_TITLE, title)
+                    putExtra(ReminderReceiver.EXTRA_POSTER_URL, posterUrl)
+                    putExtra(ReminderReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                    putExtra(ReminderReceiver.EXTRA_NOTIFICATION_CATEGORY, category.name)
+                }
+                val addWatchlistPi = PendingIntent.getBroadcast(
+                    context,
+                    NotificationIds.moviesActionWatchlistRequestCode(notificationId),
+                    addWatchlistIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notInterestedIntent = Intent(context, ReminderReceiver::class.java).apply {
+                    action = ReminderReceiver.ACTION_MOVIES_NOT_INTERESTED
+                    putExtra(ReminderReceiver.EXTRA_PROVIDER_ID, providerId)
+                    putExtra(ReminderReceiver.EXTRA_TITLE_ID, titleId)
+                    putExtra(ReminderReceiver.EXTRA_TITLE, title)
+                    putExtra(ReminderReceiver.EXTRA_POSTER_URL, posterUrl)
+                    putExtra(ReminderReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+                    putExtra(ReminderReceiver.EXTRA_NOTIFICATION_CATEGORY, category.name)
+                }
+                val notInterestedPi = PendingIntent.getBroadcast(
+                    context,
+                    NotificationIds.moviesActionNotInterestedRequestCode(notificationId),
+                    notInterestedIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(R.drawable.ic_stat_laterbox, "Add to Watchlist", addWatchlistPi)
+                builder.addAction(R.drawable.ic_huge_close, "Not interested", notInterestedPi)
+            }
+            else -> Unit
+        }
+
+        if (richPosterBitmap != null) {
+            builder.setLargeIcon(richPosterBitmap)
             builder.setStyle(
                 NotificationCompat.BigPictureStyle()
-                    .bigPicture(posterBitmap)
+                    .bigPicture(richPosterBitmap)
                     .setBigContentTitle(title)
                     .setSummaryText(body)
             )
         } else {
+            if (posterBitmap != null) {
+                builder.setLargeIcon(posterBitmap)
+            }
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
 
@@ -868,6 +1042,8 @@ object NotificationHelper {
                     .data(url)
                     .allowHardware(false)
                     .size(1024, 512)
+                    .scale(coil.size.Scale.FIT)
+                    .precision(coil.size.Precision.INEXACT)
                     .build()
                 val result = Coil.imageLoader(context).execute(request)
                 if (result is SuccessResult) {

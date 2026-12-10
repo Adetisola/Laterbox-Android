@@ -279,7 +279,21 @@ class ContextualNotificationEngine(
     ): Boolean {
         if (postedTier3InCurrentWakeup || !isTier3RemoteGovernorEnabled()) return false
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
-        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
+        val deliveryBlock = NotificationHelper.checkDeliveryBlockReason(
+            appContext,
+            NotificationHelper.CHANNEL_ID_TIPS_SUMMARIES
+        )
+        if (deliveryBlock != null) {
+            telemetryClient?.recordAsync(
+                category = NotificationCategory.CONTEXTUAL_SUMMARY,
+                outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                suppressionReason = deliveryBlock,
+                localHour = currentHour,
+                explanation = deliveryBlock,
+                timestampMs = nowMs
+            )
+            return false
+        }
 
         val policy = currentPolicy()
         val engagementProfile = prefs.toHourlyEngagementProfile()
@@ -452,7 +466,21 @@ class ContextualNotificationEngine(
     ): Boolean {
         if (postedTier3InCurrentWakeup || !isTier3RemoteGovernorEnabled()) return false
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
-        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
+        val deliveryBlock = NotificationHelper.checkDeliveryBlockReason(
+            appContext,
+            NotificationHelper.CHANNEL_ID_REMINDERS
+        )
+        if (deliveryBlock != null) {
+            telemetryClient?.recordAsync(
+                category = NotificationCategory.MOVIES_CONTINUE_WATCHING,
+                outcome = NotificationTelemetryOutcome.SUPPRESSED,
+                suppressionReason = deliveryBlock,
+                localHour = currentHour,
+                explanation = deliveryBlock,
+                timestampMs = nowMs
+            )
+            return false
+        }
 
         val policy = currentPolicy()
         val engagementProfile = prefs.toHourlyEngagementProfile()

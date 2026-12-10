@@ -142,14 +142,14 @@ class NotificationGovernor(
 
         // Tier 3 (SUGGESTION)
         if (policy.globalPaused) {
-            return GovernorDecision.Suppress("global_paused")
+            return GovernorDecision.Suppress("admin_disabled")
         }
         val isMoviesCategory = category == NotificationCategory.MOVIES_CONTINUE_WATCHING ||
             category == NotificationCategory.MOVIES_NEW_SEASON ||
             category == NotificationCategory.MOVIES_WATCHLIST ||
             category == NotificationCategory.MOVIES_DISCOVERY
         if (isMoviesCategory && !policy.moviesTvEnabled) {
-            return GovernorDecision.Suppress("domain_disabled")
+            return GovernorDecision.Suppress("admin_disabled")
         }
         val tier3ToggleEnabled = when (category) {
             // Custom Smart Reminder is independent of the default Notifications master switch
@@ -181,7 +181,7 @@ class NotificationGovernor(
             else -> false
         }
         if (!tier3ToggleEnabled) {
-            return GovernorDecision.Suppress("toggle_disabled")
+            return GovernorDecision.Suppress("user_toggle_disabled")
         }
 
         if (effectivePrefs.quietHoursEnabled &&
@@ -199,23 +199,66 @@ class NotificationGovernor(
         }
 
         val todayEpoch = epochDayFor(nowMs)
-        if (effectivePrefs.tier3BudgetDayEpoch == todayEpoch &&
-            effectivePrefs.tier3DailyCount >= policy.dailyTier3Cap
-        ) {
-            return GovernorDecision.Suppress("daily_cap")
+        if (effectivePrefs.tier3BudgetDayEpoch == todayEpoch) {
+            if (isMoviesCategory) {
+                val moviesCount = effectivePrefs.tier3MoviesDailyCount
+                if (moviesCount >= policy.dailyMoviesTvCap) {
+                    return GovernorDecision.Suppress("category_daily_cap")
+                }
+            } else {
+                val inboxCount = if (effectivePrefs.tier3InboxDailyCount == 0 &&
+                    effectivePrefs.tier3MoviesDailyCount == 0 &&
+                    effectivePrefs.tier3DailyCount > 0
+                ) {
+                    effectivePrefs.tier3DailyCount
+                } else {
+                    effectivePrefs.tier3InboxDailyCount
+                }
+                if (inboxCount >= policy.dailyInboxCap) {
+                    return GovernorDecision.Suppress("category_daily_cap")
+                }
+            }
         }
 
-        val fatigued = effectivePrefs.tier3BackoffUntilMap().any { it.value > nowMs }
-        val spacingMs = if (fatigued) {
-            (policy.minTier3SpacingMs * policy.fatigueCooldownMultiplier).toLong()
-        } else {
-            policy.minTier3SpacingMs
-        }
+        // Cross-domain anti-burst guard (2h default) prevents back-to-back notifications
+        // without letting Inbox starve Movies & TV across the whole day.
         if (effectivePrefs.lastTier3NotificationAt > 0L &&
             nowMs >= effectivePrefs.lastTier3NotificationAt &&
-            (nowMs - effectivePrefs.lastTier3NotificationAt) < spacingMs
+            (nowMs - effectivePrefs.lastTier3NotificationAt) < policy.globalAntiBurstSpacingMs
         ) {
-            return GovernorDecision.Suppress("spacing_cooldown")
+            return GovernorDecision.Suppress("global_anti_burst")
+        }
+
+        // Domain-isolated spacing + domain-scoped fatigue multiplier so swiping an Inbox
+        // notification never penalizes Movies & TV spacing.
+        val domainFatigued = effectivePrefs.tier3BackoffUntilMap().any { (catName, untilMs) ->
+            untilMs > nowMs && (catName.startsWith("MOVIES_") == isMoviesCategory)
+        }
+        val baseDomainSpacingMs = if (isMoviesCategory) {
+            policy.minMoviesTvSpacingMs
+        } else {
+            policy.minInboxSpacingMs
+        }
+        val domainSpacingMs = if (domainFatigued) {
+            (baseDomainSpacingMs * policy.fatigueCooldownMultiplier).toLong()
+        } else {
+            baseDomainSpacingMs
+        }
+        val lastDomainNotificationAt = if (isMoviesCategory) {
+            maxOf(effectivePrefs.lastMoviesTier3NotificationAt, effectivePrefs.lastMoviesNotificationAt)
+        } else {
+            effectivePrefs.lastInboxTier3NotificationAt.takeIf { it > 0L }
+                ?: if (effectivePrefs.lastMoviesTier3NotificationAt == 0L) {
+                    effectivePrefs.lastTier3NotificationAt
+                } else {
+                    0L
+                }
+        }
+        if (lastDomainNotificationAt > 0L &&
+            nowMs >= lastDomainNotificationAt &&
+            (nowMs - lastDomainNotificationAt) < domainSpacingMs
+        ) {
+            return GovernorDecision.Suppress("category_spacing_cooldown")
         }
 
         val categoryCooldownSuppress = when (category) {
@@ -237,7 +280,7 @@ class NotificationGovernor(
             else -> false
         }
         if (categoryCooldownSuppress) {
-            return GovernorDecision.Suppress("category_cooldown")
+            return GovernorDecision.Suppress("category_spacing_cooldown")
         }
 
         val backoffUntil = effectivePrefs.tier3BackoffUntilMap()[category.name] ?: 0L
@@ -405,11 +448,16 @@ class NotificationGovernor(
 
     companion object {
         const val MAX_TIER3_PER_DAY = 2
+        const val MAX_MOVIES_TV_PER_DAY = 2
+        const val MAX_INBOX_PER_DAY = 2
         const val MIN_TIER3_SPACING_MS = 6L * 60L * 60L * 1000L
+        const val MIN_INBOX_SPACING_MS = 6L * 60L * 60L * 1000L
+        const val MIN_MOVIES_TV_SPACING_MS = 4L * 60L * 60L * 1000L
+        const val GLOBAL_ANTI_BURST_SPACING_MS = 2L * 60L * 60L * 1000L
         const val HEALTH_ALERT_COOLDOWN_MS = 24L * 60L * 60L * 1000L
         const val SUMMARY_COOLDOWN_MS = 20L * 60L * 60L * 1000L
         const val TIP_COOLDOWN_MS = 24L * 60L * 60L * 1000L
-        const val MOVIES_NUDGE_COOLDOWN_MS = 18L * 60L * 60L * 1000L
+        const val MOVIES_NUDGE_COOLDOWN_MS = 4L * 60L * 60L * 1000L
         const val CLEAR_ALL_BATCH_WINDOW_MS = 1_500L
         const val BASE_SWIPE_BACKOFF_MS = 24L * 60L * 60L * 1000L
         const val MAX_SWIPE_BACKOFF_MS = 72L * 60L * 60L * 1000L

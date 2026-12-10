@@ -34,6 +34,8 @@ class NotificationOpenActivity : Activity() {
         val notificationCategory = intent.getStringExtra(EXTRA_NOTIFICATION_CATEGORY)?.let { raw ->
             runCatching { NotificationCategory.valueOf(raw) }.getOrNull()
         }
+        val actionType = intent.getStringExtra(EXTRA_ACTION_TYPE)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (targetMode == MODE_OPEN_BROWSER) "open_link" else "body_tap"
         val shouldIncrementReminderOpened = isReminder ||
             (linkId > 0 && targetMode != MODE_OPEN_DESTINATION && !intent.hasExtra(EXTRA_IS_REMINDER))
 
@@ -68,10 +70,16 @@ class NotificationOpenActivity : Activity() {
                             category = notificationCategory,
                             targetKey = if (linkId > 0) "link:$linkId" else null
                         )
+                        val telemetryOutcome = if (actionType == "body_tap") {
+                            com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.OPENED
+                        } else {
+                            com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.ACTIONED
+                        }
                         container.notificationTelemetryClient.recordAsync(
                             category = notificationCategory,
-                            outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.OPENED,
-                            explanation = "user_tapped_notification"
+                            outcome = telemetryOutcome,
+                            actionType = actionType,
+                            explanation = if (actionType == "body_tap") "user_tapped_notification" else "quick_action:$actionType"
                         )
                     }
                     if (notifRecordId > 0) {
@@ -143,6 +151,7 @@ class NotificationOpenActivity : Activity() {
         const val EXTRA_CHAT_INITIAL_PROMPT = "extra_chat_initial_prompt"
         const val EXTRA_IS_REMINDER = "extra_is_reminder"
         const val EXTRA_NOTIFICATION_CATEGORY = "extra_notification_category"
+        const val EXTRA_ACTION_TYPE = "extra_action_type"
 
         const val MODE_OPEN_LINK_DETAIL = "mode_open_link_detail"
         const val MODE_OPEN_BROWSER = "mode_open_browser"
@@ -158,7 +167,8 @@ class NotificationOpenActivity : Activity() {
             destination: String? = null,
             chatInitialPrompt: String? = null,
             isReminder: Boolean = false,
-            category: NotificationCategory? = null
+            category: NotificationCategory? = null,
+            actionType: String? = null
         ): Intent {
             return Intent(context, NotificationOpenActivity::class.java).apply {
                 putExtra(EXTRA_LINK_ID, linkId)
@@ -168,6 +178,7 @@ class NotificationOpenActivity : Activity() {
                 putExtra(EXTRA_TARGET_MODE, mode)
                 putExtra(EXTRA_IS_REMINDER, isReminder)
                 if (category != null) putExtra(EXTRA_NOTIFICATION_CATEGORY, category.name)
+                if (!actionType.isNullOrBlank()) putExtra(EXTRA_ACTION_TYPE, actionType)
                 if (!destination.isNullOrBlank()) putExtra(EXTRA_DESTINATION, destination)
                 if (!chatInitialPrompt.isNullOrBlank()) putExtra(EXTRA_CHAT_INITIAL_PROMPT, chatInitialPrompt)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

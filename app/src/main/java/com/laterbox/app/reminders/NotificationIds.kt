@@ -105,6 +105,25 @@ object NotificationIds {
         else -> 999_192 + Math.floorMod(notificationId, 808)        // 999_192 .. 999_999
     }
 
+    // ---- Contextual Quick-Action Request Codes (1_100_000 .. 1_599_999, strictly disjoint) ----
+    private fun quickActionOffset(notificationId: Int): Int =
+        Math.floorMod(notificationId, 100_000)
+
+    fun moviesActionPrimaryRequestCode(notificationId: Int): Int =
+        1_100_000 + quickActionOffset(notificationId)
+
+    fun moviesActionRemindLaterRequestCode(notificationId: Int): Int =
+        1_200_000 + quickActionOffset(notificationId)
+
+    fun moviesActionWatchlistRequestCode(notificationId: Int): Int =
+        1_300_000 + quickActionOffset(notificationId)
+
+    fun moviesActionNotInterestedRequestCode(notificationId: Int): Int =
+        1_400_000 + quickActionOffset(notificationId)
+
+    fun linkActionRemindLaterRequestCode(linkId: Long): Int =
+        1_500_000 + linkOffset(linkId)
+
     // ---- Legacy v1.0.84 Constants (used ONLY by AlarmMigrationManager for one-time cleanup) ----
     const val LEGACY_SMART_DIGEST_REQUEST_CODE = 888_888
     const val LEGACY_SMART_ALARM_BASE_REQUEST_CODE = 900_000

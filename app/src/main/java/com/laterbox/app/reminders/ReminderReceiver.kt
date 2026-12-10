@@ -127,8 +127,19 @@ class ReminderReceiver : BroadcastReceiver() {
                                     return@withTimeoutOrNull
                                 }
 
-                                if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-                                    Log.w(TAG, "Notifications disabled; skipping slot $slotKey")
+                                val deliveryBlock = NotificationHelper.checkDeliveryBlockReason(
+                                    context,
+                                    NotificationHelper.CHANNEL_ID_REMINDERS
+                                )
+                                if (deliveryBlock != null) {
+                                    Log.w(TAG, "Delivery blocked ($deliveryBlock); skipping slot $slotKey")
+                                    appContainer.notificationTelemetryClient.recordAsync(
+                                        category = NotificationCategory.SMART_DIGEST,
+                                        outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.SUPPRESSED,
+                                        suppressionReason = deliveryBlock,
+                                        explanation = deliveryBlock,
+                                        timestampMs = nowMillis
+                                    )
                                     return@withTimeoutOrNull
                                 }
 
@@ -325,8 +336,150 @@ class ReminderReceiver : BroadcastReceiver() {
                             appContainer.notificationTelemetryClient.recordAsync(
                                 category = category,
                                 outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.DISMISSED,
+                                actionType = "system_dismiss",
                                 explanation = "user_swiped_dismiss",
                                 timestampMs = swipeMs
+                            )
+                        }
+
+                        ACTION_MOVIES_REMIND_LATER -> {
+                            val providerId = intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty()
+                            val titleId = intent.getStringExtra(EXTRA_TITLE_ID).orEmpty()
+                            val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Saved title" }
+                            val posterUrl = intent.getStringExtra(EXTRA_POSTER_URL)
+                            val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+                            val category = intent.getStringExtra(EXTRA_NOTIFICATION_CATEGORY)
+                                ?.let { runCatching { NotificationCategory.valueOf(it) }.getOrNull() }
+                                ?: NotificationCategory.MOVIES_CONTINUE_WATCHING
+                            if (notifId != -1) {
+                                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(notifId)
+                            }
+                            if (providerId.isNotBlank() && titleId.isNotBlank()) {
+                                val summary = com.laterbox.app.movies.domain.model.MovieTitleSummary(
+                                    id = titleId,
+                                    providerId = providerId,
+                                    kind = com.laterbox.app.movies.domain.model.MediaKind.MOVIE,
+                                    title = title,
+                                    posterUrl = posterUrl
+                                )
+                                val triggerAt = System.currentTimeMillis() + SNOOZE_REMIND_LATER_MS
+                                runCatching {
+                                    appContainer.moviesRepository.scheduleViewingReminder(
+                                        item = summary,
+                                        triggerAtMillis = triggerAt,
+                                        note = "Snoozed from notification"
+                                    )
+                                }
+                            }
+                            appContainer.notificationTelemetryClient.recordAsync(
+                                category = category,
+                                outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.ACTIONED,
+                                actionType = "remind_later",
+                                explanation = "quick_action:remind_later"
+                            )
+                        }
+
+                        ACTION_MOVIES_ADD_WATCHLIST -> {
+                            val providerId = intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty()
+                            val titleId = intent.getStringExtra(EXTRA_TITLE_ID).orEmpty()
+                            val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Saved title" }
+                            val posterUrl = intent.getStringExtra(EXTRA_POSTER_URL)
+                            val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+                            val category = intent.getStringExtra(EXTRA_NOTIFICATION_CATEGORY)
+                                ?.let { runCatching { NotificationCategory.valueOf(it) }.getOrNull() }
+                                ?: NotificationCategory.MOVIES_DISCOVERY
+                            if (notifId != -1) {
+                                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(notifId)
+                            }
+                            if (providerId.isNotBlank() && titleId.isNotBlank()) {
+                                val summary = com.laterbox.app.movies.domain.model.MovieTitleSummary(
+                                    id = titleId,
+                                    providerId = providerId,
+                                    kind = com.laterbox.app.movies.domain.model.MediaKind.MOVIE,
+                                    title = title,
+                                    posterUrl = posterUrl
+                                )
+                                runCatching {
+                                    val alreadyInWatchlist = appContainer.database.moviesDao()
+                                        .getWatchlistItem("$providerId:$titleId") != null
+                                    if (!alreadyInWatchlist) {
+                                        appContainer.moviesRepository.toggleWatchlist(summary)
+                                    }
+                                }
+                            }
+                            appContainer.notificationTelemetryClient.recordAsync(
+                                category = category,
+                                outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.ACTIONED,
+                                actionType = "add_to_watchlist",
+                                explanation = "quick_action:add_to_watchlist"
+                            )
+                        }
+
+                        ACTION_MOVIES_NOT_INTERESTED -> {
+                            val providerId = intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty()
+                            val titleId = intent.getStringExtra(EXTRA_TITLE_ID).orEmpty()
+                            val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Title" }
+                            val posterUrl = intent.getStringExtra(EXTRA_POSTER_URL)
+                            val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+                            val category = intent.getStringExtra(EXTRA_NOTIFICATION_CATEGORY)
+                                ?.let { runCatching { NotificationCategory.valueOf(it) }.getOrNull() }
+                                ?: NotificationCategory.MOVIES_DISCOVERY
+                            if (notifId != -1) {
+                                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(notifId)
+                            }
+                            if (providerId.isNotBlank() && titleId.isNotBlank()) {
+                                val summary = com.laterbox.app.movies.domain.model.MovieTitleSummary(
+                                    id = titleId,
+                                    providerId = providerId,
+                                    kind = com.laterbox.app.movies.domain.model.MediaKind.MOVIE,
+                                    title = title,
+                                    posterUrl = posterUrl
+                                )
+                                runCatching {
+                                    appContainer.moviesRepository.setTitleReaction(
+                                        item = summary,
+                                        reaction = com.laterbox.app.data.local.entity.TitleReaction.DISLIKE,
+                                        recordSignal = true
+                                    )
+                                }
+                            }
+                            appContainer.intelligenceSignalLogger.logNotificationDismissed(
+                                category = category,
+                                targetKey = if (providerId.isNotBlank() && titleId.isNotBlank()) "$providerId:$titleId" else null
+                            )
+                            appContainer.notificationTelemetryClient.recordAsync(
+                                category = category,
+                                outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.ACTIONED,
+                                actionType = "not_interested",
+                                explanation = "quick_action:not_interested"
+                            )
+                        }
+
+                        ACTION_SNOOZE_LINK_REMINDER -> {
+                            val linkId = intent.getLongExtra(EXTRA_LINK_ID, -1L)
+                            val title = intent.getStringExtra(EXTRA_TITLE)
+                            val url = intent.getStringExtra(EXTRA_URL)
+                            val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+                            val category = intent.getStringExtra(EXTRA_NOTIFICATION_CATEGORY)
+                                ?.let { runCatching { NotificationCategory.valueOf(it) }.getOrNull() }
+                                ?: NotificationCategory.SMART_DIGEST
+                            if (notifId != -1) {
+                                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(notifId)
+                            }
+                            if (linkId > 0L) {
+                                val triggerAt = System.currentTimeMillis() + SNOOZE_REMIND_LATER_MS
+                                ReminderScheduler(context).scheduleReminder(
+                                    linkId = linkId,
+                                    triggerAtMillis = triggerAt,
+                                    title = title,
+                                    url = url
+                                )
+                            }
+                            appContainer.notificationTelemetryClient.recordAsync(
+                                category = category,
+                                outcome = com.laterbox.app.reminders.intelligence.NotificationTelemetryOutcome.ACTIONED,
+                                actionType = "remind_later",
+                                explanation = "quick_action:remind_later"
                             )
                         }
                     }
@@ -362,6 +515,10 @@ class ReminderReceiver : BroadcastReceiver() {
         const val ACTION_TRIGGER_MOVIE_REMINDER = "com.laterbox.app.action.TRIGGER_MOVIE_REMINDER"
         const val ACTION_DISMISS_MOVIE_REMINDER = "com.laterbox.app.action.DISMISS_MOVIE_REMINDER"
         const val ACTION_NOTIFICATION_SWIPED = "com.laterbox.app.action.NOTIFICATION_SWIPED"
+        const val ACTION_MOVIES_REMIND_LATER = "com.laterbox.app.action.MOVIES_REMIND_LATER"
+        const val ACTION_MOVIES_ADD_WATCHLIST = "com.laterbox.app.action.MOVIES_ADD_WATCHLIST"
+        const val ACTION_MOVIES_NOT_INTERESTED = "com.laterbox.app.action.MOVIES_NOT_INTERESTED"
+        const val ACTION_SNOOZE_LINK_REMINDER = "com.laterbox.app.action.SNOOZE_LINK_REMINDER"
         const val EXTRA_LINK_ID = "extra_link_id"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val EXTRA_NOTIFICATION_CATEGORY = "extra_notification_category"
@@ -373,8 +530,10 @@ class ReminderReceiver : BroadcastReceiver() {
         const val EXTRA_MEDIA_KEY = "extra_media_key"
         const val EXTRA_PROVIDER_ID = "extra_provider_id"
         const val EXTRA_TITLE_ID = "extra_title_id"
+        const val EXTRA_POSTER_URL = "extra_poster_url"
         const val EXTRA_NOTE = "extra_note"
         const val STALE_THRESHOLD_MS = 3 * 60 * 60 * 1000L
+        const val SNOOZE_REMIND_LATER_MS = 3 * 60 * 60 * 1000L
         const val GO_ASYNC_BUDGET_MS = 8_500L
         const val METADATA_FETCH_TIMEOUT_MS = 1_500L
         const val AI_COPY_TIMEOUT_MS = 3_000L

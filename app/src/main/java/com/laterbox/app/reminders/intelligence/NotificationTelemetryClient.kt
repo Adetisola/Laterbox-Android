@@ -43,6 +43,7 @@ data class NotificationTelemetryEvent(
     val tier: Int,
     val outcome: String,
     val suppressionReason: String? = null,
+    val actionType: String? = null,
     val relevanceScore: Double? = null,
     val fatigueScore: Double? = null,
     val localHour: Int? = null,
@@ -58,6 +59,7 @@ data class NotificationTelemetryEvent(
         put("tier", tier)
         put("outcome", outcome)
         suppressionReason?.let { put("suppressionReason", it) }
+        actionType?.let { put("actionType", it) }
         relevanceScore?.let { put("relevanceScore", it.coerceIn(0.0, 1.0)) }
         fatigueScore?.let { put("fatigueScore", it.coerceIn(0.0, 1.0)) }
         localHour?.takeIf { it in 0..23 }?.let { put("localHour", it) }
@@ -81,6 +83,9 @@ data class NotificationTelemetryEvent(
             if (category.length < 2 || ts < NotificationTelemetryClient.MIN_TIMESTAMP_MS || ts > NotificationTelemetryClient.MAX_TIMESTAMP_MS) return null
             val supp = obj.optString("suppressionReason", "").trim().takeIf {
                 it.isNotEmpty() && it in NotificationTelemetryClient.ALLOWED_SUPPRESSION_REASONS
+            }
+            val action = obj.optString("actionType", "").trim().takeIf {
+                it.isNotEmpty() && it in NotificationTelemetryClient.ALLOWED_ACTION_TYPES
             }
             val rel = if (obj.has("relevanceScore") && !obj.isNull("relevanceScore")) {
                 obj.optDouble("relevanceScore", Double.NaN).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)
@@ -106,6 +111,7 @@ data class NotificationTelemetryEvent(
                 tier = tier,
                 outcome = outcome,
                 suppressionReason = supp,
+                actionType = action,
                 relevanceScore = rel,
                 fatigueScore = fat,
                 localHour = hour,
@@ -195,6 +201,7 @@ class NotificationTelemetryClient(
         category: NotificationCategory,
         outcome: NotificationTelemetryOutcome,
         suppressionReason: String? = null,
+        actionType: String? = null,
         relevanceScore: Double? = null,
         fatigueScore: Double? = null,
         localHour: Int? = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
@@ -208,6 +215,7 @@ class NotificationTelemetryClient(
                 category = category,
                 outcome = outcome,
                 suppressionReason = suppressionReason,
+                actionType = actionType,
                 relevanceScore = relevanceScore,
                 fatigueScore = fatigueScore,
                 localHour = localHour,
@@ -222,6 +230,7 @@ class NotificationTelemetryClient(
         category: NotificationCategory,
         outcome: NotificationTelemetryOutcome,
         suppressionReason: String? = null,
+        actionType: String? = null,
         relevanceScore: Double? = null,
         fatigueScore: Double? = null,
         localHour: Int? = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
@@ -238,6 +247,7 @@ class NotificationTelemetryClient(
         } else {
             suppressionReason?.let { mapSuppressionReasonOrNull(it) }
         }
+        val mappedActionType = actionType?.trim()?.lowercase()?.takeIf { it in ALLOWED_ACTION_TYPES }
         val safeExplanation = explanation
             .replace(UNSAFE_MARKUP_REGEX, "")
             .trim()
@@ -251,6 +261,7 @@ class NotificationTelemetryClient(
             tier = tierNumber(category.tier),
             outcome = outcome.wireName,
             suppressionReason = mappedReason,
+            actionType = mappedActionType,
             relevanceScore = relevanceScore?.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0),
             fatigueScore = fatigueScore?.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0),
             localHour = localHour?.takeIf { it in 0..23 },
@@ -514,22 +525,43 @@ class NotificationTelemetryClient(
 
         val ALLOWED_DOMAINS = setOf("movies_tv", "inbox", "collections", "downloads", "reminders", "system")
         val ALLOWED_OUTCOMES = setOf("evaluated", "scheduled", "posted", "opened", "dismissed", "actioned", "suppressed")
+        val ALLOWED_ACTION_TYPES = setOf(
+            "body_tap",
+            "play",
+            "open_title",
+            "add_to_watchlist",
+            "remind_later",
+            "remind_when_available",
+            "open_link",
+            "not_interested",
+            "explicit_dismiss",
+            "system_dismiss",
+        )
         val ALLOWED_SUPPRESSION_REASONS = setOf(
             "fatigue_cap",
             "daily_cap",
+            "category_daily_cap",
             "spacing_cooldown",
+            "category_spacing_cooldown",
+            "global_anti_burst",
             "entity_cooldown",
             "quiet_hours",
             "low_relevance",
             "already_completed",
             "muted_or_hidden",
             "permission_denied",
+            "os_permission_denied",
+            "channel_disabled",
+            "user_toggle_disabled",
+            "admin_disabled",
+            "missing_push_token",
             "global_paused",
             "feature_disabled",
             "domain_disabled",
             "timing_deferred",
             "duplicate_recent",
             "stale_candidate",
+            "candidate_expired",
             "none",
         )
 
