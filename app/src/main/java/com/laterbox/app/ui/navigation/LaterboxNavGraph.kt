@@ -823,6 +823,9 @@ fun LaterboxApp(
                                 onRemoveContinueWatching = homeViewModel::removeFromContinueWatching,
                                 reactionForHistory = { entry -> homeUiState.reactionFor(entry) },
                                 onSetHistoryTitleReaction = homeViewModel::setHistoryTitleReaction,
+                                offlineLookup = remember(homeUiState.offlineMatches) {
+                                    com.laterbox.app.movies.domain.model.OfflineMediaLookup.from(homeUiState.offlineMatches)
+                                },
                                 onMoviePickClick = { title ->
                                     navController.navigate(
                                         LaterboxDestination.MovieDetail.createRoute(

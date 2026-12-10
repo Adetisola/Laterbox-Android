@@ -884,7 +884,7 @@ fun MoviesScreen(
                                                     ) {
                                                         SectionHeaderRow(
                                                             title = "New Episodes For You",
-                                                            subtitle = "From series in your library & history",
+                                                            subtitle = null,
                                                             onSeeAll = null
                                                         )
                                                         LazyRow(
@@ -928,7 +928,7 @@ fun MoviesScreen(
                                                     ) {
                                                         SectionHeaderRow(
                                                             title = "Picked For You",
-                                                            subtitle = "Tailored to your viewing history",
+                                                            subtitle = null,
                                                             onSeeAll = null
                                                         )
                                                         LazyRow(
@@ -984,7 +984,7 @@ fun MoviesScreen(
                                                             ) {
                                                                 SectionHeaderRow(
                                                                     title = "Because You Watched ${group.anchorTitle}",
-                                                                    subtitle = group.rationale ?: "Matched on story & tone",
+                                                                    subtitle = null,
                                                                     onSeeAll = null
                                                                 )
                                                                 LazyRow(
@@ -1030,7 +1030,7 @@ fun MoviesScreen(
                                                     ) {
                                                         SectionHeaderRow(
                                                             title = "Recommended Discoveries",
-                                                            subtitle = "Shared themes & storylines beyond usual genres",
+                                                            subtitle = null,
                                                             onSeeAll = null
                                                         )
                                                         LazyRow(
@@ -1074,7 +1074,7 @@ fun MoviesScreen(
                                                     ) {
                                                         SectionHeaderRow(
                                                             title = "Popular in Your Interests",
-                                                            subtitle = "High-rated favorites aligned with your taste",
+                                                            subtitle = null,
                                                             onSeeAll = null
                                                         )
                                                         LazyRow(
@@ -1239,7 +1239,7 @@ fun MoviesScreen(
                                                     ) {
                                                         SectionHeaderRow(
                                                             title = slot.customTitle.ifBlank { "Recently Added" },
-                                                            subtitle = "Latest verified additions & releases",
+                                                            subtitle = null,
                                                             onSeeAll = { onOpenCatalogueWithSort(null, null, CatalogueSort.NEWEST, null) }
                                                         )
                                                         LazyRow(
@@ -1287,7 +1287,7 @@ fun MoviesScreen(
                                                     ) {
                                                         SectionHeaderRow(
                                                             title = slot.customTitle.ifBlank { "Top Rated" },
-                                                            subtitle = "Highest-rated movies & TV series",
+                                                            subtitle = null,
                                                             onSeeAll = { onOpenCatalogueWithSort(null, null, CatalogueSort.TOP_RATED, null) }
                                                         )
                                                         LazyRow(
@@ -1370,7 +1370,7 @@ fun MoviesScreen(
                                                             }
                                                             SectionHeaderRow(
                                                                 title = section.title,
-                                                                subtitle = section.subtitle,
+                                                                subtitle = null,
                                                                 onSeeAll = {
                                                                     onOpenCatalogueWithSort(resolvedKind, resolvedGenre, resolvedSort, resolvedCountry)
                                                                 }
@@ -1554,7 +1554,7 @@ private fun MoviesContinueWatchingSection(
             LaterboxContinueWatchingSection(
                 items = visibleItems,
                 title = customTitle.ifBlank { "Continue Watching" },
-                subtitle = "Pick up where you left off",
+                subtitle = null,
                 offlineLookup = offlineLookup,
                 onResume = { entry ->
                     onOpenPlayer(

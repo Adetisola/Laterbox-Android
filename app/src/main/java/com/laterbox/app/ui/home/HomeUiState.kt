@@ -5,6 +5,7 @@ import com.laterbox.app.domain.model.Collection
 import com.laterbox.app.domain.model.CollectionWithCount
 import com.laterbox.app.domain.model.SavedLink
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
+import com.laterbox.app.movies.domain.model.OfflineMediaMatch
 import com.laterbox.app.movies.domain.model.WatchHistoryItem
 
 @Immutable
@@ -38,7 +39,8 @@ data class HomeUiState(
     val showWatchSection: Boolean = true,
     val shouldShowWelcomeSheet: Boolean = false,
     val hasCompletedOnboarding: Boolean = true,
-    val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap()
+    val titleReactions: Map<String, com.laterbox.app.data.local.entity.TitleReaction> = emptyMap(),
+    val offlineMatches: List<OfflineMediaMatch> = emptyList()
 ) {
     fun reactionFor(entry: WatchHistoryItem): com.laterbox.app.data.local.entity.TitleReaction? =
         titleReactions[entry.stableMediaKey] ?: titleReactions[entry.compositeId]

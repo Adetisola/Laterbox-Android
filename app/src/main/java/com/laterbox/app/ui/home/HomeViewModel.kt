@@ -42,7 +42,8 @@ private data class HomeMediaInputs(
     val viewingReminders: List<ViewingReminderItem> = emptyList(),
     val hasWatchHistory: Boolean = false,
     val titleReactions: Map<String, TitleReaction> = emptyMap(),
-    val cachedDiscovery: List<MovieTitleSummary> = emptyList()
+    val cachedDiscovery: List<MovieTitleSummary> = emptyList(),
+    val offlineMatches: List<com.laterbox.app.movies.domain.model.OfflineMediaMatch> = emptyList()
 ) {
     val dislikedKeys: Set<String>
         get() = titleReactions.filterValues { it == TitleReaction.DISLIKE }.keys
@@ -103,7 +104,8 @@ class HomeViewModel(
                 if (parsed != null) entry.mediaKey to parsed else null
             }.toMap()
         }.distinctUntilChanged(),
-        cachedDiscoveryFlow
+        cachedDiscoveryFlow,
+        moviesRepository.observeOfflineAvailability().distinctUntilChanged()
     ) { args: Array<Any?> ->
         HomeMediaInputs(
             continueWatching = args[0] as List<WatchHistoryItem>,
@@ -111,7 +113,8 @@ class HomeViewModel(
             viewingReminders = args[2] as List<ViewingReminderItem>,
             hasWatchHistory = args[3] as Boolean,
             titleReactions = args[4] as Map<String, TitleReaction>,
-            cachedDiscovery = args[5] as List<MovieTitleSummary>
+            cachedDiscovery = args[5] as List<MovieTitleSummary>,
+            offlineMatches = args[6] as List<com.laterbox.app.movies.domain.model.OfflineMediaMatch>
         )
     }
 
@@ -264,7 +267,8 @@ class HomeViewModel(
             showWatchSection = moviesEnabled,
             shouldShowWelcomeSheet = !effectiveCompletedOnboarding,
             hasCompletedOnboarding = effectiveCompletedOnboarding,
-            titleReactions = mediaIn.titleReactions
+            titleReactions = mediaIn.titleReactions,
+            offlineMatches = mediaIn.offlineMatches
         )
     }.distinctUntilChanged()
         .flowOn(

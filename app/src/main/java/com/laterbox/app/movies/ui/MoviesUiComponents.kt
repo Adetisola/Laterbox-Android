@@ -1513,34 +1513,26 @@ fun MoviesHeroCarousel(
                                 }
                             }
 
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .padding(16.dp)
+                                    .testTag("movies_hero_title_cta_row_${item.id}"),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Bottom
                             ) {
                                 val meta = buildList {
                                     add(item.kind.label)
                                     item.releaseYear?.let { add(it.toString()) }
+                                    item.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { add(it) }
                                     if (item.kind == MediaKind.MOVIE) {
                                         DurationFormatter.formatMinutes(item.durationMinutes)?.let { add(it) }
                                     }
-                                    item.genres.firstOrNull()?.let { add(it) }
                                 }.joinToString(" · ")
-                                Text(
-                                    text = meta,
-                                    style = typography.caption.copy(fontWeight = FontWeight.Medium),
-                                    color = Color.White.copy(alpha = 0.82f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("movies_hero_title_cta_row_${item.id}"),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
                                         text = item.title,
@@ -1552,19 +1544,27 @@ fun MoviesHeroCarousel(
                                         color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("movies_hero_title_${item.id}")
+                                        modifier = Modifier.testTag("movies_hero_title_${item.id}")
                                     )
-                                    com.laterbox.app.ui.components.LaterboxPrimaryButton(
-                                        text = if (item.isPlayableHint) "Watch now" else "Open details",
-                                        leadingIcon = if (item.isPlayableHint) LaterboxIcons.Play else LaterboxIcons.Movies,
-                                        onClick = {
-                                            if (item.isPlayableHint) onPlayClick(item) else onBannerClick(item)
-                                        },
-                                        modifier = Modifier.testTag("movies_hero_primary_cta_${item.id}")
-                                    )
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            style = typography.caption.copy(fontWeight = FontWeight.Medium),
+                                            color = Color.White.copy(alpha = 0.82f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("movies_hero_meta_${item.id}")
+                                        )
+                                    }
                                 }
+                                com.laterbox.app.ui.components.LaterboxPrimaryButton(
+                                    text = if (item.isPlayableHint) "Watch now" else "Open details",
+                                    leadingIcon = if (item.isPlayableHint) LaterboxIcons.Play else LaterboxIcons.Movies,
+                                    onClick = {
+                                        if (item.isPlayableHint) onPlayClick(item) else onBannerClick(item)
+                                    },
+                                    modifier = Modifier.testTag("movies_hero_primary_cta_${item.id}")
+                                )
                             }
                         }
                     }

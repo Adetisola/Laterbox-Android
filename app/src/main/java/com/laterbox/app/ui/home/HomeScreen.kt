@@ -486,14 +486,21 @@ fun HomeScreen(
                         }
                     }
 
-                    // 2. Continue Watching (shared with Watch Discover — identical card, progress & full more menu)
+                    // 2. Continue Watching (shared with Watch Discover — identical card, download badge, progress & full more menu)
                     if (uiState.continueWatching.isNotEmpty()) {
                         item(key = "home_section_continue", contentType = "home_continue_section") {
+                            val effectiveOfflineLookup = remember(offlineLookup, uiState.offlineMatches) {
+                                if (offlineLookup !== com.laterbox.app.movies.domain.model.OfflineMediaLookup.EMPTY) {
+                                    offlineLookup
+                                } else {
+                                    com.laterbox.app.movies.domain.model.OfflineMediaLookup.from(uiState.offlineMatches)
+                                }
+                            }
                             com.laterbox.app.movies.ui.LaterboxContinueWatchingSection(
                                 items = uiState.continueWatching,
                                 title = "Continue Watching",
-                                subtitle = "Pick up where you left off",
-                                offlineLookup = offlineLookup,
+                                subtitle = null,
+                                offlineLookup = effectiveOfflineLookup,
                                 onResume = onContinueWatchingClick,
                                 onOpenDetail = { item ->
                                     onMoviePickClick(
