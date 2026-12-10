@@ -343,7 +343,8 @@ fun ChatScreen(
                                 isTtsLoading = ttsLoadingMessageId == message.id,
                                 isTtsPlaying = ttsPlayingMessageId == message.id,
                                 onReadAloudClick = onReadAloudClick,
-                                sources = uiState.messageSourcesById[message.id].orEmpty()
+                                sources = uiState.messageSourcesById[message.id].orEmpty(),
+                                userAttachments = uiState.messageAttachmentsById[message.id]
                             )
                         }
                     }
@@ -1193,7 +1194,8 @@ private fun ChatMessageBubble(
     isTtsLoading: Boolean = false,
     isTtsPlaying: Boolean = false,
     onReadAloudClick: ((messageId: String, content: String) -> Unit)? = null,
-    sources: List<com.laterbox.app.ai.AssistantResponseSource> = emptyList()
+    sources: List<com.laterbox.app.ai.AssistantResponseSource> = emptyList(),
+    userAttachments: UserMessageAttachments? = null
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -1202,6 +1204,9 @@ private fun ChatMessageBubble(
     val context = androidx.compose.ui.platform.LocalContext.current
     val toastController = com.laterbox.app.ui.components.LocalLaterboxToastController.current
     val isUser = message.role == ChatRole.USER.name
+    val visibleBubbleContent = remember(displayedContent, isUser) {
+        if (isUser) stripTransportMetadataForDisplay(displayedContent) else displayedContent
+    }
 
     val trackedActions = remember(message.actionsJson) {
         AssistantActionHandler.fromTrackedJsonList(message.actionsJson)
@@ -1212,9 +1217,9 @@ private fun ChatMessageBubble(
                 (item.status == ChatActionStatus.EXECUTED || item.status == ChatActionStatus.AUTO_EXECUTING)
         }
     }
-    val canCopy = !isUser && !isStreamingThis && displayedContent.isNotBlank()
+    val canCopy = !isUser && !isStreamingThis && visibleBubbleContent.isNotBlank()
     val canRetry = !isUser && !isStreamingThis && hasPrecedingUserPrompt && !hasBlockingMutatingAction
-    val canReadAloud = !isUser && !isStreamingThis && displayedContent.isNotBlank() && onReadAloudClick != null
+    val canReadAloud = !isUser && !isStreamingThis && visibleBubbleContent.isNotBlank() && onReadAloudClick != null
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1224,6 +1229,9 @@ private fun ChatMessageBubble(
             modifier = Modifier.widthIn(max = 320.dp),
             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
         ) {
+            if (isUser && userAttachments != null && !userAttachments.isEmpty) {
+                UserMessageAttachmentsRow(attachments = userAttachments)
+            }
             Surface(
                 shape = RoundedCornerShape(
                     topStart = 18.dp,
@@ -1238,7 +1246,7 @@ private fun ChatMessageBubble(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (isStreamingThis && displayedContent.isBlank()) {
+                    if (isStreamingThis && visibleBubbleContent.isBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1254,9 +1262,9 @@ private fun ChatMessageBubble(
                                 color = colors.textSecondary
                             )
                         }
-                    } else if (displayedContent.isNotBlank()) {
+                    } else if (visibleBubbleContent.isNotBlank()) {
                         MarkdownText(
-                            markdown = displayedContent,
+                            markdown = visibleBubbleContent,
                             isUserMessage = isUser,
                             isStreaming = isStreamingThis,
                             selectable = !isStreamingThis,

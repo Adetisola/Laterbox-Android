@@ -75,7 +75,111 @@ data class InlineLinkMention(
     val displayLabel: String,
     val url: String,
     val domain: String
+) {
+    val ellipsizedLabel: String
+        get() {
+            val clean = displayLabel.trim().ifBlank { domain.ifBlank { "Link" } }
+            return if (clean.length > 28) "${clean.take(27).trimEnd()}…" else clean
+        }
+
+    /** Compact non-@ inline attachment token rendered in terracotta accent inside the composer. */
+    val inlineToken: String
+        get() = "🔗 $ellipsizedLabel"
+}
+
+@Immutable
+data class UserMessageAttachments(
+    val titles: List<AttachedTitleReference> = emptyList(),
+    val links: List<InlineLinkMention> = emptyList()
+) {
+    val isEmpty: Boolean get() = titles.isEmpty() && links.isEmpty()
+}
+
+data class AtomicLinkReconcileResult(
+    val text: String,
+    val mentions: List<InlineLinkMention>
 )
+
+/**
+ * Keeps the composer text and authoritative [InlineLinkMention] list strictly synchronized.
+ * When the user presses Backspace into or at the end of an inline link token, the entire token
+ * is removed atomically in one step and its link reference is removed from [mentions] so stale
+ * attachments can never leak into a submitted request.
+ */
+fun reconcileAtomicInlineLinkMentions(
+    oldText: String,
+    newText: String,
+    currentMentions: List<InlineLinkMention>
+): AtomicLinkReconcileResult {
+    if (currentMentions.isEmpty()) {
+        return AtomicLinkReconcileResult(newText, emptyList())
+    }
+    if (newText.isBlank()) {
+        return AtomicLinkReconcileResult(newText, emptyList())
+    }
+
+    var adjustedText = newText
+    if (newText.length < oldText.length) {
+        // Locate edit point where oldText and newText diverge
+        var prefixLen = 0
+        val minLen = minOf(oldText.length, newText.length)
+        while (prefixLen < minLen && oldText[prefixLen] == newText[prefixLen]) {
+            prefixLen++
+        }
+        val deletedLen = oldText.length - newText.length
+        val delStart = prefixLen
+        val delEnd = prefixLen + deletedLen
+
+        // If the deletion touched any part of an inline token, strip the whole token atomically
+        for (mention in currentMentions) {
+            val token = mention.inlineToken
+            val tokenStart = oldText.indexOf(token)
+            if (tokenStart >= 0) {
+                val tokenEnd = tokenStart + token.length
+                val overlapsToken = delStart < tokenEnd && delEnd > tokenStart
+                if (overlapsToken) {
+                    val before = oldText.substring(0, tokenStart)
+                    val after = oldText.substring(tokenEnd)
+                    // Collapse duplicate space left behind when removing a token
+                    adjustedText = when {
+                        before.endsWith(" ") && after.startsWith(" ") -> before + after.drop(1)
+                        before.isEmpty() && after.startsWith(" ") -> after.drop(1)
+                        else -> before + after
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    // Authoritative filter: only keep mentions whose full inline token still exists in adjustedText
+    val surviving = currentMentions.filter { adjustedText.contains(it.inlineToken) }
+    return AtomicLinkReconcileResult(adjustedText, surviving)
+}
+
+/**
+ * Strips inline link tokens from user-composed text to produce clean natural-language display copy,
+ * and removes any legacy serialized `[Attached Titles]` / `[Referenced Saved Links]` transport blocks.
+ */
+fun stripInlineLinkTokensForDisplay(
+    rawText: String,
+    links: List<InlineLinkMention>
+): String {
+    var cleaned = rawText
+    for (link in links) {
+        cleaned = cleaned.replace(link.inlineToken, "")
+    }
+    return cleaned.replace(Regex(" {2,}"), " ").trim()
+}
+
+fun stripTransportMetadataForDisplay(raw: String): String {
+    val withoutBlocks = raw
+        .substringBefore("\n\n[Attached Titles]")
+        .substringBefore("\n\n[Referenced Saved Links]")
+        .substringBefore("\n[Attached Titles]")
+        .substringBefore("\n[Referenced Saved Links]")
+    return withoutBlocks.trim()
+}
 
 @Immutable
 data class ActiveAtMention(
@@ -112,23 +216,23 @@ sealed interface MentionSuggestion {
 }
 
 /**
- * Extracts an active `@` mention query ending at [cursorIndex] ONLY when:
+ * Extracts an active `@` mention query ending at [cursorIndex] immediately as soon as `@` is typed:
  * 1. `@` is at index 0 or immediately preceded by whitespace (never email addresses).
- * 2. The query after `@` contains at least 2 non-whitespace characters and no newlines.
+ * 2. The query after `@` contains no newlines and does not start with a space.
+ *    Empty query (`""` right after `@`) is valid and triggers immediate recent suggestions.
  */
 fun extractActiveAtMentionQuery(
     text: String,
     cursorIndex: Int = text.length
 ): ActiveAtMention? {
     val safeCursor = cursorIndex.coerceIn(0, text.length)
-    if (safeCursor < 3) return null // Need at least '@' + 2 chars
+    if (safeCursor < 1) return null
     val prefix = text.substring(0, safeCursor)
     val atIdx = prefix.lastIndexOf('@')
     if (atIdx < 0) return null
     if (atIdx > 0 && !prefix[atIdx - 1].isWhitespace()) return null
     val query = prefix.substring(atIdx + 1, safeCursor)
-    if (query.length < 2 || query.contains('\n') || query.startsWith(' ')) return null
-    if (query.trim().length < 2) return null
+    if (query.contains('\n') || query.startsWith(' ')) return null
     return ActiveAtMention(
         startIndex = atIdx,
         endIndex = safeCursor,
@@ -137,8 +241,9 @@ fun extractActiveAtMentionQuery(
 }
 
 /**
- * Deterministically ranks local media titles and saved links for `@` mention autocomplete:
- * exact match (0) > prefix match (1) > word-boundary match (2) > substring match (3),
+ * Deterministically ranks local media titles and saved links for `@` mention autocomplete.
+ * When [query] is blank (immediately after typing `@`), returns recent relevant links and titles.
+ * Otherwise ranks: exact match (0) > prefix match (1) > word-boundary match (2) > substring match (3),
  * breaking ties by recency descending.
  */
 fun rankMentionSuggestions(
@@ -148,7 +253,17 @@ fun rankMentionSuggestions(
     maxResults: Int = 8
 ): List<MentionSuggestion> {
     val normalizedQuery = query.trim().lowercase()
-    if (normalizedQuery.length < 2) return emptyList()
+    if (normalizedQuery.isEmpty()) {
+        val recentLinks = links
+            .sortedByDescending { it.createdAt }
+            .take(4)
+            .map { MentionSuggestion.LinkSuggestion(it) }
+        val recentMedia = media
+            .sortedByDescending { it.recencyMs }
+            .take(4)
+            .map { MentionSuggestion.MediaSuggestion(it) }
+        return (recentLinks + recentMedia).take(maxResults)
+    }
 
     fun matchTier(vararg fields: String?): Int? {
         var best: Int? = null
@@ -842,3 +957,101 @@ fun AssistantResponseSourcesSection(
         }
     }
 }
+
+/**
+ * Renders compact visual attachments (terracotta link tokens + title poster chips)
+ * directly above a user message bubble so the user's natural-language text stays clean
+ * and separate from structured references.
+ */
+@Composable
+fun UserMessageAttachmentsRow(
+    attachments: UserMessageAttachments?,
+    modifier: Modifier = Modifier
+) {
+    if (attachments == null || attachments.isEmpty) return
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val context = LocalContext.current
+
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(bottom = 6.dp)
+            .testTag("user_message_attachments_row"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        attachments.links.forEach { link ->
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colors.accentPrimary.copy(alpha = if (colors.isDark) 0.16f else 0.12f),
+                border = BorderStroke(0.75.dp, colors.accentPrimary.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("user_attachment_link_${link.linkId}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(LaterboxIcons.Link),
+                        contentDescription = null,
+                        tint = colors.accentPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = link.ellipsizedLabel,
+                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+                        color = colors.accentPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        attachments.titles.forEach { titleRef ->
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colors.surfaceElevated,
+                border = BorderStroke(0.75.dp, colors.borderSubtle),
+                modifier = Modifier.testTag("user_attachment_title_${titleRef.compositeKey}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!titleRef.posterUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(titleRef.posterUrl)
+                                .size(72, 72)
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(LaterboxIcons.Movies),
+                            contentDescription = null,
+                            tint = colors.accentPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = titleRef.title,
+                        style = typography.caption.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+

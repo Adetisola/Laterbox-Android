@@ -145,6 +145,7 @@ import com.laterbox.app.LaterboxApplication
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1128,6 +1129,32 @@ fun LaterboxApp(
                                     is ChatAction.OpenMovieDetail -> {
                                         if (action.providerId.isBlank() || action.titleId.isBlank()) {
                                             onResult(false, "Missing title reference for this movie or series.")
+                                        } else if (!action.providerId.equals("moviebox", ignoreCase = true) && action.title.isNotBlank()) {
+                                            coroutineScope.launch {
+                                                val canonical = runCatching {
+                                                    val page = appContainer?.moviesRepository?.search(
+                                                        query = action.title,
+                                                        kind = null,
+                                                        page = 1,
+                                                        pageSize = 6
+                                                    )?.getOrNull()
+                                                    page?.items?.firstOrNull { item ->
+                                                        item.providerId.equals("moviebox", ignoreCase = true) &&
+                                                            item.title.equals(action.title, ignoreCase = true)
+                                                    } ?: page?.items?.firstOrNull { item ->
+                                                        item.providerId.equals("moviebox", ignoreCase = true)
+                                                    }
+                                                }.getOrNull()
+                                                val targetProvider = canonical?.providerId ?: action.providerId
+                                                val targetId = canonical?.id ?: action.titleId
+                                                val route = LaterboxDestination.MovieDetail.createRoute(
+                                                    providerId = targetProvider,
+                                                    titleId = targetId
+                                                )
+                                                runCatching { navController.navigate(route) }
+                                                    .onSuccess { onResult(true, "Opened details for \"${action.title}\"") }
+                                                    .onFailure { err -> onResult(false, "Unable to open title details: ${err.message}") }
+                                            }
                                         } else {
                                             val route = LaterboxDestination.MovieDetail.createRoute(
                                                 providerId = action.providerId,
@@ -1142,20 +1169,41 @@ fun LaterboxApp(
                                         if (action.providerId.isBlank() || action.titleId.isBlank()) {
                                             onResult(false, "Missing playback reference for \"${action.title}\".")
                                         } else {
-                                            runCatching {
-                                                context.startActivity(
-                                                    com.laterbox.app.movies.playback.PlayerActivity.createStreamIntent(
-                                                        context = context,
-                                                        providerId = action.providerId,
-                                                        titleId = action.titleId,
-                                                        seasonNumber = action.seasonNumber,
-                                                        episodeNumber = action.episodeNumber
+                                            coroutineScope.launch {
+                                                var resolvedSeason = action.seasonNumber
+                                                var resolvedEpisode = action.episodeNumber
+                                                if (resolvedSeason == null && resolvedEpisode == null) {
+                                                    val resumeItem = runCatching {
+                                                        val cwList = appContainer?.moviesRepository
+                                                            ?.observeContinueWatching(25)
+                                                            ?.firstOrNull()
+                                                        cwList?.firstOrNull { item ->
+                                                            !item.isCompleted && (
+                                                                (item.providerId.equals(action.providerId, ignoreCase = true) && item.titleId == action.titleId) ||
+                                                                    (action.title.isNotBlank() && item.title.equals(action.title, ignoreCase = true))
+                                                                )
+                                                        }
+                                                    }.getOrNull()
+                                                    if (resumeItem != null) {
+                                                        resolvedSeason = resumeItem.seasonNumber
+                                                        resolvedEpisode = resumeItem.episodeNumber
+                                                    }
+                                                }
+                                                runCatching {
+                                                    context.startActivity(
+                                                        com.laterbox.app.movies.playback.PlayerActivity.createStreamIntent(
+                                                            context = context,
+                                                            providerId = action.providerId,
+                                                            titleId = action.titleId,
+                                                            seasonNumber = resolvedSeason,
+                                                            episodeNumber = resolvedEpisode
+                                                        )
                                                     )
-                                                )
-                                            }.onSuccess {
-                                                onResult(true, "Opened player for \"${action.title}\"")
-                                            }.onFailure { err ->
-                                                onResult(false, "Unable to launch player for \"${action.title}\": ${err.message}")
+                                                }.onSuccess {
+                                                    onResult(true, "Opened player for \"${action.title}\"")
+                                                }.onFailure { err ->
+                                                    onResult(false, "Unable to launch player for \"${action.title}\": ${err.message}")
+                                                }
                                             }
                                         }
                                     }

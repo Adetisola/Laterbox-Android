@@ -150,7 +150,8 @@ data class ChatUiState(
     val mentionSuggestions: List<MentionSuggestion> = emptyList(),
     val pickerLinks: List<com.laterbox.app.domain.model.SavedLink> = emptyList(),
     val pickerMedia: List<AttachedTitleReference> = emptyList(),
-    val messageSourcesById: Map<String, List<com.laterbox.app.ai.AssistantResponseSource>> = emptyMap()
+    val messageSourcesById: Map<String, List<com.laterbox.app.ai.AssistantResponseSource>> = emptyMap(),
+    val messageAttachmentsById: Map<String, UserMessageAttachments> = emptyMap()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -307,6 +308,11 @@ class ChatViewModel(
     private val _conversationSearchQuery = MutableStateFlow("")
     private val _newChatRotationSeed = MutableStateFlow(0)
     private val _messageSourcesById = MutableStateFlow<Map<String, List<com.laterbox.app.ai.AssistantResponseSource>>>(emptyMap())
+    private val _messageAttachmentsById = MutableStateFlow<Map<String, UserMessageAttachments>>(emptyMap())
+
+    private val messageMetaTuple = combine(_messageSourcesById, _messageAttachmentsById) { sources, attachments ->
+        sources to attachments
+    }
 
     private val personalLibraryMediaFlow: Flow<List<AttachedTitleReference>> = combine(
         (moviesRepository?.observeWatchlist() ?: flowOf(emptyList())).onStart { emit(emptyList()) },
@@ -395,7 +401,7 @@ class ChatViewModel(
         ttsTuple,
         historySearchTuple,
         composerLibraryTuple,
-        _messageSourcesById
+        messageMetaTuple
     ) { args ->
         @Suppress("UNCHECKED_CAST")
         val activeId = args[0] as String?
@@ -413,7 +419,10 @@ class ChatViewModel(
         val historyTuple = args[8] as Triple<String, List<ChatConversationEntity>, Int>
         val compLib = args[9] as ComposerLibraryState
         @Suppress("UNCHECKED_CAST")
-        val msgSources = args[10] as Map<String, List<com.laterbox.app.ai.AssistantResponseSource>>
+        val msgMeta = args[10] as Pair<
+            Map<String, List<com.laterbox.app.ai.AssistantResponseSource>>,
+            Map<String, UserMessageAttachments>
+        >
         val effectiveHistoryResults = if (historyTuple.first.isBlank()) recent else historyTuple.second
 
         val activeAt = extractActiveAtMentionQuery(stream.composer)
@@ -454,7 +463,8 @@ class ChatViewModel(
             mentionSuggestions = mentionResults,
             pickerLinks = compLib.pickerLinks,
             pickerMedia = compLib.pickerMedia,
-            messageSourcesById = msgSources
+            messageSourcesById = msgMeta.first,
+            messageAttachmentsById = msgMeta.second
         )
     }.stateIn(
         scope = viewModelScope,
@@ -514,7 +524,13 @@ class ChatViewModel(
 
     fun insertLinkMention(link: com.laterbox.app.domain.model.SavedLink, replaceActiveAt: Boolean = false) {
         val displayLabel = link.title.ifBlank { link.domain }.take(48)
-        val token = "@$displayLabel"
+        val mention = InlineLinkMention(
+            linkId = link.id,
+            displayLabel = displayLabel,
+            url = link.originalUrl,
+            domain = link.domain
+        )
+        val token = mention.inlineToken
         val currentText = _composerText.value
         val activeAt = if (replaceActiveAt) extractActiveAtMentionQuery(currentText) else null
         val updatedText = if (activeAt != null) {
@@ -530,12 +546,6 @@ class ChatViewModel(
         }
         _composerText.value = updatedText
         _dismissedMentionQuery.value = null
-        val mention = InlineLinkMention(
-            linkId = link.id,
-            displayLabel = displayLabel,
-            url = link.originalUrl,
-            domain = link.domain
-        )
         _inlineLinkMentions.value = (_inlineLinkMentions.value + mention).distinctBy { it.linkId }
     }
 
@@ -632,7 +642,18 @@ class ChatViewModel(
     }
 
     fun onComposerTextChange(text: String) {
-        _composerText.value = text
+        val reconciled = reconcileAtomicInlineLinkMentions(
+            oldText = _composerText.value,
+            newText = text,
+            currentMentions = _inlineLinkMentions.value
+        )
+        _composerText.value = reconciled.text
+        if (reconciled.mentions != _inlineLinkMentions.value) {
+            _inlineLinkMentions.value = reconciled.mentions
+        }
+        if (extractActiveAtMentionQuery(reconciled.text) == null) {
+            _dismissedMentionQuery.value = null
+        }
     }
 
     fun clearStatusNotice() {
@@ -719,6 +740,10 @@ class ChatViewModel(
         pendingConsentConversationId = null
         _activeConversationId.value = null
         _statusNotice.value = null
+        _inlineLinkMentions.value = emptyList()
+        _attachedTitles.value = emptyList()
+        _attachedContext.value = null
+        _dismissedMentionQuery.value = null
         _newChatRotationSeed.value = _newChatRotationSeed.value + 1
     }
 
@@ -729,6 +754,10 @@ class ChatViewModel(
             pendingConsentConversationId = null
             _activeConversationId.value = conversationId
             _statusNotice.value = null
+            _inlineLinkMentions.value = emptyList()
+            _attachedTitles.value = emptyList()
+            _attachedContext.value = null
+            _dismissedMentionQuery.value = null
         }
     }
 
@@ -813,21 +842,34 @@ class ChatViewModel(
 
     fun sendMessage(prompt: String) {
         val trimmed = prompt.trim()
-        if (trimmed.isBlank() || _isStreaming.value) return
         val activeContext = _attachedContext.value
         val attachedTitles = _attachedTitles.value
         val linkMentions = _inlineLinkMentions.value
+        if (trimmed.isBlank() && attachedTitles.isEmpty() && linkMentions.isEmpty()) return
+        if (_isStreaming.value) return
+
         _attachedContext.value = null
         _attachedTitles.value = emptyList()
         _inlineLinkMentions.value = emptyList()
         _dismissedMentionQuery.value = null
 
+        val cleanDisplayText = stripInlineLinkTokensForDisplay(trimmed, linkMentions).ifBlank {
+            when {
+                linkMentions.isNotEmpty() -> "Tell me about this link"
+                attachedTitles.isNotEmpty() -> "Tell me about ${attachedTitles.first().title}"
+                else -> trimmed
+            }
+        }
+        val attachments = UserMessageAttachments(
+            titles = attachedTitles,
+            links = linkMentions
+        )
         val structuredRefs = buildStructuredComposerReferencesBlock(attachedTitles, linkMentions)
-        val effectivePrompt = buildString {
+        val transportPrompt = buildString {
             if (activeContext != null) {
-                append(activeContext.buildContextualPrompt(trimmed))
+                append(activeContext.buildContextualPrompt(cleanDisplayText))
             } else {
-                append(trimmed)
+                append(cleanDisplayText)
             }
             if (structuredRefs.isNotBlank()) {
                 append("\n\n")
@@ -836,16 +878,29 @@ class ChatViewModel(
         }
 
         viewModelScope.launch {
-            val convId = _activeConversationId.value ?: chatRepository.createConversation(trimmed).also {
+            val convId = _activeConversationId.value ?: chatRepository.createConversation(cleanDisplayText).also {
                 _activeConversationId.value = it
             }
-            submitUserPromptToConversation(convId, effectivePrompt)
+            submitUserPromptToConversation(
+                conversationId = convId,
+                displayPrompt = cleanDisplayText,
+                transportPrompt = transportPrompt,
+                attachments = attachments
+            )
         }
     }
 
-    private suspend fun submitUserPromptToConversation(conversationId: String, trimmedPrompt: String) {
-        // Guarantee user prompt is persisted locally BEFORE checking consent / network / remote calls
-        chatRepository.addUserMessage(conversationId, trimmedPrompt)
+    private suspend fun submitUserPromptToConversation(
+        conversationId: String,
+        displayPrompt: String,
+        transportPrompt: String = displayPrompt,
+        attachments: UserMessageAttachments = UserMessageAttachments()
+    ) {
+        // Persist clean natural-language user prompt locally BEFORE checking consent / network
+        val persistedUserMsg = chatRepository.addUserMessage(conversationId, displayPrompt)
+        if (!attachments.isEmpty) {
+            _messageAttachmentsById.value = _messageAttachmentsById.value + (persistedUserMsg.id to attachments)
+        }
 
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
         if (!prefs.assistantEnabled) {
@@ -862,7 +917,7 @@ class ChatViewModel(
         }
         pendingConsentConversationId = null
         analyticsTracker?.trackFeatureUsed("assistant_chat")
-        generateAssistantReply(conversationId, trimmedPrompt)
+        generateAssistantReply(conversationId, transportPrompt)
     }
 
     fun retryMessage(assistantMessageId: String) {

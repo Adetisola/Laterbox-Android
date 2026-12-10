@@ -87,11 +87,11 @@ import com.laterbox.app.ui.theme.rememberReducedMotion
  * Also hosts dictation status, the inline action-approval card and the audio consent prompt so they
  * visually extend from the composer without disturbing input focus or cursor selection.
  */
+const val DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDER: String =
+    "Ask anything or type @ to mention"
+
 val DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDERS: List<String> = listOf(
-    "Ask anything or type @ to mention a title or link…",
-    "Search your Watchlist, Continue Watching, or links…",
-    "Ask to play, download, or summarize something saved…",
-    "Type @ to reference a movie, series, or saved link…"
+    DEFAULT_ASSISTANT_COMPOSER_PLACEHOLDER
 )
 
 @Composable
@@ -408,9 +408,48 @@ private fun PersistentComposerBar(
                         }
                     }
                 }
+                val inlineLinkVisualTransformation = remember(colors.accentPrimary) {
+                    androidx.compose.ui.text.input.VisualTransformation { annotated ->
+                        val raw = annotated.text
+                        if (!raw.contains("🔗 ")) {
+                            androidx.compose.ui.text.input.TransformedText(
+                                annotated,
+                                androidx.compose.ui.text.input.OffsetMapping.Identity
+                            )
+                        } else {
+                            val builder = androidx.compose.ui.text.AnnotatedString.Builder(raw)
+                            val tokenRegex = Regex("🔗 [^\\n🔗]+?(?=  |\\n|\$| (?=[a-zA-Z0-9]))")
+                            // Highlight each 🔗 attachment token in terracotta accent
+                            var searchFrom = 0
+                            while (searchFrom < raw.length) {
+                                val start = raw.indexOf("🔗 ", searchFrom)
+                                if (start < 0) break
+                                // Highlight up to double-space, newline, next 🔗, or 31 chars
+                                val endLimit = (start + 32).coerceAtMost(raw.length)
+                                val nextLink = raw.indexOf("🔗 ", start + 3).takeIf { it in (start + 3)..endLimit }
+                                val nextNl = raw.indexOf('\n', start + 3).takeIf { it in (start + 3)..endLimit }
+                                val end = listOfNotNull(nextLink, nextNl, endLimit).min()
+                                builder.addStyle(
+                                    style = androidx.compose.ui.text.SpanStyle(
+                                        color = colors.accentPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    start = start,
+                                    end = end
+                                )
+                                searchFrom = end
+                            }
+                            androidx.compose.ui.text.input.TransformedText(
+                                builder.toAnnotatedString(),
+                                androidx.compose.ui.text.input.OffsetMapping.Identity
+                            )
+                        }
+                    }
+                }
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
+                    visualTransformation = inlineLinkVisualTransformation,
                     singleLine = false,
                     maxLines = 5,
                     textStyle = textStyle,

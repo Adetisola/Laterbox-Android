@@ -50,9 +50,17 @@ class AssistantComposerMentionsCheckpoint5Test {
     )
 
     @Test
-    fun extractActiveAtMentionQuery_requiresTwoCharsAndWhitespaceBoundary_andIgnoresEmails() {
-        assertNull(extractActiveAtMentionQuery("@"))
-        assertNull(extractActiveAtMentionQuery("@a"))
+    fun extractActiveAtMentionQuery_triggersImmediatelyOnAt_andIgnoresEmails() {
+        val bareAt = extractActiveAtMentionQuery("@")
+        assertNotNull(bareAt)
+        assertEquals(0, bareAt!!.startIndex)
+        assertEquals(1, bareAt.endIndex)
+        assertEquals("", bareAt.query)
+
+        val singleChar = extractActiveAtMentionQuery("@a")
+        assertNotNull(singleChar)
+        assertEquals("a", singleChar!!.query)
+
         assertNull(extractActiveAtMentionQuery("email me at user@example.com"))
         assertNull(extractActiveAtMentionQuery("@ "))
 
@@ -69,7 +77,7 @@ class AssistantComposerMentionsCheckpoint5Test {
     }
 
     @Test
-    fun rankMentionSuggestions_ordersExactThenPrefixThenWordBoundaryThenSubstringAndRecency() {
+    fun rankMentionSuggestions_returnsRecentOnEmptyQuery_andRanksMatchesDeterministically() {
         val media = listOf(
             AttachedTitleReference("moviebox", "1", "Dune", "movie", null, 2021, recencyMs = 100L),
             AttachedTitleReference("moviebox", "2", "Dune: Part Two", "movie", null, 2024, recencyMs = 500L),
@@ -80,6 +88,11 @@ class AssistantComposerMentionsCheckpoint5Test {
             sampleLink(10L, "Dune Review Essay", "nytimes.com", createdAt = 200L)
         )
 
+        // Immediate @ (empty query) returns recent links & media immediately
+        val immediate = rankMentionSuggestions("", media, links)
+        assertTrue(immediate.isNotEmpty())
+        assertEquals("Dune Review Essay", immediate.first().primaryLabel)
+
         val ranked = rankMentionSuggestions("dune", media, links)
         assertEquals("Dune", ranked[0].primaryLabel)
         // Next tier: prefix matches sorted by recency (Dune: Part Two @500 > Dune Review Essay @200)
@@ -88,6 +101,40 @@ class AssistantComposerMentionsCheckpoint5Test {
         // Word-boundary match before mid-word substring match
         assertEquals("Beyond the Dune", ranked[3].primaryLabel)
         assertEquals("Sandunes Documentary", ranked[4].primaryLabel)
+    }
+
+    @Test
+    fun atomicInlineLinkMention_backspaceDeletesEntireTokenAndDropsAuthoritativeReference() {
+        val link = InlineLinkMention(
+            linkId = 42L,
+            displayLabel = "Very Long Design Systems Architecture Guide For Mobile Apps",
+            url = "https://laterbox.xyz/guide",
+            domain = "laterbox.xyz"
+        )
+        // Long title ellipsises cleanly
+        assertTrue(link.ellipsizedLabel.endsWith("…"))
+        assertTrue(link.ellipsizedLabel.length <= 28)
+
+        val composed = "Summarise ${link.inlineToken}"
+        // Simulate single Backspace at the end of the inline token
+        val afterOneBackspace = composed.dropLast(1)
+        val reconciled = reconcileAtomicInlineLinkMentions(
+            oldText = composed,
+            newText = afterOneBackspace,
+            currentMentions = listOf(link)
+        )
+        assertEquals("Summarise ", reconciled.text)
+        assertTrue("Deleted attachment must be removed from authoritative list", reconciled.mentions.isEmpty())
+
+        // Selecting a link token does not re-trigger @ popover
+        assertNull(extractActiveAtMentionQuery(composed))
+
+        // Display stripping leaves natural user wording without serialized markers
+        assertEquals("Summarise", stripInlineLinkTokensForDisplay(composed, listOf(link)))
+        assertEquals(
+            "Summarise this link",
+            stripTransportMetadataForDisplay("Summarise this link\n\n[Referenced Saved Links]\n- link_id=42")
+        )
     }
 
     @Test
