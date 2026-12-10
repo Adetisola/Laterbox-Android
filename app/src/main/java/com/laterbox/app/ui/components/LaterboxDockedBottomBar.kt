@@ -167,13 +167,22 @@ fun LaterboxDockedBottomBar(
         )
     }
 
-    val lipProtrusionDp = if (showAssistantLip) 14.dp else 0.dp
-
-    Box(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (showAssistantLip && !isAssistantHudExpanded) {
+            AssistantDockLip(
+                isExpanded = false,
+                onTap = { onAssistantLipTap?.invoke() },
+                onLongPress = { onAssistantLipLongPress?.invoke() },
+                onDragExpand = { onAssistantLipDragExpand?.invoke() ?: onAssistantLipTap?.invoke() },
+                onDragCollapse = { onAssistantLipDragCollapse?.invoke() ?: onAssistantLipTap?.invoke() }
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = lipProtrusionDp)
                 .laterboxFrostedChrome(
                     hazeState = hazeState,
                     baseColor = colors.surfacePrimary,
@@ -346,75 +355,91 @@ fun LaterboxDockedBottomBar(
             }
         }
         }
+    }
+}
 
-        if (showAssistantLip) {
-            val lipContainerColor = if (colors.isDark) Color.White else Color(0xFF141414)
-            val lipContentColor = if (colors.isDark) Color(0xFF141414) else Color.White
-            val lipBorderColor = if (colors.isDark) Color.Black.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.22f)
-            val lipShape = RoundedCornerShape(
-                topStart = 12.dp,
-                topEnd = 12.dp,
-                bottomStart = 6.dp,
-                bottomEnd = 6.dp
-            )
-            var dragAccumulator by remember { mutableFloatStateOf(0f) }
+/**
+ * Shared Assistant tab-lip that attaches flush to the top edge of the dock background when
+ * collapsed and moves up attached directly to the top edge of the expanded Assistant composer.
+ * Uses rounded top corners with sharp flat bottom corners and theme-consistent surface tokens.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun AssistantDockLip(
+    isExpanded: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+    onDragExpand: () -> Unit,
+    onDragCollapse: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LaterboxTheme.colors
+    val lipContainerColor = colors.surfaceElevated
+    val lipContentColor = colors.textPrimary
+    val lipBorderColor = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.75f else 0.85f)
+    val lipShape = RoundedCornerShape(
+        topStart = 12.dp,
+        topEnd = 12.dp,
+        bottomStart = 0.dp,
+        bottomEnd = 0.dp
+    )
+    var dragAccumulator by remember { mutableFloatStateOf(0f) }
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .size(width = 58.dp, height = 28.dp)
-                    .pointerInput(isAssistantHudExpanded) {
-                        detectVerticalDragGestures(
-                            onDragStart = { dragAccumulator = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                dragAccumulator += dragAmount
-                            },
-                            onDragEnd = {
-                                if (dragAccumulator < -24f && !isAssistantHudExpanded) {
-                                    onAssistantLipDragExpand?.invoke() ?: onAssistantLipTap?.invoke()
-                                } else if (dragAccumulator > 24f && isAssistantHudExpanded) {
-                                    onAssistantLipDragCollapse?.invoke() ?: onAssistantLipTap?.invoke()
-                                }
-                                dragAccumulator = 0f
-                            },
-                            onDragCancel = { dragAccumulator = 0f }
-                        )
-                    }
-                    .combinedClickable(
-                        role = Role.Button,
-                        onClickLabel = if (isAssistantHudExpanded) "Collapse Laterbox Assistant" else "Expand Laterbox Assistant",
-                        onLongClickLabel = "Open full Laterbox Assistant",
-                        onClick = { onAssistantLipTap?.invoke() },
-                        onLongClick = { onAssistantLipLongPress?.invoke() }
-                    )
-                    .semantics {
-                        contentDescription = if (isAssistantHudExpanded) {
-                            "Collapse Laterbox Assistant"
-                        } else {
-                            "Open Laterbox Assistant"
+    Box(
+        modifier = modifier
+            .size(width = 58.dp, height = 24.dp)
+            .pointerInput(isExpanded) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragAccumulator = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        dragAccumulator += dragAmount
+                    },
+                    onDragEnd = {
+                        if (dragAccumulator < -24f && !isExpanded) {
+                            onDragExpand()
+                        } else if (dragAccumulator > 24f && isExpanded) {
+                            onDragCollapse()
                         }
-                    }
-                    .testTag("dock_assistant_lip"),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                Surface(
-                    shape = lipShape,
-                    color = lipContainerColor,
-                    border = BorderStroke(0.75.dp, lipBorderColor),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier.size(width = 48.dp, height = 22.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(
-                                id = if (isAssistantHudExpanded) LaterboxIcons.ChevronDown else LaterboxIcons.Sparkles
-                            ),
-                            contentDescription = null,
-                            tint = lipContentColor,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
+                        dragAccumulator = 0f
+                    },
+                    onDragCancel = { dragAccumulator = 0f }
+                )
+            }
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = if (isExpanded) "Collapse Laterbox Assistant" else "Expand Laterbox Assistant",
+                onLongClickLabel = "Open full Laterbox Assistant",
+                onClick = onTap,
+                onLongClick = onLongPress
+            )
+            .semantics {
+                contentDescription = if (isExpanded) {
+                    "Collapse Laterbox Assistant"
+                } else {
+                    "Open Laterbox Assistant"
                 }
+            }
+            .testTag("dock_assistant_lip"),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            shape = lipShape,
+            color = lipContainerColor,
+            border = BorderStroke(0.75.dp, lipBorderColor),
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .size(width = 48.dp, height = 22.dp)
+                .testTag("dock_assistant_lip_surface")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(
+                        id = if (isExpanded) LaterboxIcons.ChevronDown else LaterboxIcons.Sparkles
+                    ),
+                    contentDescription = null,
+                    tint = lipContentColor,
+                    modifier = Modifier.size(13.dp)
+                )
             }
         }
     }

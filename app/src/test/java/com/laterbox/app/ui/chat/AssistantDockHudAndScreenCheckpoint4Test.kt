@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -106,18 +107,27 @@ class AssistantDockHudAndScreenCheckpoint4Test {
             }
         }
 
-        // Protruding central lip is visible; HUD starts collapsed
+        // Protruding central lip is visible on the dock; HUD starts collapsed
         composeRule.onNodeWithTag("dock_assistant_lip").assertIsDisplayed()
         composeRule.onNodeWithTag("floating_assistant_hud").assertDoesNotExist()
 
-        // Tap lip -> expands HUD with compact reply sheet + Open Assistant
+        // Tap lip -> expands simplified HUD; lip moves up attached to composer (only 1 lip in tree)
         composeRule.onNodeWithTag("dock_assistant_lip").performClick()
         composeRule.onNodeWithTag("floating_assistant_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("dock_assistant_lip").assertIsDisplayed()
         composeRule.onNodeWithTag("floating_assistant_hud_reply_sheet").assertIsDisplayed()
         composeRule.onNodeWithText("You have 3 titles saved in your Watchlist.").assertIsDisplayed()
 
-        // Tap Open Assistant -> hands off cleanly and collapses HUD
-        composeRule.onNodeWithTag("floating_assistant_hud_open_full").performClick()
+        // Removed header, Open Assistant button, and Close X must not appear
+        composeRule.onNodeWithTag("floating_assistant_hud_open_full").assertDoesNotExist()
+        composeRule.onNodeWithTag("floating_assistant_hud_close").assertDoesNotExist()
+        composeRule.onNodeWithText("Laterbox Assistant").assertDoesNotExist()
+
+        // Add (+) button is visible and functional in the dock HUD
+        composeRule.onNodeWithContentDescription("Add link").assertIsDisplayed()
+
+        // Tap reply sheet -> hands off cleanly to full Assistant and collapses HUD
+        composeRule.onNodeWithTag("floating_assistant_hud_reply_sheet").performClick()
         assertEquals(1, fullAssistantOpens)
         assertFalse(hudExpanded)
 

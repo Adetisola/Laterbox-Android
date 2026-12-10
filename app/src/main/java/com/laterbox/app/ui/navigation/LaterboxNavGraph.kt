@@ -2766,6 +2766,11 @@ fun LaterboxApp(
                                         onComposerTextChange = chatViewModel::onComposerTextChange,
                                         onSendMessage = { chatViewModel.sendCurrentMessage() },
                                         onStopStreaming = { chatViewModel.cancelStreaming() },
+                                        onAttachLink = { link -> chatViewModel.insertLinkMention(link) },
+                                        onAttachTitle = { titleRef -> chatViewModel.attachTitleReference(titleRef) },
+                                        onRemoveAttachedTitle = { key -> chatViewModel.removeAttachedTitle(key) },
+                                        onSelectMentionSuggestion = { suggestion -> chatViewModel.selectMentionSuggestion(suggestion) },
+                                        onDismissMentionPopover = { chatViewModel.dismissMentionSuggestions() },
                                         onDenyAction = { chatViewModel.dismissMutatingAction() },
                                         onAllowActionOnce = { chatViewModel.confirmMutatingAction() },
                                         onAlwaysAllowAction = { chatViewModel.alwaysAllowMutatingActionInConversation() }
@@ -2787,6 +2792,7 @@ fun LaterboxApp(
                                     LaterboxDestination.MoviesWatchlist.route -> DockedContextualAction.WATCHLIST
                                     else -> null
                                 }
+                                if (!(isAssistantHudExpanded && isImeVisible)) {
                                 LaterboxDockedBottomBar(
                                     currentDestination = dockedDestination,
                                     activeContextualAction = activeContextualAction,
@@ -2858,6 +2864,7 @@ fun LaterboxApp(
                                     },
                                     modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height }
                                 )
+                                }
                             }
                         }
                     }
