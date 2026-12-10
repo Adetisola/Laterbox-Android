@@ -23,13 +23,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,18 +60,23 @@ import com.laterbox.app.ui.components.LaterboxIcons
 import com.laterbox.app.ui.components.laterboxBackdropSource
 import com.laterbox.app.ui.theme.LaterboxTheme
 import com.laterbox.app.ui.theme.LocalLaterboxBottomChromePadding
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 @Composable
 fun ProfileScreen(
     uiState: ProfileUiState,
-    accountState: AccountSessionState,
+    accountState: AccountSessionState = AccountSessionState(),
     unreadNotificationsCount: Int,
     onNotificationsClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    onCreateAccountClick: () -> Unit,
-    onSignInClick: () -> Unit,
-    onSignOutClick: () -> Unit,
+    onCreateAccountClick: () -> Unit = {},
+    onSignInClick: () -> Unit = {},
+    onSignOutClick: () -> Unit = {},
+    localDisplayName: String = "",
+    localPhotoUri: String? = null,
+    onUpdateDisplayName: (String) -> Unit = {},
+    onUpdateProfilePhoto: (String?) -> Unit = {},
     onOpenHistory: () -> Unit,
     onOpenHistoryEntry: (ProfileHistoryEntry) -> Unit,
     onOpenLikedTitles: () -> Unit,
@@ -123,11 +131,11 @@ fun ProfileScreen(
             verticalArrangement = Arrangement.spacedBy(spacing.lg)
         ) {
             item(key = "profile_account_overview") {
-                ProfileAccountOverviewSection(
-                    accountState = accountState,
-                    onCreateAccountClick = onCreateAccountClick,
-                    onSignInClick = onSignInClick,
-                    onSignOutClick = onSignOutClick,
+                LocalProfileIdentitySection(
+                    displayName = localDisplayName.ifBlank { accountState.displayName },
+                    photoUri = localPhotoUri ?: accountState.photoUrl,
+                    onUpdateDisplayName = onUpdateDisplayName,
+                    onUpdateProfilePhoto = onUpdateProfilePhoto,
                     modifier = Modifier.padding(horizontal = spacing.base)
                 )
             }
@@ -402,152 +410,190 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun ProfileAccountOverviewSection(
-    accountState: AccountSessionState,
-    onCreateAccountClick: () -> Unit,
-    onSignInClick: () -> Unit,
-    onSignOutClick: () -> Unit,
+private fun LocalProfileIdentitySection(
+    displayName: String,
+    photoUri: String?,
+    onUpdateDisplayName: (String) -> Unit,
+    onUpdateProfilePhoto: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var draftName by remember(displayName) { mutableStateOf(displayName) }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("profile_account_overview"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(colors.surfaceSecondary)
-                    .border(1.dp, colors.borderSubtle, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                val photoUrl = accountState.photoUrl
-                var avatarLoadFailed by remember(photoUrl) { mutableStateOf(false) }
-                if (accountState.isSignedIn && !photoUrl.isNullOrBlank() && !avatarLoadFailed) {
-                    val avatarContext = LocalContext.current
-                    val avatarRequest = remember(avatarContext, photoUrl) {
-                        com.laterbox.app.movies.ui.LaterboxImageRequests.avatar(avatarContext, photoUrl)
+    val photoPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val persistedPath = runCatching {
+                    val dir = java.io.File(context.filesDir, "profile").apply { mkdirs() }
+                    val target = java.io.File(dir, "avatar_${System.currentTimeMillis()}.jpg")
+                    dir.listFiles()?.filter { it.name.startsWith("avatar_") }?.forEach {
+                        runCatching { it.delete() }
                     }
-                    AsyncImage(
-                        model = avatarRequest,
-                        contentDescription = "Profile photo",
-                        contentScale = ContentScale.Crop,
-                        onError = { avatarLoadFailed = true },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                    )
-                } else {
-                    ProfileAvatarFallback(accountState = accountState)
+                    context.contentResolver.openInputStream(pickedUri)?.use { input ->
+                        java.io.FileOutputStream(target).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    target.takeIf { it.exists() && it.length() > 0L }?.toURI()?.toString()
+                }.getOrNull()
+                if (persistedPath != null) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onUpdateProfilePhoto(persistedPath)
+                    }
                 }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (accountState.isSignedIn) {
-                    val primaryName = accountState.displayName.ifBlank {
-                        accountState.email.substringBefore('@').ifBlank { "Laterbox Account" }
-                    }
-                    Text(
-                        text = primaryName,
-                        style = typography.titleLarge.copy(fontSize = 20.sp),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (accountState.email.isNotBlank()) {
-                        Text(
-                            text = accountState.email,
-                            style = typography.metaText,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "Guest profile",
-                        style = typography.titleLarge.copy(fontSize = 20.sp),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Sign in to sync your watchlist, history, and collections.",
-                        style = typography.metaText,
-                        color = colors.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        if (accountState.isSignedIn) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                com.laterbox.app.ui.components.LaterboxSecondaryButton(
-                    text = "Sign Out",
-                    onClick = onSignOutClick,
-                    modifier = Modifier.testTag("profile_sign_out_button")
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                com.laterbox.app.ui.components.LaterboxPrimaryButton(
-                    text = "Create Account",
-                    onClick = onCreateAccountClick,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("profile_create_account_button")
-                )
-                com.laterbox.app.ui.components.LaterboxSecondaryButton(
-                    text = "Sign In",
-                    onClick = onSignInClick,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("profile_sign_in_button")
-                )
             }
         }
     }
-}
 
-@Composable
-private fun ProfileAvatarFallback(accountState: AccountSessionState) {
-    val colors = LaterboxTheme.colors
-    val typography = LaterboxTheme.typography
-    val initial = accountState.displayName.firstOrNull()?.uppercaseChar()
-        ?: accountState.email.firstOrNull()?.uppercaseChar()
-    if (accountState.isSignedIn && initial != null) {
-        Text(
-            text = initial.toString(),
-            style = typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
-            color = colors.accentPrimary
-        )
-    } else {
-        Icon(
-            painter = painterResource(id = LaterboxIcons.User),
-            contentDescription = null,
-            modifier = Modifier.size(28.dp),
-            tint = colors.textSecondary
+    val effectiveName = displayName.trim().ifBlank { "Laterbox Reader" }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("profile_local_identity"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(colors.surfaceSecondary)
+                .border(1.dp, colors.borderSubtle, CircleShape)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Change profile photo"
+                ) {
+                    photoPickerLauncher.launch(
+                        androidx.activity.result.PickVisualMediaRequest(
+                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                        )
+                    )
+                }
+                .testTag("profile_avatar_picker"),
+            contentAlignment = Alignment.Center
+        ) {
+            var avatarLoadFailed by remember(photoUri) { mutableStateOf(false) }
+            if (!photoUri.isNullOrBlank() && !avatarLoadFailed) {
+                val avatarRequest = remember(context, photoUri) {
+                    com.laterbox.app.movies.ui.LaterboxImageRequests.avatar(context, photoUri)
+                }
+                AsyncImage(
+                    model = avatarRequest,
+                    contentDescription = "Profile photo",
+                    contentScale = ContentScale.Crop,
+                    onError = { avatarLoadFailed = true },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            } else {
+                val initial = displayName.trim().firstOrNull()?.uppercaseChar()
+                if (initial != null) {
+                    Text(
+                        text = initial.toString(),
+                        style = typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.accentPrimary
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(id = LaterboxIcons.User),
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                        tint = colors.textSecondary
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Edit display name"
+                ) {
+                    draftName = displayName
+                    showEditNameDialog = true
+                }
+                .testTag("profile_name_edit_trigger"),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = effectiveName,
+                style = typography.titleLarge.copy(fontSize = 20.sp),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("profile_display_name")
+            )
+            Text(
+                text = "Tap to personalise name or photo",
+                style = typography.metaText,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    if (showEditNameDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            containerColor = colors.surfacePrimary,
+            title = {
+                Text(
+                    text = "Edit Profile",
+                    style = typography.uiMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = draftName,
+                        onValueChange = { draftName = it.take(50) },
+                        label = { Text("Display name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_name_input")
+                    )
+                    if (!photoUri.isNullOrBlank()) {
+                        TextButton(
+                            onClick = {
+                                onUpdateProfilePhoto(null)
+                                showEditNameDialog = false
+                            },
+                            modifier = Modifier.testTag("profile_remove_photo_button")
+                        ) {
+                            Text("Remove profile photo", color = colors.textSecondary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateDisplayName(draftName.trim())
+                        showEditNameDialog = false
+                    },
+                    modifier = Modifier.testTag("profile_save_name_button")
+                ) {
+                    Text("Save", color = colors.accentPrimary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditNameDialog = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
         )
     }
 }

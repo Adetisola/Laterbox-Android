@@ -168,29 +168,67 @@ object WeeklyRecapShareRenderer {
         return bitmap
     }
 
+    internal const val SHARE_CACHE_SUBDIR = "share_cards"
+    internal const val SHARE_FILE_NAME = "laterbox_week_recap.png"
+
+    internal fun createShareChooserIntent(
+        context: Context,
+        uri: android.net.Uri,
+        weekLabel: String
+    ): Intent {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, "My week in Laterbox ($weekLabel)")
+            clipData = android.content.ClipData.newRawUri("Laterbox Weekly Recap", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(shareIntent, "Share Your Week in Laterbox").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    }
+
+    internal fun renderAndWriteShareFile(
+        context: Context,
+        data: WeeklyRecapData,
+        isDark: Boolean
+    ): File {
+        val bitmap = renderBitmap(data, isDark)
+        val dir = File(context.cacheDir, SHARE_CACHE_SUBDIR).apply { mkdirs() }
+        // Clean up any stale previous recap files in share_cards
+        dir.listFiles()?.filter { it.name.startsWith("laterbox_week_recap") }?.forEach {
+            runCatching { it.delete() }
+        }
+        val file = File(dir, SHARE_FILE_NAME)
+        try {
+            FileOutputStream(file).use { out ->
+                val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                if (!ok) error("Failed to encode weekly recap PNG")
+                out.flush()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+        if (!file.exists() || file.length() <= 0L) {
+            error("Generated weekly recap image file is empty")
+        }
+        return file
+    }
+
     suspend fun shareWeeklyRecap(
         context: Context,
         data: WeeklyRecapData,
         isDark: Boolean
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val bitmap = renderBitmap(data, isDark)
-            val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
-            val file = File(dir, "laterbox_week_recap.png")
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
-            }
-            bitmap.recycle()
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, "My week in Laterbox (${data.weekLabel})")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val chooser = Intent.createChooser(intent, "Share Your Week in Laterbox").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+    ): Result<Unit> = runCatching {
+        val uri = withContext(Dispatchers.IO) {
+            val file = renderAndWriteShareFile(context, data, isDark)
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }
+        val chooser = createShareChooserIntent(context, uri, data.weekLabel)
+        withContext(kotlinx.coroutines.Dispatchers.Main) {
             context.startActivity(chooser)
         }
     }

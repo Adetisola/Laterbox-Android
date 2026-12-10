@@ -1991,7 +1991,6 @@ fun LaterboxApp(
 
                             com.laterbox.app.ui.profile.ProfileScreen(
                                 uiState = profileUiState,
-                                accountState = accountSessionState,
                                 unreadNotificationsCount = unreadNotificationCount,
                                 onNotificationsClick = {
                                     navController.navigate(LaterboxDestination.NotificationHistory.route)
@@ -1999,17 +1998,15 @@ fun LaterboxApp(
                                 onSettingsClick = {
                                     navController.navigate(LaterboxDestination.Settings.route)
                                 },
-                                onCreateAccountClick = {
-                                    profileAuthCreateMode = true
-                                    showProfileAuthDialog = true
+                                localDisplayName = preferences.userName,
+                                localPhotoUri = preferences.accountPhotoUrl,
+                                onUpdateDisplayName = { name ->
+                                    settingsViewModel.setUserName(name)
+                                    toastController.showSuccess("Profile updated")
                                 },
-                                onSignInClick = {
-                                    profileAuthCreateMode = false
-                                    showProfileAuthDialog = true
-                                },
-                                onSignOutClick = {
-                                    settingsViewModel.signOutAndIsolate()
-                                    toastController.showSuccess("Signed out")
+                                onUpdateProfilePhoto = { uri ->
+                                    settingsViewModel.setLocalProfilePhotoUri(uri)
+                                    toastController.showSuccess(if (uri != null) "Profile photo updated" else "Profile photo removed")
                                 },
                                 onOpenHistory = {
                                     navController.navigate(LaterboxDestination.MoviesViewingHistory.route)

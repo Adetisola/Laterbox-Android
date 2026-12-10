@@ -97,7 +97,6 @@ fun SettingsCard(
             .padding(horizontal = spacing.base)
             .clip(RoundedCornerShape(spacing.radiusMedium))
             .background(colors.surfacePrimary)
-            .border(spacing.hairline, colors.borderSubtle, RoundedCornerShape(spacing.radiusMedium))
             .padding(spacing.md)
     ) {
         content()

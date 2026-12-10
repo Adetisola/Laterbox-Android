@@ -251,6 +251,12 @@ class SettingsViewModel(
         }
     }
 
+    fun setLocalProfilePhotoUri(uri: String?) {
+        viewModelScope.launch {
+            userPreferencesRepository.setLocalProfilePhotoUri(uri)
+        }
+    }
+
     fun setAccessibilityCaptureEnabled(enabled: Boolean) {
         viewModelScope.launch {
             userPreferencesRepository.setAccessibilityCaptureEnabled(enabled)

@@ -90,27 +90,66 @@ object WeeklyRecapCalculator {
             return (dow - 1).coerceIn(0, 6)
         }
 
-        val weekSavedLinks = links.filter { inWindow(it.createdAt) }
-        val weekReadLinks = links.filter { link ->
+        // Deduplicate links by id / normalized URL within the local week window
+        val deduplicatedLinks = links
+            .filter { it.originalUrl.isNotBlank() || it.normalizedUrl.isNotBlank() }
+            .distinctBy { it.normalizedUrl.ifBlank { "id:${it.id}" } }
+
+        val weekSavedLinks = deduplicatedLinks.filter { inWindow(it.createdAt) }
+        val weekReadLinks = deduplicatedLinks.filter { link ->
             link.isRead && inWindow(link.updatedAt)
         }
-        val inboxUnreadCount = links.count { !it.isArchived && !it.isRead }
+        val inboxUnreadCount = deduplicatedLinks.count { !it.isArchived && !it.isRead }
 
-        val weekWatch = watchHistory.filter { !it.isTrailer && inWindow(it.lastWatchedAt) }
-        val distinctWatchedTitles = weekWatch.map { it.canonicalId ?: it.compositeId }.distinct().size
-        val episodesCompleted = weekWatch.count { it.isCompleted }
-        val watchTimeMs = weekWatch.sumOf { entry ->
-            when {
-                entry.positionMs > 0L -> entry.positionMs
-                entry.isCompleted && entry.durationMs > 0L -> entry.durationMs
+        // Filter non-trailer watch history inside the week window and deduplicate per (titleKey, season, episode)
+        val rawWeekWatch = watchHistory
+            .filter { !it.isTrailer && inWindow(it.lastWatchedAt) }
+            .filter { (it.canonicalId?.isNotBlank() == true) || it.compositeId.isNotBlank() }
+        val weekWatch = rawWeekWatch
+            .groupBy { entry ->
+                val titleKey = entry.canonicalId?.takeIf { c -> c.isNotBlank() } ?: entry.compositeId
+                Triple(titleKey, entry.seasonNumber ?: -1, entry.episodeNumber ?: -1)
+            }
+            .values
+            .map { group -> group.maxBy { it.lastWatchedAt } }
+
+        val distinctWatchedTitles = weekWatch
+            .map { it.canonicalId?.takeIf { c -> c.isNotBlank() } ?: it.compositeId }
+            .distinct()
+            .size
+
+        // Count only completed TV episodes (never completed movies)
+        val episodesCompleted = weekWatch.count { entry ->
+            val isEpisode = entry.seasonNumber != null ||
+                entry.episodeNumber != null ||
+                entry.kind.equals("tv_series", ignoreCase = true) ||
+                entry.kind.equals("series", ignoreCase = true)
+            entry.isCompleted && isEpisode
+        }
+
+        val maxReasonableEntryMs = 12L * 3_600_000L
+        fun validWatchMs(entry: MovieWatchHistoryEntity): Long {
+            val dur = entry.durationMs.coerceIn(0L, maxReasonableEntryMs)
+            val pos = entry.positionMs.coerceAtLeast(0L)
+            return when {
+                pos > 0L && dur > 0L -> pos.coerceAtMost(dur)
+                pos > 0L -> pos.coerceAtMost(maxReasonableEntryMs)
+                entry.isCompleted && dur > 0L -> dur
                 else -> 0L
             }
         }
+        val watchTimeMs = weekWatch.sumOf { validWatchMs(it) }
         val watchTimeMinutes = (watchTimeMs / 60_000L).coerceAtLeast(0L)
 
-        val weekDownloads = downloads.count {
-            it.fileStatus.equals("AVAILABLE", ignoreCase = true) && inWindow(it.createdAt)
-        }
+        // Count only verified AVAILABLE downloads with valid file path/size, deduplicated
+        val weekDownloads = downloads
+            .filter {
+                it.fileStatus.equals("AVAILABLE", ignoreCase = true) &&
+                    inWindow(it.createdAt) &&
+                    (it.localPath.isNotBlank() || it.fileSize > 0L)
+            }
+            .distinctBy { it.localPath.ifBlank { it.id } }
+            .size
 
         val savedPerDay = IntArray(7)
         val watchedPerDay = IntArray(7)
@@ -135,8 +174,19 @@ object WeeklyRecapCalculator {
             .take(3)
             .map { it.key to it.value }
 
+        // Top title by total watch time in the week (tie-breaking by count, then recency)
         val topTitleName = weekWatch
-            .maxByOrNull { it.lastWatchedAt }
+            .filter { it.title.isNotBlank() }
+            .groupBy { it.canonicalId?.takeIf { c -> c.isNotBlank() } ?: it.compositeId }
+            .values
+            .maxWithOrNull(
+                compareBy<List<MovieWatchHistoryEntity>>(
+                    { list -> list.sumOf { validWatchMs(it) } },
+                    { list -> list.size },
+                    { list -> list.maxOf { it.lastWatchedAt } }
+                )
+            )
+            ?.maxByOrNull { it.lastWatchedAt }
             ?.title
             ?.takeIf { it.isNotBlank() }
 

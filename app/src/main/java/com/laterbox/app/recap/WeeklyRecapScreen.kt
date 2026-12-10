@@ -63,7 +63,8 @@ fun WeeklyRecapScreen(
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
     val context = LocalContext.current
-    val isDark = isSystemInDarkTheme()
+    val isDark = colors.isDark
+    val toastController = com.laterbox.app.ui.components.LocalLaterboxToastController.current
     val scope = rememberCoroutineScope()
 
     var weeksAgo by remember { mutableIntStateOf(0) }
@@ -361,8 +362,11 @@ fun WeeklyRecapScreen(
                     onClick = {
                         scope.launch {
                             isSharing = true
-                            WeeklyRecapShareRenderer.shareWeeklyRecap(context, data, isDark)
+                            val result = WeeklyRecapShareRenderer.shareWeeklyRecap(context, data, isDark)
                             isSharing = false
+                            result.onFailure {
+                                toastController?.showError("Couldn't share recap image. Please try again.")
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()

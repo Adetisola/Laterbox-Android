@@ -840,6 +840,17 @@ class UserPreferencesRepository(
         }
     }
 
+    suspend fun setLocalProfilePhotoUri(uri: String?) {
+        val clean = uri?.trim()?.takeIf { it.isNotBlank() }
+        dataStore.edit { preferences ->
+            if (clean != null) {
+                preferences[PreferencesKeys.ACCOUNT_PHOTO_URL] = clean
+            } else {
+                preferences.remove(PreferencesKeys.ACCOUNT_PHOTO_URL)
+            }
+        }
+    }
+
     suspend fun setSmartRemindersEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.SMART_REMINDERS_ENABLED] = enabled

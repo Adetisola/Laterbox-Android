@@ -108,18 +108,11 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.width(spacing.sm))
 
-            Column {
-                Text(
-                    text = "Settings",
-                    style = typography.displayLarge,
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = "Preferences, media, storage, and privacy",
-                    style = typography.metaText,
-                    color = colors.textSecondary
-                )
-            }
+            Text(
+                text = "Settings",
+                style = typography.displayLarge,
+                color = colors.textPrimary
+            )
         }
 
         SettingsDivider()
@@ -133,65 +126,40 @@ fun SettingsScreen(
         ) {
             Spacer(modifier = Modifier.height(spacing.sm))
 
-            AccountSyncSettingsCard(
-                preferences = preferences,
-                accountState = accountState,
-                isBusy = isAccountBusy,
-                onOpenSignIn = {
-                    onClearAccountMessages()
-                    showAccountAuthDialog = true
-                },
-                onSyncNow = onSyncAccountNow,
-                onSignOut = onSignOutAccount,
-                onDeleteCloudData = { showDeleteCloudConfirm = true }
-            )
-
-            Spacer(modifier = Modifier.height(spacing.md))
-
             // Quick Controls: Theme Mode
-            SettingsSectionHeader(title = "Quick Controls")
+            SettingsSectionHeader(title = "Theme")
             SettingsCard {
-                Column(verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
-                    Text(
-                        text = "Theme Mode",
-                        style = typography.uiMedium,
-                        color = colors.textPrimary
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                ) {
+                    ThemeOptionChip(
+                        label = "System",
+                        isSelected = preferences.themeMode == ThemeMode.SYSTEM,
+                        onClick = { onThemeModeChange(ThemeMode.SYSTEM) }
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                    ) {
-                        ThemeOptionChip(
-                            label = "System Default",
-                            isSelected = preferences.themeMode == ThemeMode.SYSTEM,
-                            onClick = { onThemeModeChange(ThemeMode.SYSTEM) }
-                        )
-                        ThemeOptionChip(
-                            label = "Light (Ivory)",
-                            isSelected = preferences.themeMode == ThemeMode.LIGHT,
-                            onClick = { onThemeModeChange(ThemeMode.LIGHT) }
-                        )
-                        ThemeOptionChip(
-                            label = "Dark (Charcoal)",
-                            isSelected = preferences.themeMode == ThemeMode.DARK,
-                            onClick = { onThemeModeChange(ThemeMode.DARK) }
-                        )
-                    }
+                    ThemeOptionChip(
+                        label = "Light",
+                        isSelected = preferences.themeMode == ThemeMode.LIGHT,
+                        onClick = { onThemeModeChange(ThemeMode.LIGHT) }
+                    )
+                    ThemeOptionChip(
+                        label = "Dark",
+                        isSelected = preferences.themeMode == ThemeMode.DARK,
+                        onClick = { onThemeModeChange(ThemeMode.DARK) }
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(spacing.md))
-
-            // Category Navigation Cards (App Storage merged into Data & Storage; About Laterbox moved inline below)
-            SettingsSectionHeader(title = "Categories")
+            Spacer(modifier = Modifier.height(spacing.sm))
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = spacing.base),
-                verticalArrangement = Arrangement.spacedBy(spacing.xs)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 SettingsCategoryRow(
                     iconRes = LaterboxIcons.Sparkles,
@@ -247,8 +215,7 @@ fun SettingsScreen(
                 if (onOpenStarterGuide != null) {
                     SettingsCategoryRow(
                         iconRes = LaterboxIcons.Bookmark,
-                        title = "Starter Guide & Tips",
-                        subtitle = "Revisit welcome guide or add sample article",
+                        title = "Starter Guide",
                         onClick = onOpenStarterGuide,
                         modifier = Modifier.testTag("settings_category_starter_guide")
                     )
@@ -274,25 +241,12 @@ fun SettingsScreen(
                 preferences = preferences,
                 onCloudPersonalizationConsentChange = onCloudPersonalizationConsentChange,
                 onDeleteCloudPersonalizationData = onDeleteCloudData,
-                isDeletingCloudData = isAccountBusy,
+                isDeletingCloudData = false,
             )
 
             Spacer(modifier = Modifier.navigationBarsPadding().height(40.dp))
         }
     }
-
-    SettingsAccountDialogs(
-        showAccountAuthDialog = showAccountAuthDialog,
-        showDeleteCloudConfirm = showDeleteCloudConfirm,
-        accountState = accountState,
-        isBusy = isAccountBusy,
-        onDismissAuth = { showAccountAuthDialog = false },
-        onDismissDeleteConfirm = { showDeleteCloudConfirm = false },
-        onSignInWithEmail = onSignInWithEmail,
-        onCreateAccountWithEmail = onCreateAccountWithEmail,
-        onSendPasswordReset = onSendPasswordReset,
-        onConfirmDeleteCloudData = onDeleteCloudData
-    )
 }
 
 @Composable
@@ -311,14 +265,12 @@ private fun SettingsCategoryRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(spacing.radiusMedium))
-            .background(colors.surfacePrimary)
-            .border(spacing.hairline, colors.borderSubtle, RoundedCornerShape(spacing.radiusMedium))
             .clickable(
                 role = Role.Button,
                 onClickLabel = title,
                 onClick = onClick
             )
-            .padding(horizontal = spacing.md, vertical = spacing.sm)
+            .padding(horizontal = spacing.sm, vertical = spacing.sm)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

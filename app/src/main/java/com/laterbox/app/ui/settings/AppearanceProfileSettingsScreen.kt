@@ -60,10 +60,8 @@ fun AppearanceProfileSettingsScreen(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
         ) {
-            Spacer(modifier = Modifier.height(spacing.xs))
+            Spacer(modifier = Modifier.height(spacing.sm))
 
-            // Appearance: Theme Mode & Font Size
-            SettingsSectionHeader(title = "Appearance")
             SettingsCard {
                 Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
                     Text(
@@ -79,17 +77,17 @@ fun AppearanceProfileSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(spacing.xs)
                     ) {
                         ThemeOptionChip(
-                            label = "System Default",
+                            label = "System",
                             isSelected = preferences.themeMode == ThemeMode.SYSTEM,
                             onClick = { onThemeModeChange(ThemeMode.SYSTEM) }
                         )
                         ThemeOptionChip(
-                            label = "Light (Ivory)",
+                            label = "Light",
                             isSelected = preferences.themeMode == ThemeMode.LIGHT,
                             onClick = { onThemeModeChange(ThemeMode.LIGHT) }
                         )
                         ThemeOptionChip(
-                            label = "Dark (Charcoal)",
+                            label = "Dark",
                             isSelected = preferences.themeMode == ThemeMode.DARK,
                             onClick = { onThemeModeChange(ThemeMode.DARK) }
                         )
