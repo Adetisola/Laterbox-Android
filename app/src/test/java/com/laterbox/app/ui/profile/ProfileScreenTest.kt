@@ -99,10 +99,9 @@ class ProfileScreenTest {
         composeTestRule.onNodeWithTag("profile_settings_button").performClick()
         assertTrue(settingsClicked)
 
-        composeTestRule.onNodeWithTag("profile_create_account_button").assertIsDisplayed().performClick()
-        assertTrue(createdClicked)
-        composeTestRule.onNodeWithTag("profile_sign_in_button").assertIsDisplayed().performClick()
-        assertTrue(signInClicked)
+        composeTestRule.onNodeWithTag("profile_local_identity").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_create_account_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("profile_sign_in_button").assertDoesNotExist()
 
         composeTestRule.onNodeWithText("History").assertIsDisplayed()
         composeTestRule.onNodeWithText("Severance").assertIsDisplayed()

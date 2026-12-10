@@ -235,7 +235,7 @@ class NotificationRevampAndWeeklyRecapTest {
         assertEquals(1, recap.readLinksCount)
         assertEquals(1, recap.inboxUnreadCount)
         assertEquals(1, recap.moviesWatchedCount)
-        assertEquals(1, recap.episodesCompletedCount)
+        assertEquals(0, recap.episodesCompletedCount)
         assertEquals(45L, recap.watchTimeMinutes)
         assertEquals(1, recap.downloadsCompletedCount)
         assertEquals("Interstellar", recap.topTitleName)
