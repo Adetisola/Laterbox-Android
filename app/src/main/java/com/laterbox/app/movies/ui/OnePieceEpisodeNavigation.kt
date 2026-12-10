@@ -92,7 +92,10 @@ object OnePieceEpisodeRangeBuilder {
 
         // Strictly constrained fallback when provider does not supply external IDs
         val canonicalTitle = normalizeCanonicalTitle(summary.title)
-        if (canonicalTitle != "one piece") return false
+        val strippedBaseTitle = stripCommonAnimeSuffixes(canonicalTitle)
+        val isOnePieceTitleMatch = strippedBaseTitle == "one piece" ||
+            (canonicalTitle.startsWith("one piece ") && !lowerTitle.contains("film") && !lowerTitle.contains("movie"))
+        if (!isOnePieceTitleMatch) return false
 
         val maxSeasonEpisodeCount = seasons.maxOfOrNull { season ->
             maxOf(season.episodeCount, season.availableEpisodes.size)
@@ -115,15 +118,16 @@ object OnePieceEpisodeRangeBuilder {
             summary.releaseYear == 1999 -> true
             hasAnimationGenre && (isJapaneseOrigin || effectiveEpisodeTotal >= RANGE_SIZE) -> true
             seasons.size == 1 && effectiveEpisodeTotal >= RANGE_SIZE -> true
-            episodes.size >= RANGE_SIZE -> true
+            effectiveEpisodeTotal >= RANGE_SIZE -> true
             else -> false
         }
     }
 
     /**
      * Dynamically groups available episodes into contiguous 100-episode ranges
-     * ("1–100", "101–200", ..., "1101–1200"), placing unnumbered or special entries
-     * (episodeNumber <= 0) into a trailing "Specials" group without emitting empty ranges.
+     * ("1–100", "101–200", ..., "1101–1150"), capping the final range upper bound
+     * to the actual maximum available episode number and placing unnumbered/special
+     * entries (episodeNumber <= 0) into a trailing "Specials" group without empty ranges.
      */
     fun buildRanges(episodes: List<EpisodeItem>): List<OnePieceEpisodeRangeGroup> {
         if (episodes.isEmpty()) return emptyList()
@@ -143,16 +147,22 @@ object OnePieceEpisodeRangeBuilder {
 
         val result = ArrayList<OnePieceEpisodeRangeGroup>(numberedBuckets.size + 1)
         val sortedBuckets = numberedBuckets.keys.sorted()
+        val lastBucketIndex = sortedBuckets.lastOrNull()
         for (bucketIndex in sortedBuckets) {
             val bucketEpisodes = numberedBuckets[bucketIndex] ?: continue
             if (bucketEpisodes.isEmpty()) continue
-            val startEp = bucketIndex * RANGE_SIZE + 1
-            val endEp = startEp + RANGE_SIZE - 1
             val sorted = bucketEpisodes.sortedWith(
                 compareBy<EpisodeItem> { it.episodeNumber }
                     .thenBy { it.seasonNumber }
                     .thenBy { it.id }
             )
+            val startEp = bucketIndex * RANGE_SIZE + 1
+            val nominalEndEp = startEp + RANGE_SIZE - 1
+            val endEp = if (bucketIndex == lastBucketIndex) {
+                minOf(nominalEndEp, sorted.maxOf { it.episodeNumber })
+            } else {
+                nominalEndEp
+            }
             result += OnePieceEpisodeRangeGroup(
                 key = "range_${startEp}_${endEp}",
                 label = "${startEp}–${endEp}",
@@ -221,6 +231,12 @@ object OnePieceEpisodeRangeBuilder {
     private fun normalizeCanonicalTitle(raw: String): String =
         raw.lowercase()
             .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun stripCommonAnimeSuffixes(normalized: String): String =
+        normalized
+            .replace(Regex("\\b(tv|sub|dub|subbed|dubbed|japanese|english|anime|1999)\\b"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 }

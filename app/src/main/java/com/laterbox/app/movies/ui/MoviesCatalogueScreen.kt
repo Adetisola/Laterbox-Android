@@ -594,14 +594,16 @@ fun MoviesCatalogueScreen(
                     )
                 }
             }
-            uiState.activeShortcut?.let { shortcut ->
-                item(key = "active_shortcut") {
-                    ActiveDismissibleChip(
-                        label = shortcut.label,
-                        onDismiss = { onSelectShortcut(shortcut) }
-                    )
+            uiState.activeShortcut
+                ?.takeUnless { it.sort == uiState.sort && uiState.sort != CatalogueSort.POPULAR }
+                ?.let { shortcut ->
+                    item(key = "active_shortcut") {
+                        ActiveDismissibleChip(
+                            label = shortcut.label,
+                            onDismiss = { onSelectShortcut(shortcut) }
+                        )
+                    }
                 }
-            }
             if (uiState.selectedGenre != "All" &&
                 !uiState.selectedGenre.equals(uiState.activeShortcut?.genre, ignoreCase = true)
             ) {

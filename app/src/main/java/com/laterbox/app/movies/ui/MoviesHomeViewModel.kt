@@ -2307,7 +2307,7 @@ class MoviesHomeViewModel(
         sessionIntentTracker.onFilterChanged(genre = _uiState.value.selectedGenre, kind = kind)
         recommendationRanker?.invalidateCache()
         _uiState.update { current ->
-            val matchedShortcut = matchingShortcut(kind, current.selectedGenre, current.selectedCountry)
+            val matchedShortcut = matchingShortcut(kind, current.selectedGenre, current.selectedCountry, current.selectedSort)
             current.copy(
                 selectedKind = kind,
                 activeShortcut = matchedShortcut,
@@ -2329,7 +2329,7 @@ class MoviesHomeViewModel(
         sessionIntentTracker.onFilterChanged(genre = genre, kind = _uiState.value.selectedKind)
         recommendationRanker?.invalidateCache()
         _uiState.update { current ->
-            val matchedShortcut = matchingShortcut(current.selectedKind, genre, current.selectedCountry)
+            val matchedShortcut = matchingShortcut(current.selectedKind, genre, current.selectedCountry, current.selectedSort)
             current.copy(
                 selectedGenre = genre,
                 activeShortcut = matchedShortcut,
@@ -2349,7 +2349,7 @@ class MoviesHomeViewModel(
         if (_uiState.value.selectedCountry == country) return
         suggestJob?.cancel()
         _uiState.update { current ->
-            val matchedShortcut = matchingShortcut(current.selectedKind, current.selectedGenre, country)
+            val matchedShortcut = matchingShortcut(current.selectedKind, current.selectedGenre, country, current.selectedSort)
             current.copy(
                 selectedCountry = country,
                 activeShortcut = matchedShortcut,
@@ -4123,11 +4123,13 @@ class MoviesHomeViewModel(
     private fun matchingShortcut(
         kind: MediaKind?,
         genre: String,
-        country: String
+        country: String,
+        sort: CatalogueSort = CatalogueSort.POPULAR
     ): MoviesDiscoveryShortcut? = MoviesDiscoveryShortcut.entries.firstOrNull { shortcut ->
         shortcut.kind == kind &&
             (shortcut.genre ?: "All").equals(genre, ignoreCase = true) &&
-            (shortcut.country ?: "All").equals(country, ignoreCase = true)
+            (shortcut.country ?: "All").equals(country, ignoreCase = true) &&
+            shortcut.sort == sort
     }
 
     fun loadMoreFiltered() {

@@ -235,6 +235,7 @@ class MoviesCatalogueViewModel(
         lastInitializedKey = sessionKey
         val cleanGenre = initialGenre?.takeIf { g -> g.isNotBlank() } ?: "All"
         val cleanCountry = initialCountry?.takeIf { c -> c.isNotBlank() } ?: "All"
+        val resolvedSort = initialSort ?: CatalogueSort.POPULAR
         _uiState.update {
             it.copy(
                 selectedKind = initialKind,
@@ -243,8 +244,8 @@ class MoviesCatalogueViewModel(
                 selectedLanguage = "All",
                 selectedYear = "All",
                 selectedRuntimeBucket = RuntimeBucket.ALL,
-                activeShortcut = matchingShortcut(initialKind, cleanGenre, cleanCountry),
-                sort = initialSort ?: CatalogueSort.POPULAR,
+                activeShortcut = matchingShortcut(initialKind, cleanGenre, cleanCountry, resolvedSort),
+                sort = resolvedSort,
                 query = initialQuery.orEmpty(),
                 isSearchFocused = false,
                 showSuggestionsDropdown = false,
@@ -507,7 +508,7 @@ class MoviesCatalogueViewModel(
         _uiState.update { current ->
             current.copy(
                 selectedKind = kind,
-                activeShortcut = matchingShortcut(kind, current.selectedGenre, current.selectedCountry)
+                activeShortcut = matchingShortcut(kind, current.selectedGenre, current.selectedCountry, current.sort)
             )
         }
         loadPage(page = 1, append = false)
@@ -518,7 +519,7 @@ class MoviesCatalogueViewModel(
         _uiState.update { current ->
             current.copy(
                 selectedGenre = genre,
-                activeShortcut = matchingShortcut(current.selectedKind, genre, current.selectedCountry)
+                activeShortcut = matchingShortcut(current.selectedKind, genre, current.selectedCountry, current.sort)
             )
         }
         loadPage(page = 1, append = false)
@@ -529,7 +530,7 @@ class MoviesCatalogueViewModel(
         _uiState.update { current ->
             current.copy(
                 selectedCountry = country,
-                activeShortcut = matchingShortcut(current.selectedKind, current.selectedGenre, country)
+                activeShortcut = matchingShortcut(current.selectedKind, current.selectedGenre, country, current.sort)
             )
         }
         loadPage(page = 1, append = false)
@@ -543,14 +544,16 @@ class MoviesCatalogueViewModel(
                     activeShortcut = null,
                     selectedKind = null,
                     selectedGenre = "All",
-                    selectedCountry = "All"
+                    selectedCountry = "All",
+                    sort = CatalogueSort.POPULAR
                 )
             } else {
                 it.copy(
                     activeShortcut = shortcut,
                     selectedKind = shortcut.kind,
                     selectedGenre = shortcut.genre ?: "All",
-                    selectedCountry = shortcut.country ?: "All"
+                    selectedCountry = shortcut.country ?: "All",
+                    sort = shortcut.sort
                 )
             }
         }
@@ -559,7 +562,12 @@ class MoviesCatalogueViewModel(
 
     fun selectSort(sort: CatalogueSort) {
         if (_uiState.value.sort == sort) return
-        _uiState.update { it.copy(sort = sort) }
+        _uiState.update { current ->
+            current.copy(
+                sort = sort,
+                activeShortcut = matchingShortcut(current.selectedKind, current.selectedGenre, current.selectedCountry, sort)
+            )
+        }
         loadPage(page = 1, append = false)
     }
 
@@ -888,11 +896,13 @@ class MoviesCatalogueViewModel(
     private fun matchingShortcut(
         kind: MediaKind?,
         genre: String,
-        country: String
+        country: String,
+        sort: CatalogueSort = CatalogueSort.POPULAR
     ): MoviesDiscoveryShortcut? = MoviesDiscoveryShortcut.entries.firstOrNull { shortcut ->
         shortcut.kind == kind &&
             (shortcut.genre ?: "All").equals(genre, ignoreCase = true) &&
-            (shortcut.country ?: "All").equals(country, ignoreCase = true)
+            (shortcut.country ?: "All").equals(country, ignoreCase = true) &&
+            shortcut.sort == sort
     }
 
     private fun loadPage(page: Int, append: Boolean) {
