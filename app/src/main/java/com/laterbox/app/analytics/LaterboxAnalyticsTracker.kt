@@ -90,7 +90,7 @@ object LaterboxAnalyticsSchema {
     )
 
     const val MAX_QUEUE_SIZE = 200
-    const val HEARTBEAT_INTERVAL_MS = 240_000L
+    const val HEARTBEAT_INTERVAL_MS = 900_000L
     const val DEFAULT_BATCH_FLUSH_INTERVAL_MS = 60_000L
     const val DEFAULT_BATCH_FLUSH_THRESHOLD = 20
 
@@ -522,7 +522,7 @@ class LaterboxAnalyticsTracker(
                     delay(intervalMs)
                     if (!isForegrounded) break
                     if (enabled) {
-                        recordAndDispatchUnlocked("app_session_heartbeat", sessionId = currentSessionId, flushImmediately = true)
+                        recordAndDispatchUnlocked("app_session_heartbeat", sessionId = currentSessionId)
                     }
                 }
             }
