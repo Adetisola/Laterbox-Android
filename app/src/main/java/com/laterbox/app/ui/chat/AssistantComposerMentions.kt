@@ -93,6 +93,49 @@ data class UserMessageAttachments(
     val links: List<InlineLinkMention> = emptyList()
 ) {
     val isEmpty: Boolean get() = titles.isEmpty() && links.isEmpty()
+
+    /** Serialize attachments into a lightweight tracked-action-style JSON so they survive persistence. */
+    fun toTrackedActions(): List<com.laterbox.app.ai.TrackedChatAction> {
+        val result = mutableListOf<com.laterbox.app.ai.TrackedChatAction>()
+        titles.forEachIndexed { index, ref ->
+            val obj = org.json.JSONObject()
+            obj.put("type", "ATTACHED_TITLE")
+            obj.put("providerId", ref.providerId)
+            obj.put("titleId", ref.titleId)
+            obj.put("title", ref.title)
+            ref.posterUrl?.let { obj.put("posterUrl", it) }
+            result += com.laterbox.app.ai.TrackedChatAction(
+                actionId = "att_${index}_${ref.compositeKey.hashCode()}",
+                action = com.laterbox.app.ai.ChatAction.AttachedTitle(
+                    providerId = ref.providerId,
+                    titleId = ref.titleId,
+                    title = ref.title,
+                    posterUrl = ref.posterUrl,
+                    mediaKind = ref.mediaKind
+                ),
+                status = com.laterbox.app.ai.ChatActionStatus.PROPOSED
+            )
+        }
+        links.forEachIndexed { index, link ->
+            val obj = org.json.JSONObject()
+            obj.put("type", "ATTACHED_LINK")
+            obj.put("linkId", link.linkId)
+            obj.put("title", link.displayLabel)
+            obj.put("url", link.url)
+            obj.put("domain", link.domain)
+            result += com.laterbox.app.ai.TrackedChatAction(
+                actionId = "atl_${index}_${link.linkId}",
+                action = com.laterbox.app.ai.ChatAction.AttachedLink(
+                    linkId = link.linkId,
+                    title = link.displayLabel,
+                    url = link.url,
+                    domain = link.domain
+                ),
+                status = com.laterbox.app.ai.ChatActionStatus.PROPOSED
+            )
+        }
+        return result
+    }
 }
 
 data class AtomicLinkReconcileResult(

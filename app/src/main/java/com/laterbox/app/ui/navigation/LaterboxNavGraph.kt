@@ -1277,7 +1277,9 @@ fun LaterboxApp(
                                         is ChatAction.OpenMoviesHome,
                                         is ChatAction.SearchMovies,
                                         is ChatAction.OpenMovieDetail,
-                                        is ChatAction.OpenMoviePlayer -> executeReadOnlyUiAction(action) { _, _ -> }
+                                        is ChatAction.OpenMoviePlayer,
+                                        is ChatAction.AttachedTitle,
+                                        is ChatAction.AttachedLink -> executeReadOnlyUiAction(action) { _, _ -> }
                                         is ChatAction.RetryInspection,
                                         is ChatAction.RetryDownload,
                                         is ChatAction.RefreshMetadata,
@@ -1305,7 +1307,9 @@ fun LaterboxApp(
                                         is ChatAction.OpenMoviesHome,
                                         is ChatAction.SearchMovies,
                                         is ChatAction.OpenMovieDetail,
-                                        is ChatAction.OpenMoviePlayer -> {
+                                        is ChatAction.OpenMoviePlayer,
+                                        is ChatAction.AttachedTitle,
+                                        is ChatAction.AttachedLink -> {
                                             executeReadOnlyUiAction(action) { executed, detail ->
                                                 chatViewModel.reportUiActionOutcome(
                                                     requestId = null,

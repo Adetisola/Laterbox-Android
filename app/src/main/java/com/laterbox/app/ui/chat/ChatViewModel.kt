@@ -848,11 +848,6 @@ class ChatViewModel(
         if (trimmed.isBlank() && attachedTitles.isEmpty() && linkMentions.isEmpty()) return
         if (_isStreaming.value) return
 
-        _attachedContext.value = null
-        _attachedTitles.value = emptyList()
-        _inlineLinkMentions.value = emptyList()
-        _dismissedMentionQuery.value = null
-
         val cleanDisplayText = stripInlineLinkTokensForDisplay(trimmed, linkMentions).ifBlank {
             when {
                 linkMentions.isNotEmpty() -> "Tell me about this link"
@@ -877,6 +872,12 @@ class ChatViewModel(
             }
         }
 
+        // Clear composer attachment state AFTER capturing transportPrompt + attachments
+        _attachedContext.value = null
+        _attachedTitles.value = emptyList()
+        _inlineLinkMentions.value = emptyList()
+        _dismissedMentionQuery.value = null
+
         viewModelScope.launch {
             val convId = _activeConversationId.value ?: chatRepository.createConversation(cleanDisplayText).also {
                 _activeConversationId.value = it
@@ -885,7 +886,8 @@ class ChatViewModel(
                 conversationId = convId,
                 displayPrompt = cleanDisplayText,
                 transportPrompt = transportPrompt,
-                attachments = attachments
+                attachments = attachments,
+                contextPayload = activeContext
             )
         }
     }
@@ -894,10 +896,16 @@ class ChatViewModel(
         conversationId: String,
         displayPrompt: String,
         transportPrompt: String = displayPrompt,
-        attachments: UserMessageAttachments = UserMessageAttachments()
+        attachments: UserMessageAttachments = UserMessageAttachments(),
+        contextPayload: com.laterbox.app.ai.AssistantContextPayload? = null
     ) {
         // Persist clean natural-language user prompt locally BEFORE checking consent / network
-        val persistedUserMsg = chatRepository.addUserMessage(conversationId, displayPrompt)
+        val persistedUserMsg = chatRepository.addUserMessage(
+            conversationId,
+            displayPrompt,
+            attachments = attachments,
+            contextPayload = contextPayload
+        )
         if (!attachments.isEmpty) {
             _messageAttachmentsById.value = _messageAttachmentsById.value + (persistedUserMsg.id to attachments)
         }
@@ -953,14 +961,42 @@ class ChatViewModel(
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
                 ?: return@launch
+            val retryUserMsg = snapshot.subList(0, targetIndex)
+                .lastOrNull { it.role == ChatRole.USER.name }
+            val retryTracked = retryUserMsg?.let { com.laterbox.app.ai.AssistantActionHandler.fromJsonList(it.attachmentsJson) } ?: emptyList()
+            val retryAttachments = retryTracked.filterIsInstance<com.laterbox.app.ai.ChatAction.AttachedTitle>()
+                .map { it.toAttachedTitleReference() }
+            val retryLinks = retryTracked.filterIsInstance<com.laterbox.app.ai.ChatAction.AttachedLink>()
+                .map { it.toInlineLinkMention() }
+            val retryContextPayload = retryUserMsg?.contextPayloadJson?.let { com.laterbox.app.ai.AssistantContextPayload.fromJson(it) }
 
             val latestAssistantIndex = snapshot.indexOfLast { it.role == ChatRole.ASSISTANT.name }
             if (targetIndex == latestAssistantIndex) {
                 chatRepository.deleteMessage(assistantMessageId)
             } else {
-                chatRepository.addUserMessage(convId, promptToRetry)
+                chatRepository.addUserMessage(
+                    convId,
+                    promptToRetry,
+                    attachments = com.laterbox.app.ui.chat.UserMessageAttachments(titles = retryAttachments, links = retryLinks),
+                    contextPayload = retryContextPayload
+                )
             }
-            generateAssistantReply(convId, promptToRetry)
+            val retryTransportPrompt = buildString {
+                retryContextPayload?.let {
+                    append(it.buildContextualPrompt(promptToRetry))
+                } ?: append(promptToRetry)
+                val retryStructuredRefs = buildStructuredComposerReferencesBlock(retryAttachments, retryLinks)
+                if (retryStructuredRefs.isNotBlank()) {
+                    append("\n\n")
+                    append(retryStructuredRefs)
+                }
+            }
+            generateAssistantReply(
+                convId,
+                retryTransportPrompt,
+                attachments = com.laterbox.app.ui.chat.UserMessageAttachments(titles = retryAttachments, links = retryLinks),
+                contextPayload = retryContextPayload
+            )
         }
     }
 
@@ -1554,7 +1590,12 @@ class ChatViewModel(
         super.onCleared()
     }
 
-    private fun generateAssistantReply(conversationId: String, latestPrompt: String) {
+    private fun generateAssistantReply(
+        conversationId: String,
+        latestPrompt: String,
+        attachments: com.laterbox.app.ui.chat.UserMessageAttachments = com.laterbox.app.ui.chat.UserMessageAttachments(),
+        contextPayload: com.laterbox.app.ai.AssistantContextPayload? = null
+    ) {
         streamingJob?.cancel()
         streamingJob = viewModelScope.launch {
             val placeholder = chatRepository.createAssistantPlaceholder(conversationId)
@@ -1825,7 +1866,28 @@ class ChatViewModel(
             } ?: return@mapNotNull null
             val cleanText = entity.content.trim()
             if (cleanText.isEmpty()) return@mapNotNull null
-            GeminiTurn(role = role, text = cleanText)
+            val textWithContext = buildString {
+                append(cleanText)
+                if (entity.role == ChatRole.USER.name) {
+                    val tracked = com.laterbox.app.ai.AssistantActionHandler.fromJsonList(entity.attachmentsJson)
+                    val titles = tracked.filterIsInstance<com.laterbox.app.ai.ChatAction.AttachedTitle>()
+                    val links = tracked.filterIsInstance<com.laterbox.app.ai.ChatAction.AttachedLink>()
+                    if (titles.isNotEmpty() || links.isNotEmpty()) {
+                        append("\n\n")
+                        append(buildStructuredComposerReferencesBlock(
+                            titles.map { it.toAttachedTitleReference() },
+                            links.map { it.toInlineLinkMention() }
+                        ))
+                    }
+                    entity.contextPayloadJson?.let { payload ->
+                        com.laterbox.app.ai.AssistantContextPayload.fromJson(payload)?.let { cp ->
+                            append("\n\n[Context: ${cp.kind.displayLabel}] ${cp.title}")
+                            cp.excerpt?.let { append(" - $it") }
+                        }
+                    }
+                }
+            }
+            GeminiTurn(role = role, text = textWithContext)
         }
     }
 
@@ -1863,4 +1925,24 @@ class ChatViewModel(
             }
         }
     }
+
+    /** Convert a persisted AttachedTitle back into a composer reference. */
+    fun ChatAction.AttachedTitle.toAttachedTitleReference(): AttachedTitleReference =
+        AttachedTitleReference(
+            providerId = providerId,
+            titleId = titleId,
+            title = title,
+            posterUrl = posterUrl,
+            mediaKind = mediaKind
+        )
+
+    /** Convert a persisted AttachedLink back into a composer mention. */
+    fun ChatAction.AttachedLink.toInlineLinkMention(): InlineLinkMention =
+        InlineLinkMention(
+            linkId = linkId,
+            displayLabel = title,
+            url = url,
+            domain = domain
+        )
 }
+

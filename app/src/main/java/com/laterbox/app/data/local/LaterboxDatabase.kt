@@ -97,7 +97,7 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
         com.laterbox.app.media.data.db.entity.DownloadedEpisodeReadStateEntity::class,
         com.laterbox.app.media.data.db.entity.DownloadedSeriesViewStateEntity::class
     ],
-    version = 28,
+    version = 29,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -1409,6 +1409,13 @@ abstract class LaterboxDatabase : RoomDatabase() {
             }
         }
 
+
+        val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN attachments_json TEXT")
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN context_payload_json TEXT")
+            }
+        }
         val MIGRATION_27_28 = object : Migration(27, 28) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
@@ -1521,7 +1528,8 @@ abstract class LaterboxDatabase : RoomDatabase() {
                         MIGRATION_24_25,
                         MIGRATION_25_26,
                         MIGRATION_26_27,
-                        MIGRATION_27_28
+                        MIGRATION_27_28,
+                        MIGRATION_28_29
                     )
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .build()

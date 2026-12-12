@@ -135,6 +135,8 @@ sealed interface ChatAction {
             is RenameConversation -> "RENAME_CONVERSATION"
             is DeleteConversation -> "DELETE_CONVERSATION"
             is DeleteDownload -> "DELETE_DOWNLOAD"
+            is AttachedTitle -> "ATTACHED_TITLE"
+            is AttachedLink -> "ATTACHED_LINK"
         }
 
     /** Stable per-action-type key used for "Always allow in this conversation" grants. */
@@ -149,6 +151,7 @@ sealed interface ChatAction {
             is ScheduleMovieReminder -> "SCHEDULE_MOVIE_REMINDER"
             is MuteSeriesReminders -> "MUTE_SERIES_REMINDERS"
             is RenameConversation -> "RENAME_CONVERSATION"
+            is AttachedTitle, is AttachedLink -> null
             else -> if (isIrreversibleDestructive) null else actionType
         }
 
@@ -165,6 +168,8 @@ sealed interface ChatAction {
             is RenameConversation -> "Rename conversation"
             is DeleteConversation -> "Delete conversation"
             is DeleteDownload -> "Delete downloaded file"
+            is AttachedTitle -> "Attached title: ${title}"
+            is AttachedLink -> "Attached link: ${title}"
             else -> label
         }
 
@@ -228,7 +233,8 @@ sealed interface ChatAction {
             is RenameConversation -> "Updates the conversation title locally and prevents auto-renaming."
             is DeleteConversation -> "Irreversible: permanently deletes messages in this conversation."
             is DeleteDownload -> "Irreversible: permanently deletes this file from offline storage."
-            else -> "Opens a screen. Nothing changes."
+            is AttachedTitle, is AttachedLink -> "Provides context to the model. Nothing changes."
+        else -> "Opens a screen. Nothing changes."
         }
 
     data class SearchLinks(val query: String) : ChatAction {
@@ -423,6 +429,27 @@ sealed interface ChatAction {
     ) : ChatAction {
         override val label: String get() = "Delete download: ${title.take(20)}"
     }
+
+    /** A media/title attachment the user attached to their message. */
+    data class AttachedTitle(
+        val providerId: String,
+        val titleId: String,
+        val title: String,
+        val posterUrl: String? = null,
+        val mediaKind: String = "movie"
+    ) : ChatAction {
+        override val label: String get() = title
+    }
+
+    /** A saved link attachment the user referenced in their message. */
+    data class AttachedLink(
+        val linkId: Long,
+        val title: String,
+        val url: String,
+        val domain: String
+    ) : ChatAction {
+        override val label: String get() = title
+    }
 }
 
 data class ParsedAssistantResponse(
@@ -473,6 +500,8 @@ object AssistantActionHandler {
         is ChatAction.RenameConversation -> "RENAME_CONVERSATION|${action.conversationId.orEmpty()}|${action.title}"
         is ChatAction.DeleteConversation -> "DELETE_CONVERSATION|${action.conversationId.orEmpty()}"
         is ChatAction.DeleteDownload -> "DELETE_DOWNLOAD|${action.taskId.orEmpty()}|${action.assetId.orEmpty()}"
+        is ChatAction.AttachedTitle -> "ATTACHED_TITLE|${action.providerId}|${action.titleId}"
+        is ChatAction.AttachedLink -> "ATTACHED_LINK|${action.linkId}"
     }
 
     fun buildActionId(index: Int, action: ChatAction): String {
@@ -717,6 +746,21 @@ object AssistantActionHandler {
                 obj.put("title", action.title)
                 obj.put("requiresConfirmation", true)
             }
+            is ChatAction.AttachedTitle -> {
+                obj.put("type", "ATTACHED_TITLE")
+                obj.put("providerId", action.providerId)
+                obj.put("titleId", action.titleId)
+                obj.put("title", action.title)
+                if (!action.posterUrl.isNullOrBlank()) obj.put("posterUrl", action.posterUrl)
+                if (!action.mediaKind.isNullOrBlank()) obj.put("mediaKind", action.mediaKind)
+            }
+            is ChatAction.AttachedLink -> {
+                obj.put("type", "ATTACHED_LINK")
+                obj.put("linkId", action.linkId)
+                obj.put("title", action.title)
+                obj.put("url", action.url)
+                obj.put("domain", action.domain)
+            }
         }
         return obj
     }
@@ -904,6 +948,36 @@ object AssistantActionHandler {
                         assetId = assetId,
                         title = title,
                         requiresConfirmation = true
+                    )
+                } else null
+            }
+            "ATTACHED_TITLE" -> {
+                val providerId = obj.optString("providerId").trim().take(40)
+                val titleId = obj.optString("titleId").trim().take(80)
+                val title = obj.optString("title").trim().ifBlank { "Title" }.take(60)
+                if (providerId.isNotBlank() && titleId.isNotBlank()) {
+                    val posterUrl = obj.optString("posterUrl").trim().takeIf { it.isNotBlank() }
+                    val mediaKind = obj.optString("mediaKind").trim().takeIf { it.isNotBlank() }
+                    ChatAction.AttachedTitle(
+                        providerId = providerId,
+                        titleId = titleId,
+                        title = title,
+                        posterUrl = posterUrl,
+                        mediaKind = mediaKind ?: "movie"
+                    )
+                } else null
+            }
+            "ATTACHED_LINK" -> {
+                val linkId = obj.optLong("linkId", -1L)
+                val title = obj.optString("title").trim().ifBlank { "Link" }.take(60)
+                val url = obj.optString("url").trim().takeIf { it.isNotBlank() }
+                val domain = obj.optString("domain").trim().takeIf { it.isNotBlank() }
+                if (linkId > 0L && title.isNotBlank()) {
+                    ChatAction.AttachedLink(
+                        linkId = linkId,
+                        title = title,
+                        url = url ?: "",
+                        domain = domain ?: ""
                     )
                 } else null
             }

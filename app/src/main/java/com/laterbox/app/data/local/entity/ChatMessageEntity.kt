@@ -30,6 +30,10 @@ data class ChatMessageEntity(
     val content: String,
     @ColumnInfo(name = "actions_json")
     val actionsJson: String? = null,
+    @ColumnInfo(name = "attachments_json")
+    val attachmentsJson: String? = null,
+    @ColumnInfo(name = "context_payload_json")
+    val contextPayloadJson: String? = null,
     val status: String,
     @ColumnInfo(name = "error_message")
     val errorMessage: String? = null,

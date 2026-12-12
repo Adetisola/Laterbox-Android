@@ -69,7 +69,12 @@ class ChatRepository(
      * Persists a user message immediately BEFORE any remote Gemini call runs,
      * creating the conversation row first if needed.
      */
-    suspend fun addUserMessage(conversationId: String, text: String): ChatMessageEntity {
+    suspend fun addUserMessage(
+        conversationId: String,
+        text: String,
+        attachments: com.laterbox.app.ui.chat.UserMessageAttachments = com.laterbox.app.ui.chat.UserMessageAttachments(),
+        contextPayload: com.laterbox.app.ai.AssistantContextPayload? = null
+    ): ChatMessageEntity {
         val trimmed = text.trim()
         val now = System.currentTimeMillis()
         val existingConv = chatDao.getConversationById(conversationId)
@@ -106,6 +111,8 @@ class ChatRepository(
             role = ChatRole.USER.name,
             content = trimmed,
             actionsJson = null,
+            attachmentsJson = com.laterbox.app.ai.AssistantActionHandler.toTrackedJsonList(attachments.toTrackedActions()),
+            contextPayloadJson = contextPayload?.let { it.toJson() },
             status = ChatMessageStatus.COMPLETE.name,
             errorMessage = null,
             createdAt = now
@@ -135,6 +142,8 @@ class ChatRepository(
         content: String,
         status: ChatMessageStatus,
         actionsJson: String? = null,
+        attachmentsJson: String? = null,
+        contextPayloadJson: String? = null,
         errorMessage: String? = null
     ) {
         val snapshot = chatDao.getMessagesSnapshot(conversationId).firstOrNull { it.id == messageId }
@@ -145,6 +154,8 @@ class ChatRepository(
             role = ChatRole.ASSISTANT.name,
             content = content,
             actionsJson = actionsJson,
+            attachmentsJson = attachmentsJson,
+            contextPayloadJson = contextPayloadJson,
             status = status.name,
             errorMessage = errorMessage,
             createdAt = snapshot?.createdAt ?: now

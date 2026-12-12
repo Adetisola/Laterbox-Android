@@ -71,8 +71,47 @@ data class AssistantContextPayload(
         }
     }
 
+    fun toJson(): String {
+        val obj = org.json.JSONObject()
+        obj.put("kind", kind.name)
+        obj.put("targetId", targetId)
+        obj.put("title", title)
+        subtitle?.let { obj.put("subtitle", it) }
+        url?.let { obj.put("url", it) }
+        excerpt?.let { obj.put("excerpt", it) }
+        sourceRoute?.let { obj.put("sourceRoute", it) }
+        obj.put("defaultPrompt", defaultPrompt)
+        posterUrl?.let { obj.put("posterUrl", it) }
+        providerId?.let { obj.put("providerId", it) }
+        mediaKind?.let { obj.put("mediaKind", it) }
+        return obj.toString()
+    }
+
     companion object {
         const val MAX_EXCERPT_CHARS = 1200
+
+        fun fromJson(json: String?): AssistantContextPayload? {
+            if (json.isNullOrBlank()) return null
+            return try {
+                val obj = org.json.JSONObject(json)
+                val kind = AssistantContextKind.valueOf(obj.optString("kind", "SAVED_ITEM"))
+                AssistantContextPayload(
+                    kind = kind,
+                    targetId = obj.optString("targetId", ""),
+                    title = obj.optString("title", ""),
+                    subtitle = obj.optString("subtitle", null).takeIf { it.isNotBlank() },
+                    url = obj.optString("url", null).takeIf { it.isNotBlank() },
+                    excerpt = obj.optString("excerpt", null).takeIf { it.isNotBlank() },
+                    sourceRoute = obj.optString("sourceRoute", null).takeIf { it.isNotBlank() },
+                    defaultPrompt = obj.optString("defaultPrompt", "Summarize this and suggest next steps"),
+                    posterUrl = obj.optString("posterUrl", null).takeIf { it.isNotBlank() },
+                    providerId = obj.optString("providerId", null).takeIf { it.isNotBlank() },
+                    mediaKind = obj.optString("mediaKind", null).takeIf { it.isNotBlank() }
+                )
+            } catch (_: Throwable) {
+                null
+            }
+        }
 
         fun forSavedLink(
             link: SavedLink,
