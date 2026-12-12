@@ -349,7 +349,7 @@ class LaterboxAnalyticsReliabilityAndVersionGateTest {
         assertEquals(2, server.requestCount)
         val events2 = JSONObject(req2!!.body.readUtf8()).getJSONArray("events")
         assertEquals(3, events2.length())
-        assertEquals(240_000L, LaterboxAnalyticsSchema.HEARTBEAT_INTERVAL_MS)
+        assertEquals(900_000L, LaterboxAnalyticsSchema.HEARTBEAT_INTERVAL_MS)
     }
 
     @Test
