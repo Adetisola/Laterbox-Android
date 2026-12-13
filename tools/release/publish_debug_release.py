@@ -49,6 +49,31 @@ def _github_request(url: str, token: str | None = None, method: str = "GET", dat
         return exc.code, exc.read()
 
 
+def _fetch_latest_version_code_via_atom(repo: str) -> int | None:
+    """Fallback when unauthenticated GitHub REST API is rate-limited (403)."""
+    import re
+
+    atom_url = f"https://github.com/{repo}/releases.atom"
+    status, body = _github_request(atom_url, token=None)
+    if status < 200 or status >= 300:
+        return None
+    text = body.decode("utf-8", errors="replace")
+    tags = re.findall(r"/releases/tag/([A-Za-z0-9._-]+)", text)
+    seen: set[str] = set()
+    for tag in tags:
+        if tag in seen:
+            continue
+        seen.add(tag)
+        manifest_url = f"https://github.com/{repo}/releases/download/{tag}/debug-manifest.json"
+        m_status, m_body = _github_request(manifest_url, token=None)
+        if 200 <= m_status < 300:
+            manifest = json.loads(m_body.decode("utf-8"))
+            vcode = manifest.get("version_code")
+            if isinstance(vcode, int) and vcode > 0:
+                return vcode
+    return None
+
+
 def fetch_latest_staging_version_code(repo: str, token: str | None = None) -> int | None:
     if repo.strip().lower() == PUBLIC_STABLE_REPO.lower():
         raise ValueError(f"Refusing to publish Laterbox Debug to stable repo {PUBLIC_STABLE_REPO}")
@@ -56,6 +81,10 @@ def fetch_latest_staging_version_code(repo: str, token: str | None = None) -> in
     status, body = _github_request(url, token=token)
     if status == 404:
         return None
+    if status == 403 and not token:
+        fallback_vcode = _fetch_latest_version_code_via_atom(repo)
+        if fallback_vcode is not None:
+            return fallback_vcode
     if status < 200 or status >= 300:
         raise RuntimeError(f"Failed to query staging releases ({status}): {body.decode('utf-8', errors='replace')}")
     releases = json.loads(body.decode("utf-8"))
