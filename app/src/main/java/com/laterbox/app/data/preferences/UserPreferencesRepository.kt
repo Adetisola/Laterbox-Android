@@ -482,7 +482,13 @@ class UserPreferencesRepository(
     private var cachedParsedPreferences: Pair<Preferences, UserPreferences>? = null
 
     val userPreferencesFlow: Flow<UserPreferences> = dataStore.data
-        .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+        .catch { cause ->
+            if (cause is java.io.IOException) {
+                emit(androidx.datastore.preferences.core.emptyPreferences())
+            } else {
+                throw cause
+            }
+        }
         .map { preferences ->
         val cached = cachedParsedPreferences
         if (cached != null && cached.first == preferences) {
