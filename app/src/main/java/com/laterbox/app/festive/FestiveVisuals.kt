@@ -190,15 +190,12 @@ object FestiveDockFrostHelper {
 fun Modifier.festiveHeaderFrost(
     enabled: Boolean,
     isDark: Boolean,
-): Modifier = if (!enabled) {
-    this
-} else {
-    this.drawWithCache {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) {
-            return@drawWithCache onDrawWithContent { drawContent() }
-        }
+): Modifier = this.drawWithCache {
+    val w = size.width
+    val h = size.height
+    if (!enabled || w <= 0f || h <= 0f) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
         val iceBase = if (isDark) Color(0xFFDCEEFF) else Color(0xFFA9C8E8)
         val iceHighlight = if (isDark) Color(0xFFF3F8FF) else Color(0xFFEAF4FF)
 
@@ -265,7 +262,6 @@ fun Modifier.festiveHeaderFrost(
             )
         }
     }
-}
 
 /**
  * Permanent, constant-appearance accumulated snow banks and frosted corners along the
@@ -274,15 +270,12 @@ fun Modifier.festiveHeaderFrost(
 fun Modifier.festiveDockFrost(
     enabled: Boolean,
     isDark: Boolean,
-): Modifier = if (!enabled) {
-    this
-} else {
-    this.drawWithCache {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) {
-            return@drawWithCache onDrawWithContent { drawContent() }
-        }
+): Modifier = this.drawWithCache {
+    val w = size.width
+    val h = size.height
+    if (!enabled || w <= 0f || h <= 0f) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
         val snowColor = if (isDark) Color(0xFFECF4FF) else Color(0xFFFFFFFF)
         val iceTint = if (isDark) Color(0xFFBBD8F6) else Color(0xFF9AC0E6)
 
@@ -362,7 +355,6 @@ fun Modifier.festiveDockFrost(
             )
         }
     }
-}
 
 /**
  * Bespoke vector Christmas hat overlay positioned naturally on the upper-right corner

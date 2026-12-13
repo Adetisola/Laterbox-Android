@@ -196,8 +196,8 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                         Log.w("LaterboxApplication", "Deferred yt-dlp update check error: ${t.message}")
                     }
                 }
-            } catch (_: Exception) {
-                // Safeguard against test environments
+            } catch (t: Throwable) {
+                Log.w("LaterboxApplication", "Deferred startup background task warning: ${t.message}")
             }
         }
 

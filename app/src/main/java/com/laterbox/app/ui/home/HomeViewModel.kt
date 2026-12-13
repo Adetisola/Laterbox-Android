@@ -219,19 +219,20 @@ class HomeViewModel(
                     it.subtitle.contains(trimmedQuery, ignoreCase = true)
             }
             .sortedBy { it.triggerAtMs }
+            .distinctBy { it.stableKey }
             .take(4)
 
         val filteredInbox = if (trimmedQuery.isBlank()) {
             linkIn.inbox.sortedWith(
                 compareBy<SavedLink> { it.isRead }.thenByDescending { it.createdAt }
-            ).take(10)
+            ).distinctBy { it.id }.take(10)
         } else {
             linkIn.inbox.filter { link ->
                 link.title.contains(trimmedQuery, ignoreCase = true) ||
                     link.domain.contains(trimmedQuery, ignoreCase = true) ||
                     (link.personalNote?.contains(trimmedQuery, ignoreCase = true) == true) ||
                     (link.description?.contains(trimmedQuery, ignoreCase = true) == true)
-            }.take(10)
+            }.distinctBy { it.id }.take(10)
         }
 
         val activeContinueKeys = activeContinueWatching.map { it.stableMediaKey }.toSet()
@@ -239,6 +240,7 @@ class HomeViewModel(
             mediaIn.watchlist
                 .filter { it.stableMediaKey !in activeContinueKeys && it.stableMediaKey !in mediaIn.dislikedKeys }
                 .filter { trimmedQuery.isBlank() || it.title.contains(trimmedQuery, ignoreCase = true) }
+                .distinctBy { it.stableMediaKey }
         } else {
             emptyList()
         }
@@ -249,6 +251,7 @@ class HomeViewModel(
                 val discoveryPicks = mediaIn.cachedDiscovery
                     .filter { it.stableMediaKey !in activeContinueKeys && it.stableMediaKey !in mediaIn.dislikedKeys }
                     .filter { trimmedQuery.isBlank() || it.title.contains(trimmedQuery, ignoreCase = true) }
+                    .distinctBy { it.stableMediaKey }
                     .take(8)
                 discoveryPicks to "Ready to Watch"
             }

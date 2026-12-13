@@ -17,6 +17,7 @@ import com.laterbox.app.reminders.smart.MorningEveningConfig
 import com.laterbox.app.reminders.smart.SmartReminderSettings
 import com.laterbox.app.reminders.smart.WeekendConfig
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -480,7 +481,9 @@ class UserPreferencesRepository(
     @Volatile
     private var cachedParsedPreferences: Pair<Preferences, UserPreferences>? = null
 
-    val userPreferencesFlow: Flow<UserPreferences> = dataStore.data.map { preferences ->
+    val userPreferencesFlow: Flow<UserPreferences> = dataStore.data
+        .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+        .map { preferences ->
         val cached = cachedParsedPreferences
         if (cached != null && cached.first == preferences) {
             return@map cached.second
