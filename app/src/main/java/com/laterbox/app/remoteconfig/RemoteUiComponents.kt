@@ -157,6 +157,19 @@ fun RemoteFeaturedCalloutCard(
     }
 }
 
+internal fun resolveTopStripBannerColor(
+    maintenance: RemoteMaintenanceConfig,
+): androidx.compose.ui.graphics.Color = when {
+    maintenance.isFullActive -> androidx.compose.ui.graphics.Color(0xFFB71C1C)
+    maintenance.isPartialActive -> androidx.compose.ui.graphics.Color(0xFFE65100)
+    else -> when (maintenance.bannerTone) {
+        RemoteBannerTone.SUCCESS -> androidx.compose.ui.graphics.Color(0xFF1B5E20)
+        RemoteBannerTone.INFO -> androidx.compose.ui.graphics.Color(0xFF1565C0)
+        RemoteBannerTone.WARNING -> androidx.compose.ui.graphics.Color(0xFFE65100)
+        RemoteBannerTone.CRITICAL -> androidx.compose.ui.graphics.Color(0xFFB71C1C)
+    }
+}
+
 @Composable
 fun RemoteMaintenanceStatusStrip(
     maintenance: RemoteMaintenanceConfig,
@@ -184,11 +197,7 @@ fun RemoteMaintenanceStatusStrip(
     val isScheduleActive = maintenance.isWithinSchedule(scheduleTickNowMs)
     if (!isScheduleActive || !((maintenance.enabled && maintenance.mode != RemoteMaintenanceMode.NONE) || (!maintenance.enabled && maintenance.showBannerInNormalMode && maintenance.message.isNotBlank()))) return
 
-    val backgroundColor = when {
-        maintenance.isFullActive -> androidx.compose.ui.graphics.Color(0xFFB71C1C)
-        maintenance.isPartialActive -> androidx.compose.ui.graphics.Color(0xFFE65100)
-        else -> androidx.compose.ui.graphics.Color(0xFF1B5E20)
-    }
+    val backgroundColor = resolveTopStripBannerColor(maintenance)
 
     val defaultMessage = when {
         maintenance.isFullActive && maintenance.allowLocalOfflineAccess ->

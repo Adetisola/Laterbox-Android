@@ -123,6 +123,7 @@ object RemoteConfigValidator {
             message = sanitizePlainText(maintObj?.optString("message", "") ?: "", 600),
             allowLocalOfflineAccess = maintObj?.optBoolean("allowLocalOfflineAccess", true) ?: true,
             showBannerInNormalMode = maintObj?.optBoolean("showBannerInNormalMode", false) ?: false,
+            bannerTone = RemoteBannerTone.fromWire(maintObj?.optString("bannerTone", "success")),
             startsAt = maintObj?.optString("starts_at", "")?.trim()?.takeIf { it.isNotEmpty() },
             endsAt = maintObj?.optString("ends_at", "")?.trim()?.takeIf { it.isNotEmpty() },
             expiresAt = maintObj?.optString("expires_at", "")?.trim()?.takeIf { it.isNotEmpty() },
@@ -435,6 +436,7 @@ object RemoteConfigValidator {
         maint.put("message", snapshot.maintenance.message)
         maint.put("allowLocalOfflineAccess", snapshot.maintenance.allowLocalOfflineAccess)
         maint.put("showBannerInNormalMode", snapshot.maintenance.showBannerInNormalMode)
+        maint.put("bannerTone", snapshot.maintenance.bannerTone.wireValue)
         maint.put("starts_at", snapshot.maintenance.startsAt ?: JSONObject.NULL)
         maint.put("ends_at", snapshot.maintenance.endsAt ?: JSONObject.NULL)
         maint.put("expires_at", snapshot.maintenance.expiresAt ?: JSONObject.NULL)

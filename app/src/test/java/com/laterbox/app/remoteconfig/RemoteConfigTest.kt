@@ -1069,4 +1069,103 @@ class RemoteConfigTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun bannerToneParsesValidValuesDefaultsSafelyAndPreservesMaintenancePrecedence() {
+        fun normalPayload(revision: Int, extraMaintenanceFields: String = ""): String =
+            sampleValidPayload(revision = revision)
+                .replace("\"enabled\": true,", "\"enabled\": false,")
+                .replace("\"mode\": \"partial\",", "\"mode\": \"none\",")
+                .replace(
+                    "\"allowLocalOfflineAccess\": true",
+                    "\"allowLocalOfflineAccess\": true$extraMaintenanceFields"
+                )
+
+        // 1. Parsing all four valid tones + serialization round-trip
+        for (tone in listOf("success", "info", "warning", "critical")) {
+            val raw = normalPayload(
+                revision = 50,
+                extraMaintenanceFields = ", \"showBannerInNormalMode\": true, \"bannerTone\": \"$tone\""
+            )
+            val result = RemoteConfigValidator.parseAndValidate(
+                rawJson = raw,
+                clientVersionCode = 97,
+                source = RemoteConfigSource.NETWORK,
+                fetchedAtEpochMs = 1_700_000_000_000L
+            )
+            assertTrue(result is RemoteConfigParseResult.Valid)
+            val parsed = (result as RemoteConfigParseResult.Valid).snapshot
+            assertEquals(tone, parsed.maintenance.bannerTone.wireValue)
+            assertFalse(parsed.maintenance.enabled)
+            assertEquals(RemoteMaintenanceMode.NONE, parsed.maintenance.mode)
+
+            val serialized = RemoteConfigValidator.serializeToJson(parsed)
+            val reparsedResult = RemoteConfigValidator.parseAndValidate(
+                rawJson = serialized,
+                clientVersionCode = 97,
+                source = RemoteConfigSource.CACHE,
+                fetchedAtEpochMs = 1_700_000_000_000L
+            )
+            assertTrue(reparsedResult is RemoteConfigParseResult.Valid)
+            val reparsed = (reparsedResult as RemoteConfigParseResult.Valid).snapshot
+            assertEquals(tone, reparsed.maintenance.bannerTone.wireValue)
+        }
+
+        // 2. Absent and invalid bannerTone both safely default to SUCCESS
+        val absentResult = RemoteConfigValidator.parseAndValidate(
+            rawJson = normalPayload(revision = 51),
+            clientVersionCode = 97,
+            source = RemoteConfigSource.NETWORK,
+            fetchedAtEpochMs = 1_700_000_000_000L
+        )
+        assertTrue(absentResult is RemoteConfigParseResult.Valid)
+        assertEquals(
+            RemoteBannerTone.SUCCESS,
+            (absentResult as RemoteConfigParseResult.Valid).snapshot.maintenance.bannerTone
+        )
+
+        val invalidRaw = normalPayload(
+            revision = 52,
+            extraMaintenanceFields = ", \"bannerTone\": \"magenta\""
+        )
+        val invalidResult = RemoteConfigValidator.parseAndValidate(
+            rawJson = invalidRaw,
+            clientVersionCode = 97,
+            source = RemoteConfigSource.NETWORK,
+            fetchedAtEpochMs = 1_700_000_000_000L
+        )
+        assertTrue(invalidResult is RemoteConfigParseResult.Valid)
+        assertEquals(
+            RemoteBannerTone.SUCCESS,
+            (invalidResult as RemoteConfigParseResult.Valid).snapshot.maintenance.bannerTone
+        )
+
+        // 3. Normal-mode color resolution honours bannerTone; maintenance mode retains precedence
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFF1B5E20),
+            resolveTopStripBannerColor(RemoteMaintenanceConfig(showBannerInNormalMode = true, bannerTone = RemoteBannerTone.SUCCESS))
+        )
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFF1565C0),
+            resolveTopStripBannerColor(RemoteMaintenanceConfig(showBannerInNormalMode = true, bannerTone = RemoteBannerTone.INFO))
+        )
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFFE65100),
+            resolveTopStripBannerColor(RemoteMaintenanceConfig(showBannerInNormalMode = true, bannerTone = RemoteBannerTone.WARNING))
+        )
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFFB71C1C),
+            resolveTopStripBannerColor(RemoteMaintenanceConfig(showBannerInNormalMode = true, bannerTone = RemoteBannerTone.CRITICAL))
+        )
+        // Partial maintenance stays amber even if bannerTone is critical
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFFE65100),
+            resolveTopStripBannerColor(RemoteMaintenanceConfig(enabled = true, mode = RemoteMaintenanceMode.PARTIAL, bannerTone = RemoteBannerTone.CRITICAL))
+        )
+        // Full maintenance stays red even if bannerTone is success
+        assertEquals(
+            androidx.compose.ui.graphics.Color(0xFFB71C1C),
+            resolveTopStripBannerColor(RemoteMaintenanceConfig(enabled = true, mode = RemoteMaintenanceMode.FULL, bannerTone = RemoteBannerTone.SUCCESS))
+        )
+    }
 }

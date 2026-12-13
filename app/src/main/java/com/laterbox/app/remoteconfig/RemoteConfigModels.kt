@@ -48,6 +48,22 @@ enum class RemoteMaintenanceMode(val wireValue: String) {
     }
 }
 
+enum class RemoteBannerTone(val wireValue: String) {
+    SUCCESS("success"),
+    INFO("info"),
+    WARNING("warning"),
+    CRITICAL("critical");
+
+    companion object {
+        fun fromWire(raw: String?): RemoteBannerTone = when (raw?.trim()?.lowercase()) {
+            "info" -> INFO
+            "warning" -> WARNING
+            "critical" -> CRITICAL
+            else -> SUCCESS
+        }
+    }
+}
+
 enum class RemoteAnnouncementSeverity(val wireValue: String) {
     INFO("info"),
     WARNING("warning"),
@@ -146,6 +162,7 @@ data class RemoteMaintenanceConfig(
     val message: String = "",
     val allowLocalOfflineAccess: Boolean = true,
     val showBannerInNormalMode: Boolean = false,
+    val bannerTone: RemoteBannerTone = RemoteBannerTone.SUCCESS,
     val startsAt: String? = null,
     val endsAt: String? = null,
     val expiresAt: String? = null,
