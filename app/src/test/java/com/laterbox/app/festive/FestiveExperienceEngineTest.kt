@@ -251,4 +251,66 @@ class FestiveExperienceEngineTest {
         assertFalse(snapshot.festiveExperience.christmas.enabled)
         assertFalse(snapshot.festiveExperience.newYear.enabled)
     }
+
+    @Test
+    fun malformedAndPartialFestivePayloadFallsBackSafelyAndRoundTripsSerialization() {
+        val rawJson = """
+            {
+              "schemaVersion": 1,
+              "revision": 55,
+              "publishedAt": "2026-12-20T00:00:00Z",
+              "general": { "minRefreshIntervalSeconds": 60, "staleCacheMaxAgeSeconds": 604800 },
+              "versionPolicy": { "enforcementEnabled": false },
+              "maintenance": { "enabled": false, "mode": "none" },
+              "announcements": [],
+              "features": {},
+              "ui": { "components": [] },
+              "festiveExperience": {
+                "enabled": true,
+                "winterAtmosphere": {
+                  "snowIntensity": 999,
+                  "startMonthDay": "02-30",
+                  "endMonthDay": "invalid"
+                },
+                "christmas": {
+                  "enabled": true,
+                  "greetingText": "",
+                  "modal": { "headline": "   ", "message": null }
+                },
+                "newYear": {
+                  "enabled": true,
+                  "countdown": { "leadDays": -5, "headerRotationIntervalSeconds": 1 },
+                  "celebration": { "fireworksIntensity": -100 }
+                },
+                "unknownFutureCampaign": { "enabled": true }
+              }
+            }
+        """.trimIndent()
+
+        val parsed = RemoteConfigValidator.parseAndValidate(
+            rawJson = rawJson,
+            clientVersionCode = 97,
+            source = RemoteConfigSource.NETWORK,
+        )
+        assertTrue(parsed is RemoteConfigParseResult.Valid)
+        val snap = (parsed as RemoteConfigParseResult.Valid).snapshot
+        assertTrue(snap.festiveExperience.enabled)
+        assertEquals(100, snap.festiveExperience.winterAtmosphere.snowIntensity)
+        assertEquals("12-18", snap.festiveExperience.winterAtmosphere.startMonthDay)
+        assertEquals("01-01", snap.festiveExperience.winterAtmosphere.endMonthDay)
+        assertEquals("Merry Christmas", snap.festiveExperience.christmas.greetingText)
+        assertEquals(1, snap.festiveExperience.newYear.countdown.leadDays)
+        assertEquals(4, snap.festiveExperience.newYear.countdown.headerRotationIntervalSeconds)
+        assertEquals(0, snap.festiveExperience.newYear.celebration.fireworksIntensity)
+
+        // Round-trip through serializeToJson
+        val serialized = RemoteConfigValidator.serializeToJson(snap)
+        val reparsed = RemoteConfigValidator.parseAndValidate(
+            rawJson = serialized,
+            clientVersionCode = 97,
+            source = RemoteConfigSource.CACHE,
+        )
+        assertTrue(reparsed is RemoteConfigParseResult.Valid)
+        assertEquals(snap.festiveExperience, (reparsed as RemoteConfigParseResult.Valid).snapshot.festiveExperience)
+    }
 }

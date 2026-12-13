@@ -42,16 +42,20 @@ class FestiveDismissalStore(context: Context) {
         }
 
     suspend fun markChristmasModalDismissed(eventYear: Int) {
-        dataStore.edit { prefs ->
-            val current = prefs[KEY_DISMISSED_CHRISTMAS_YEARS].orEmpty()
-            prefs[KEY_DISMISSED_CHRISTMAS_YEARS] = current + eventYear.toString()
+        runCatching {
+            dataStore.edit { prefs ->
+                val current = prefs[KEY_DISMISSED_CHRISTMAS_YEARS].orEmpty()
+                prefs[KEY_DISMISSED_CHRISTMAS_YEARS] = current + eventYear.toString()
+            }
         }
     }
 
     suspend fun markNewYearCelebrationDismissed(eventYear: Int) {
-        dataStore.edit { prefs ->
-            val current = prefs[KEY_DISMISSED_NEW_YEAR_YEARS].orEmpty()
-            prefs[KEY_DISMISSED_NEW_YEAR_YEARS] = current + eventYear.toString()
+        runCatching {
+            dataStore.edit { prefs ->
+                val current = prefs[KEY_DISMISSED_NEW_YEAR_YEARS].orEmpty()
+                prefs[KEY_DISMISSED_NEW_YEAR_YEARS] = current + eventYear.toString()
+            }
         }
     }
 

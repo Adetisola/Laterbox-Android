@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -194,75 +193,76 @@ fun Modifier.festiveHeaderFrost(
 ): Modifier = if (!enabled) {
     this
 } else {
-    composed {
-        drawWithCache {
-            val w = size.width
-            val h = size.height
-            val iceBase = if (isDark) Color(0xFFDCEEFF) else Color(0xFFA9C8E8)
-            val iceHighlight = if (isDark) Color(0xFFF3F8FF) else Color(0xFFEAF4FF)
+    this.drawWithCache {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) {
+            return@drawWithCache onDrawWithContent { drawContent() }
+        }
+        val iceBase = if (isDark) Color(0xFFDCEEFF) else Color(0xFFA9C8E8)
+        val iceHighlight = if (isDark) Color(0xFFF3F8FF) else Color(0xFFEAF4FF)
 
-            val cornerRadius = (h * 1.45f).coerceAtLeast(1f)
-            val topLeftBrush = Brush.radialGradient(
-                colors = listOf(
-                    iceHighlight.copy(alpha = if (isDark) 0.24f else 0.36f),
-                    iceBase.copy(alpha = if (isDark) 0.11f else 0.18f),
-                    Color.Transparent,
-                ),
-                center = Offset(0f, 0f),
-                radius = cornerRadius,
-            )
-            val topRightBrush = Brush.radialGradient(
-                colors = listOf(
-                    iceHighlight.copy(alpha = if (isDark) 0.24f else 0.36f),
-                    iceBase.copy(alpha = if (isDark) 0.11f else 0.18f),
-                    Color.Transparent,
-                ),
-                center = Offset(w, 0f),
-                radius = cornerRadius,
-            )
-            val topEdgeSheen = Brush.verticalGradient(
-                colors = listOf(
-                    iceHighlight.copy(alpha = if (isDark) 0.14f else 0.22f),
-                    Color.Transparent,
-                ),
-                startY = 0f,
-                endY = (h * 0.34f).coerceAtLeast(1f),
-            )
+        val cornerRadius = (h * 1.45f).coerceAtLeast(1f)
+        val topLeftBrush = Brush.radialGradient(
+            colors = listOf(
+                iceHighlight.copy(alpha = if (isDark) 0.24f else 0.36f),
+                iceBase.copy(alpha = if (isDark) 0.11f else 0.18f),
+                Color.Transparent,
+            ),
+            center = Offset(0f, 0f),
+            radius = cornerRadius,
+        )
+        val topRightBrush = Brush.radialGradient(
+            colors = listOf(
+                iceHighlight.copy(alpha = if (isDark) 0.24f else 0.36f),
+                iceBase.copy(alpha = if (isDark) 0.11f else 0.18f),
+                Color.Transparent,
+            ),
+            center = Offset(w, 0f),
+            radius = cornerRadius,
+        )
+        val topEdgeSheen = Brush.verticalGradient(
+            colors = listOf(
+                iceHighlight.copy(alpha = if (isDark) 0.14f else 0.22f),
+                Color.Transparent,
+            ),
+            startY = 0f,
+            endY = (h * 0.34f).coerceAtLeast(1f),
+        )
 
-            // Delicate branching crystalline cracks anchored in top corners
-            val crackPath = Path().apply {
-                val cW = (w * 0.14f).coerceAtMost(72.dp.toPx())
-                val cH = (h * 0.55f).coerceAtMost(36.dp.toPx())
-                // Left corner crystal branches
-                moveTo(0f, cH * 0.22f)
-                lineTo(cW * 0.42f, cH * 0.48f)
-                lineTo(cW * 0.78f, cH * 0.34f)
-                moveTo(cW * 0.42f, cH * 0.48f)
-                lineTo(cW * 0.58f, cH * 0.85f)
-                moveTo(cW * 0.18f, 0f)
-                lineTo(cW * 0.34f, cH * 0.28f)
-                // Right corner crystal branches
-                moveTo(w, cH * 0.25f)
-                lineTo(w - cW * 0.44f, cH * 0.52f)
-                lineTo(w - cW * 0.82f, cH * 0.36f)
-                moveTo(w - cW * 0.44f, cH * 0.52f)
-                lineTo(w - cW * 0.60f, cH * 0.88f)
-                moveTo(w - cW * 0.20f, 0f)
-                lineTo(w - cW * 0.35f, cH * 0.30f)
-            }
-            val crackStroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+        // Delicate branching crystalline cracks anchored in top corners
+        val crackPath = Path().apply {
+            val cW = (w * 0.14f).coerceAtMost(72.dp.toPx())
+            val cH = (h * 0.55f).coerceAtMost(36.dp.toPx())
+            // Left corner crystal branches
+            moveTo(0f, cH * 0.22f)
+            lineTo(cW * 0.42f, cH * 0.48f)
+            lineTo(cW * 0.78f, cH * 0.34f)
+            moveTo(cW * 0.42f, cH * 0.48f)
+            lineTo(cW * 0.58f, cH * 0.85f)
+            moveTo(cW * 0.18f, 0f)
+            lineTo(cW * 0.34f, cH * 0.28f)
+            // Right corner crystal branches
+            moveTo(w, cH * 0.25f)
+            lineTo(w - cW * 0.44f, cH * 0.52f)
+            lineTo(w - cW * 0.82f, cH * 0.36f)
+            moveTo(w - cW * 0.44f, cH * 0.52f)
+            lineTo(w - cW * 0.60f, cH * 0.88f)
+            moveTo(w - cW * 0.20f, 0f)
+            lineTo(w - cW * 0.35f, cH * 0.30f)
+        }
+        val crackStroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
 
-            onDrawWithContent {
-                drawContent()
-                drawRect(brush = topEdgeSheen)
-                drawRect(brush = topLeftBrush)
-                drawRect(brush = topRightBrush)
-                drawPath(
-                    path = crackPath,
-                    color = iceHighlight.copy(alpha = if (isDark) 0.24f else 0.42f),
-                    style = crackStroke,
-                )
-            }
+        onDrawWithContent {
+            drawContent()
+            drawRect(brush = topEdgeSheen)
+            drawRect(brush = topLeftBrush)
+            drawRect(brush = topRightBrush)
+            drawPath(
+                path = crackPath,
+                color = iceHighlight.copy(alpha = if (isDark) 0.24f else 0.42f),
+                style = crackStroke,
+            )
         }
     }
 }
@@ -277,88 +277,89 @@ fun Modifier.festiveDockFrost(
 ): Modifier = if (!enabled) {
     this
 } else {
-    composed {
-        drawWithCache {
-            val w = size.width
-            val h = size.height
-            val snowColor = if (isDark) Color(0xFFECF4FF) else Color(0xFFFFFFFF)
-            val iceTint = if (isDark) Color(0xFFBBD8F6) else Color(0xFF9AC0E6)
+    this.drawWithCache {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) {
+            return@drawWithCache onDrawWithContent { drawContent() }
+        }
+        val snowColor = if (isDark) Color(0xFFECF4FF) else Color(0xFFFFFFFF)
+        val iceTint = if (isDark) Color(0xFFBBD8F6) else Color(0xFF9AC0E6)
 
-            val cornerRadius = (h * 1.15f).coerceAtLeast(1f)
-            val leftCornerFrost = Brush.radialGradient(
-                colors = listOf(
-                    iceTint.copy(alpha = if (isDark) 0.24f else 0.32f),
-                    Color.Transparent,
-                ),
-                center = Offset(0f, 0f),
-                radius = cornerRadius,
+        val cornerRadius = (h * 1.15f).coerceAtLeast(1f)
+        val leftCornerFrost = Brush.radialGradient(
+            colors = listOf(
+                iceTint.copy(alpha = if (isDark) 0.24f else 0.32f),
+                Color.Transparent,
+            ),
+            center = Offset(0f, 0f),
+            radius = cornerRadius,
+        )
+        val rightCornerFrost = Brush.radialGradient(
+            colors = listOf(
+                iceTint.copy(alpha = if (isDark) 0.24f else 0.32f),
+                Color.Transparent,
+            ),
+            center = Offset(w, 0f),
+            radius = cornerRadius,
+        )
+
+        // Organic irregular snow banks resting along the upper edge of the dock
+        val bankPath = Path().apply {
+            val maxBank = 6.5.dp.toPx()
+            moveTo(0f, 0f)
+            lineTo(w, 0f)
+            lineTo(w, maxBank * 0.85f)
+            cubicTo(
+                w * 0.90f, maxBank * 1.05f,
+                w * 0.80f, maxBank * 0.32f,
+                w * 0.68f, maxBank * 0.55f,
             )
-            val rightCornerFrost = Brush.radialGradient(
-                colors = listOf(
-                    iceTint.copy(alpha = if (isDark) 0.24f else 0.32f),
-                    Color.Transparent,
-                ),
-                center = Offset(w, 0f),
-                radius = cornerRadius,
+            cubicTo(
+                w * 0.56f, maxBank * 0.78f,
+                w * 0.44f, maxBank * 0.28f,
+                w * 0.31f, maxBank * 0.52f,
             )
-
-            // Organic irregular snow banks resting along the upper edge of the dock
-            val bankPath = Path().apply {
-                val maxBank = 6.5.dp.toPx()
-                moveTo(0f, 0f)
-                lineTo(w, 0f)
-                lineTo(w, maxBank * 0.85f)
-                cubicTo(
-                    w * 0.90f, maxBank * 1.05f,
-                    w * 0.80f, maxBank * 0.32f,
-                    w * 0.68f, maxBank * 0.55f,
-                )
-                cubicTo(
-                    w * 0.56f, maxBank * 0.78f,
-                    w * 0.44f, maxBank * 0.28f,
-                    w * 0.31f, maxBank * 0.52f,
-                )
-                cubicTo(
-                    w * 0.19f, maxBank * 0.76f,
-                    w * 0.09f, maxBank * 1.05f,
-                    0f, maxBank * 0.90f,
-                )
-                close()
-            }
-
-            val snowFill = Brush.verticalGradient(
-                colors = listOf(
-                    snowColor.copy(alpha = if (isDark) 0.78f else 0.92f),
-                    iceTint.copy(alpha = if (isDark) 0.22f else 0.35f),
-                ),
-                startY = 0f,
-                endY = 7.dp.toPx(),
+            cubicTo(
+                w * 0.19f, maxBank * 0.76f,
+                w * 0.09f, maxBank * 1.05f,
+                0f, maxBank * 0.90f,
             )
+            close()
+        }
 
-            // Subtle corner ice cracks extending inward from outer corners
-            val crackPath = Path().apply {
-                val cW = (w * 0.12f).coerceAtMost(56.dp.toPx())
-                val cH = (h * 0.42f).coerceAtMost(26.dp.toPx())
-                moveTo(0f, cH * 0.35f)
-                lineTo(cW * 0.48f, cH * 0.62f)
-                lineTo(cW * 0.85f, cH * 0.46f)
-                moveTo(w, cH * 0.38f)
-                lineTo(w - cW * 0.50f, cH * 0.64f)
-                lineTo(w - cW * 0.86f, cH * 0.48f)
-            }
-            val crackStroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+        val snowFill = Brush.verticalGradient(
+            colors = listOf(
+                snowColor.copy(alpha = if (isDark) 0.78f else 0.92f),
+                iceTint.copy(alpha = if (isDark) 0.22f else 0.35f),
+            ),
+            startY = 0f,
+            endY = 7.dp.toPx().coerceAtLeast(1f),
+        )
 
-            onDrawWithContent {
-                drawContent()
-                drawRect(brush = leftCornerFrost)
-                drawRect(brush = rightCornerFrost)
-                drawPath(path = bankPath, brush = snowFill)
-                drawPath(
-                    path = crackPath,
-                    color = snowColor.copy(alpha = if (isDark) 0.26f else 0.45f),
-                    style = crackStroke,
-                )
-            }
+        // Subtle corner ice cracks extending inward from outer corners
+        val crackPath = Path().apply {
+            val cW = (w * 0.12f).coerceAtMost(56.dp.toPx())
+            val cH = (h * 0.42f).coerceAtMost(26.dp.toPx())
+            moveTo(0f, cH * 0.35f)
+            lineTo(cW * 0.48f, cH * 0.62f)
+            lineTo(cW * 0.85f, cH * 0.46f)
+            moveTo(w, cH * 0.38f)
+            lineTo(w - cW * 0.50f, cH * 0.64f)
+            lineTo(w - cW * 0.86f, cH * 0.48f)
+        }
+        val crackStroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+
+        onDrawWithContent {
+            drawContent()
+            drawRect(brush = leftCornerFrost)
+            drawRect(brush = rightCornerFrost)
+            drawPath(path = bankPath, brush = snowFill)
+            drawPath(
+                path = crackPath,
+                color = snowColor.copy(alpha = if (isDark) 0.26f else 0.45f),
+                style = crackStroke,
+            )
         }
     }
 }
@@ -528,7 +529,7 @@ fun FestiveRotatingHeaderLabel(
         }
     }
 
-    val activeSlot = slots[rotationStep % slots.size]
+    val activeSlot = slots[Math.floorMod(rotationStep, slots.size)]
 
     if (slots.size == 1) {
         Text(
@@ -575,30 +576,39 @@ fun FestiveRotatingHeaderLabel(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag(primaryTestTag),
             )
-            FestiveHeaderSlotKind.CHRISTMAS_GREETING -> Text(
-                text = festiveState.christmasGreetingText,
-                style = primaryStyle.copy(
-                    fontSize = minOf(primaryStyle.fontSize.value, 22f).sp,
-                ),
-                color = if (colors.isDark) Color(0xFFF6DEC2) else Color(0xFF9C2525),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("festive_header_christmas_greeting"),
-            )
-            FestiveHeaderSlotKind.NEW_YEAR_COUNTDOWN -> Text(
-                text = festiveState.countdownFormatted,
-                style = typography.metadataMono.copy(
-                    fontSize = 15.sp,
-                    lineHeight = primaryStyle.lineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = if (colors.isDark) Color(0xFFF4E2BC) else colors.accentPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("festive_header_countdown"),
-            )
+            FestiveHeaderSlotKind.CHRISTMAS_GREETING -> {
+                val safeGreetingSizeSp = if (primaryStyle.fontSize.isSp && primaryStyle.fontSize.value.isFinite()) {
+                    minOf(primaryStyle.fontSize.value, 22f).sp
+                } else {
+                    22.sp
+                }
+                Text(
+                    text = festiveState.christmasGreetingText,
+                    style = primaryStyle.copy(fontSize = safeGreetingSizeSp),
+                    color = if (colors.isDark) Color(0xFFF6DEC2) else Color(0xFF9C2525),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("festive_header_christmas_greeting"),
+                )
+            }
+            FestiveHeaderSlotKind.NEW_YEAR_COUNTDOWN -> {
+                val liveCountdownText = LocalFestiveCountdownState.current.value
+                    .ifBlank { festiveState.countdownFormatted }
+                Text(
+                    text = liveCountdownText,
+                    style = typography.metadataMono.copy(
+                        fontSize = 15.sp,
+                        lineHeight = primaryStyle.lineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (colors.isDark) Color(0xFFF4E2BC) else colors.accentPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("festive_header_countdown"),
+                )
+            }
         }
     }
 }

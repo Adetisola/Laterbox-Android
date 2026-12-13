@@ -72,6 +72,7 @@ interface AppContainer {
     val surpriseMeSelector: com.laterbox.app.movies.domain.engine.SurpriseMeSelector
     val localExperienceEvaluator: com.laterbox.app.intelligence.local.LocalExperienceEvaluator
     val homepageCompositionSnapshotStore: com.laterbox.app.movies.data.local.HomepageCompositionSnapshotStore
+    val festiveDismissalStore: com.laterbox.app.festive.FestiveDismissalStore
     val internalDebugTools: com.laterbox.app.debugtools.InternalDebugTools
     suspend fun resolveBackendBaseUrl(): String
     suspend fun getBackendAppCheckToken(forceRefresh: Boolean = false): String?
@@ -175,6 +176,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             context = context.applicationContext,
             okHttpClientProvider = { sharedOkHttpClient },
         )
+    }
+
+    override val festiveDismissalStore: com.laterbox.app.festive.FestiveDismissalStore by lazy {
+        com.laterbox.app.festive.FestiveDismissalStore(context.applicationContext)
     }
 
     private val clientHeadersInterceptor: com.laterbox.app.remoteconfig.LaterboxClientHeadersInterceptor by lazy {

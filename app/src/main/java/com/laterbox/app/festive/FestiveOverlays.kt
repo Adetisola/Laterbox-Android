@@ -281,6 +281,7 @@ fun NewYearCelebrationOverlay(
     val typography = LaterboxTheme.typography
     val reducedMotion = rememberReducedMotion()
     val lifecycleOwner = LocalLifecycleOwner.current
+    androidx.activity.compose.BackHandler(enabled = true, onBack = onDismiss)
     val bursts = remember(fireworksEnabled, fireworksIntensity) {
         if (fireworksEnabled) buildFireworkBursts(fireworksIntensity) else emptyList()
     }

@@ -641,6 +641,76 @@ object RemoteConfigValidator {
         }
         root.put("ui", JSONObject().apply { put("components", compsArr) })
 
+        val fe = snapshot.festiveExperience
+        root.put(
+            "festiveExperience",
+            JSONObject().apply {
+                put("enabled", fe.enabled)
+                put(
+                    "winterAtmosphere",
+                    JSONObject().apply {
+                        put("enabled", fe.winterAtmosphere.enabled)
+                        put("snowEnabled", fe.winterAtmosphere.snowEnabled)
+                        put("snowIntensity", fe.winterAtmosphere.snowIntensity)
+                        put("frostedHeaderEnabled", fe.winterAtmosphere.frostedHeaderEnabled)
+                        put("frostedDockEnabled", fe.winterAtmosphere.frostedDockEnabled)
+                        put("startMonthDay", fe.winterAtmosphere.startMonthDay)
+                        put("endMonthDay", fe.winterAtmosphere.endMonthDay)
+                    }
+                )
+                put(
+                    "christmas",
+                    JSONObject().apply {
+                        put("enabled", fe.christmas.enabled)
+                        put("startMonthDay", fe.christmas.startMonthDay)
+                        put("endMonthDay", fe.christmas.endMonthDay)
+                        put("visualEffectsEnabled", fe.christmas.visualEffectsEnabled)
+                        put("santaHatEnabled", fe.christmas.santaHatEnabled)
+                        put("greetingEnabled", fe.christmas.greetingEnabled)
+                        put("greetingText", fe.christmas.greetingText)
+                        put("greetingStartMonthDay", fe.christmas.greetingStartMonthDay)
+                        put("greetingEndMonthDay", fe.christmas.greetingEndMonthDay)
+                        put(
+                            "modal",
+                            JSONObject().apply {
+                                put("enabled", fe.christmas.modal.enabled)
+                                put("headline", fe.christmas.modal.headline)
+                                put("message", fe.christmas.modal.message)
+                                put("oncePerEventYear", fe.christmas.modal.oncePerEventYear)
+                            }
+                        )
+                    }
+                )
+                put(
+                    "newYear",
+                    JSONObject().apply {
+                        put("enabled", fe.newYear.enabled)
+                        put(
+                            "countdown",
+                            JSONObject().apply {
+                                put("enabled", fe.newYear.countdown.enabled)
+                                put("leadDays", fe.newYear.countdown.leadDays)
+                                put("headerPresentationEnabled", fe.newYear.countdown.headerPresentationEnabled)
+                                put("headerRotationIntervalSeconds", fe.newYear.countdown.headerRotationIntervalSeconds)
+                            }
+                        )
+                        put(
+                            "celebration",
+                            JSONObject().apply {
+                                put("enabled", fe.newYear.celebration.enabled)
+                                put("headlineLine1", fe.newYear.celebration.headlineLine1)
+                                put("headlineLine2", fe.newYear.celebration.headlineLine2)
+                                put("message", fe.newYear.celebration.message)
+                                put("fireworksEnabled", fe.newYear.celebration.fireworksEnabled)
+                                put("fireworksIntensity", fe.newYear.celebration.fireworksIntensity)
+                                put("oncePerEventYear", fe.newYear.celebration.oncePerEventYear)
+                            }
+                        )
+                    }
+                )
+            }
+        )
+
         return root.toString()
     }
 

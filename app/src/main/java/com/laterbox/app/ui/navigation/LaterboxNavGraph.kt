@@ -601,19 +601,26 @@ fun LaterboxApp(
         }
     }
 
-    val festiveDismissalStore = remember(context) {
-        com.laterbox.app.festive.FestiveDismissalStore(context.applicationContext)
-    }
-    val festiveDismissalSnapshot by festiveDismissalStore.snapshot.collectAsStateWithLifecycle(
-        initialValue = com.laterbox.app.festive.FestiveDismissalSnapshot()
-    )
     val festiveDebugOverride by com.laterbox.app.festive.FestiveSimulationController.overrideState
         .collectAsStateWithLifecycle()
-    val (festiveState, festiveHeaderRotationStep) = com.laterbox.app.festive.rememberFestiveShellRuntime(
+    val isFestiveRuntimeNeeded = remoteConfig.festiveExperience.enabled || festiveDebugOverride != null
+    val festiveDismissalStore = appContainer?.festiveDismissalStore
+    val festiveDismissalFlow = remember(festiveDismissalStore, isFestiveRuntimeNeeded) {
+        if (isFestiveRuntimeNeeded && festiveDismissalStore != null) {
+            festiveDismissalStore.snapshot
+        } else {
+            kotlinx.coroutines.flow.flowOf(com.laterbox.app.festive.FestiveDismissalSnapshot())
+        }
+    }
+    val festiveDismissalSnapshot by festiveDismissalFlow.collectAsStateWithLifecycle(
+        initialValue = com.laterbox.app.festive.FestiveDismissalSnapshot()
+    )
+    val festiveRuntime = com.laterbox.app.festive.rememberFestiveShellRuntime(
         remoteConfig = remoteConfig.festiveExperience,
         dismissalSnapshot = festiveDismissalSnapshot,
         debugOverride = festiveDebugOverride,
     )
+    val festiveState = festiveRuntime.experienceState
     val isFestivePrimaryDestination = currentRoute in setOf(
         LaterboxDestination.Home.route,
         LaterboxDestination.Inbox.route,
@@ -624,8 +631,9 @@ fun LaterboxApp(
     androidx.compose.runtime.CompositionLocalProvider(
         com.laterbox.app.ui.components.LocalLaterboxToastController provides toastController,
         com.laterbox.app.festive.LocalFestiveExperienceState provides festiveState,
+        com.laterbox.app.festive.LocalFestiveCountdownState provides festiveRuntime.countdownTextState,
         com.laterbox.app.festive.LocalFestiveSurfaceActive provides isFestivePrimaryDestination,
-        com.laterbox.app.festive.LocalFestiveHeaderRotationStep provides festiveHeaderRotationStep,
+        com.laterbox.app.festive.LocalFestiveHeaderRotationStep provides festiveRuntime.headerRotationStep,
     ) {
         BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideTablet = maxWidth >= 840.dp
@@ -3389,62 +3397,65 @@ fun LaterboxApp(
             }
         }
     }
-    }
 
-    val isMiniPlayerActivelyPlayingFlow = remember {
-        com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState
-            .map { it?.isPlaying == true }
-            .distinctUntilChanged()
-    }
-    val isMiniPlayerActivelyPlaying by isMiniPlayerActivelyPlayingFlow.collectAsStateWithLifecycle(
-        initialValue = false
-    )
-    val canPresentFestiveOverlay = isFestivePrimaryDestination &&
-        currentRoute != LaterboxDestination.MoviePlayer.route &&
-        activeViewerAsset?.mediaType != com.laterbox.app.media.domain.model.MediaType.VIDEO &&
-        !com.laterbox.app.movies.playback.LaterboxPlaybackBridge.isInPictureInPicture &&
-        !isMiniPlayerActivelyPlaying &&
-        adaptiveUpdatePrompt?.isBlocking != true
+    val hasPendingFestiveOverlay = festiveState.shouldShowNewYearCelebration || festiveState.shouldShowChristmasModal
+    if (hasPendingFestiveOverlay) {
+        val isMiniPlayerActivelyPlayingFlow = remember {
+            com.laterbox.app.movies.playback.LaterboxPlaybackBridge.miniPlayerState
+                .map { it?.isPlaying == true }
+                .distinctUntilChanged()
+        }
+        val isMiniPlayerActivelyPlaying by isMiniPlayerActivelyPlayingFlow.collectAsStateWithLifecycle(
+            initialValue = false
+        )
+        val canPresentFestiveOverlay = isFestivePrimaryDestination &&
+            currentRoute != LaterboxDestination.MoviePlayer.route &&
+            activeViewerAsset?.mediaType != com.laterbox.app.media.domain.model.MediaType.VIDEO &&
+            !com.laterbox.app.movies.playback.LaterboxPlaybackBridge.isInPictureInPicture &&
+            !isMiniPlayerActivelyPlaying &&
+            adaptiveUpdatePrompt?.isBlocking != true
 
-    if (canPresentFestiveOverlay && festiveState.shouldShowNewYearCelebration) {
-        com.laterbox.app.festive.NewYearCelebrationOverlay(
-            headlineLine1 = festiveState.newYearHeadlineLine1,
-            headlineLine2 = festiveState.newYearHeadlineLine2,
-            message = festiveState.newYearMessage,
-            fireworksEnabled = festiveState.fireworksEnabled,
-            fireworksIntensity = festiveState.fireworksIntensity,
-            onDismiss = {
-                if (festiveState.isSimulated) {
-                    com.laterbox.app.festive.FestiveSimulationController.markSimulatedNewYearDismissed(
-                        festiveState.newYearEventYear
-                    )
-                } else {
-                    coroutineScope.launch {
-                        festiveDismissalStore.markNewYearCelebrationDismissed(
+        if (canPresentFestiveOverlay && festiveState.shouldShowNewYearCelebration) {
+            com.laterbox.app.festive.NewYearCelebrationOverlay(
+                headlineLine1 = festiveState.newYearHeadlineLine1,
+                headlineLine2 = festiveState.newYearHeadlineLine2,
+                message = festiveState.newYearMessage,
+                fireworksEnabled = festiveState.fireworksEnabled,
+                fireworksIntensity = festiveState.fireworksIntensity,
+                onDismiss = {
+                    if (festiveState.isSimulated) {
+                        com.laterbox.app.festive.FestiveSimulationController.markSimulatedNewYearDismissed(
                             festiveState.newYearEventYear
                         )
+                    } else {
+                        coroutineScope.launch {
+                            festiveDismissalStore?.markNewYearCelebrationDismissed(
+                                festiveState.newYearEventYear
+                            )
+                        }
                     }
-                }
-            },
-        )
-    } else if (canPresentFestiveOverlay && festiveState.shouldShowChristmasModal) {
-        com.laterbox.app.festive.ChristmasDayGreetingDialog(
-            headline = festiveState.christmasModalHeadline,
-            message = festiveState.christmasModalMessage,
-            onDismiss = {
-                if (festiveState.isSimulated) {
-                    com.laterbox.app.festive.FestiveSimulationController.markSimulatedChristmasDismissed(
-                        festiveState.christmasEventYear
-                    )
-                } else {
-                    coroutineScope.launch {
-                        festiveDismissalStore.markChristmasModalDismissed(
+                },
+            )
+        } else if (canPresentFestiveOverlay && festiveState.shouldShowChristmasModal) {
+            com.laterbox.app.festive.ChristmasDayGreetingDialog(
+                headline = festiveState.christmasModalHeadline,
+                message = festiveState.christmasModalMessage,
+                onDismiss = {
+                    if (festiveState.isSimulated) {
+                        com.laterbox.app.festive.FestiveSimulationController.markSimulatedChristmasDismissed(
                             festiveState.christmasEventYear
                         )
+                    } else {
+                        coroutineScope.launch {
+                            festiveDismissalStore?.markChristmasModalDismissed(
+                                festiveState.christmasEventYear
+                            )
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
+    }
     }
 
     adaptiveUpdatePrompt?.let { prompt ->
