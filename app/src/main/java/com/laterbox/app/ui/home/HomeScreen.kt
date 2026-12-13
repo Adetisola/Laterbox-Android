@@ -487,6 +487,10 @@ fun HomeScreen(
             }
         }
 
+        val festiveState = com.laterbox.app.festive.LocalFestiveExperienceState.current
+        val festiveSurfaceActive = com.laterbox.app.festive.LocalFestiveSurfaceActive.current
+        val showHomeHeaderFrost = festiveSurfaceActive && festiveState.isFrostedHeaderEnabled
+
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -496,6 +500,11 @@ fun HomeScreen(
                     baseColor = colors.surfacePrimary,
                     isDark = colors.isDark
                 )
+                .let { mod ->
+                    with(com.laterbox.app.festive.FestiveHeaderFrostHelper) {
+                        mod.applyFrost(showHomeHeaderFrost, colors.isDark)
+                    }
+                }
                 .onSizeChanged { topBarHeightPx = it.height }
                 .testTag("home_header")
         ) {
@@ -533,26 +542,21 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                androidx.compose.foundation.Image(
-                                    painter = painterResource(id = com.laterbox.app.R.drawable.ic_laterbox_brand_mark),
-                                    contentDescription = "Laterbox logo",
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .testTag("home_header_logo")
+                                com.laterbox.app.festive.FestiveLaterboxBrandMark(
+                                    markSize = 40.dp,
+                                    cornerRadius = 10.dp,
+                                    imageTestTag = "home_header_logo",
                                 )
                                 val titleStyle = if (greetingTitle.length > 14) {
                                     typography.editorialDisplay.copy(fontSize = 20.sp, lineHeight = 24.sp)
                                 } else {
                                     typography.editorialDisplay.copy(fontSize = 22.sp, lineHeight = 26.sp)
                                 }
-                                Text(
-                                    text = greetingTitle,
-                                    style = titleStyle,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("home_header_greeting")
+                                com.laterbox.app.festive.FestiveRotatingHeaderLabel(
+                                    primaryText = greetingTitle,
+                                    primaryStyle = titleStyle,
+                                    includeChristmasGreeting = false,
+                                    primaryTestTag = "home_header_greeting",
                                 )
                             }
                         }

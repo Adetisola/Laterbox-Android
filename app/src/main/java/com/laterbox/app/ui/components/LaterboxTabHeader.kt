@@ -119,6 +119,10 @@ fun LaterboxPrimaryTopBar(
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
 
+    val festiveState = com.laterbox.app.festive.LocalFestiveExperienceState.current
+    val festiveSurfaceActive = com.laterbox.app.festive.LocalFestiveSurfaceActive.current
+    val showHeaderFrost = translucent && festiveSurfaceActive && festiveState.isFrostedHeaderEnabled
+
     val chromeModifier = if (translucent) {
         Modifier.laterboxFrostedChrome(
             hazeState = hazeState,
@@ -133,6 +137,11 @@ fun LaterboxPrimaryTopBar(
         modifier = modifier
             .fillMaxWidth()
             .then(chromeModifier)
+            .let { mod ->
+                with(com.laterbox.app.festive.FestiveHeaderFrostHelper) {
+                    mod.applyFrost(showHeaderFrost, colors.isDark)
+                }
+            }
     ) {
     Row(
         modifier = Modifier
@@ -280,26 +289,21 @@ fun LaterboxBrandLockup(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
     ) {
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(id = com.laterbox.app.R.drawable.ic_laterbox_brand_mark),
-            contentDescription = "Laterbox logo",
-            modifier = Modifier
-                .size(markSize)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(cornerRadius))
-                .testTag("laterbox_brand_mark")
+        com.laterbox.app.festive.FestiveLaterboxBrandMark(
+            markSize = markSize,
+            cornerRadius = cornerRadius,
+            imageTestTag = "laterbox_brand_mark",
         )
-        Text(
-            text = "Laterbox",
-            style = typography.editorialDisplay.copy(
+        com.laterbox.app.festive.FestiveRotatingHeaderLabel(
+            primaryText = "Laterbox",
+            primaryStyle = typography.editorialDisplay.copy(
                 fontSize = wordmarkSize,
                 lineHeight = wordmarkLineHeight,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                 letterSpacing = (-0.35).sp
             ),
-            color = colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("laterbox_brand_wordmark")
+            includeChristmasGreeting = true,
+            primaryTestTag = "laterbox_brand_wordmark",
         )
     }
 }
@@ -321,6 +325,10 @@ fun LaterboxBrandedTopBar(
     val colors = LaterboxTheme.colors
     val spacing = LaterboxTheme.spacing
 
+    val festiveState = com.laterbox.app.festive.LocalFestiveExperienceState.current
+    val festiveSurfaceActive = com.laterbox.app.festive.LocalFestiveSurfaceActive.current
+    val showHeaderFrost = translucent && festiveSurfaceActive && festiveState.isFrostedHeaderEnabled
+
     val chromeModifier = if (translucent) {
         Modifier.laterboxFrostedChrome(
             hazeState = hazeState,
@@ -335,6 +343,11 @@ fun LaterboxBrandedTopBar(
         modifier = modifier
             .fillMaxWidth()
             .then(chromeModifier)
+            .let { mod ->
+                with(com.laterbox.app.festive.FestiveHeaderFrostHelper) {
+                    mod.applyFrost(showHeaderFrost, colors.isDark)
+                }
+            }
             .testTag("laterbox_branded_top_bar")
     ) {
         Row(

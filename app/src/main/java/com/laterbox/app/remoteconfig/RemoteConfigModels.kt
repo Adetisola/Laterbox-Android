@@ -317,6 +317,8 @@ data class RemoteConfigSnapshot(
     val analyticsPausedReason: String = "",
     val notificationPolicy: NotificationIntelligencePolicy = NotificationIntelligencePolicy.DEFAULT,
     val seasonalCategoryRules: List<SeasonalCategoryRule> = emptyList(),
+    val festiveExperience: com.laterbox.app.festive.RemoteFestiveExperienceConfig =
+        com.laterbox.app.festive.RemoteFestiveExperienceConfig.DISABLED,
 ) {
     fun isFeatureEnabled(featureKey: String, defaultValue: Boolean = true): Boolean {
         if (featureKey !in RemoteCapabilities.SUPPORTED_FEATURE_KEYS) {

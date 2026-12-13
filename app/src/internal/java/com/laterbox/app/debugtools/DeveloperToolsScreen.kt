@@ -328,6 +328,153 @@ fun DeveloperToolsScreen(
                 }
             }
 
+            // 5. Festive Experience Simulator (Internal Debug Build Only)
+            val activeFestiveOverride by com.laterbox.app.festive.FestiveSimulationController
+                .overrideState.collectAsState()
+            DevSectionCard(title = "Festive Experience Simulator (Debug Only)") {
+                InfoRow(
+                    "Active Simulation",
+                    activeFestiveOverride?.label ?: "Off (using live remote config & device clock)",
+                )
+                Text(
+                    text = "Simulates seasonal dates, snow intensity, header rotations, and overlays locally using an injectable clock. Never modifies real dismissal persistence or remote config.",
+                    style = typography.metaText,
+                    color = colors.textSecondary,
+                )
+
+                fun activatePreset(
+                    label: String,
+                    month: Int,
+                    day: Int,
+                    hour: Int,
+                    minute: Int,
+                    second: Int,
+                    snowIntensity: Int = 45,
+                    christmasEnabled: Boolean = true,
+                    newYearEnabled: Boolean = true,
+                    modalEnabled: Boolean = true,
+                    celebrationEnabled: Boolean = true,
+                ) {
+                    val zone = java.time.ZoneId.systemDefault()
+                    val year = if (month == 1) java.time.LocalDate.now(zone).year + 1 else java.time.LocalDate.now(zone).year
+                    val instant = java.time.ZonedDateTime.of(year, month, day, hour, minute, second, 0, zone).toInstant()
+                    val cfg = com.laterbox.app.festive.RemoteFestiveExperienceConfig(
+                        enabled = true,
+                        winterAtmosphere = com.laterbox.app.festive.RemoteWinterAtmosphereConfig(
+                            enabled = true,
+                            snowEnabled = snowIntensity > 0,
+                            snowIntensity = snowIntensity,
+                            frostedHeaderEnabled = true,
+                            frostedDockEnabled = true,
+                        ),
+                        christmas = com.laterbox.app.festive.RemoteChristmasCampaignConfig(
+                            enabled = christmasEnabled,
+                            visualEffectsEnabled = true,
+                            santaHatEnabled = true,
+                            greetingEnabled = true,
+                            modal = com.laterbox.app.festive.RemoteChristmasModalConfig(
+                                enabled = modalEnabled,
+                            ),
+                        ),
+                        newYear = com.laterbox.app.festive.RemoteNewYearCampaignConfig(
+                            enabled = newYearEnabled,
+                            countdown = com.laterbox.app.festive.RemoteNewYearCountdownConfig(
+                                enabled = true,
+                                leadDays = 7,
+                                headerPresentationEnabled = true,
+                                headerRotationIntervalSeconds = 5,
+                            ),
+                            celebration = com.laterbox.app.festive.RemoteNewYearCelebrationConfig(
+                                enabled = celebrationEnabled,
+                                fireworksEnabled = true,
+                                fireworksIntensity = 65,
+                            ),
+                        ),
+                    )
+                    com.laterbox.app.festive.FestiveSimulationController.applyOverride(
+                        com.laterbox.app.festive.FestiveDebugOverride(
+                            label = label,
+                            configOverride = cfg,
+                            simulatedBaseInstant = instant,
+                            simulatedZoneId = zone,
+                        )
+                    )
+                    feedbackBanner = "Festive simulation active: $label. Navigate back to Home/Inbox/Watch/Profile to inspect."
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+                ) {
+                    LaterboxSecondaryButton(
+                        text = "Low Snow (20%)",
+                        onClick = { activatePreset("Winter · Low Snow (Dec 20)", 12, 20, 14, 0, 0, snowIntensity = 20, modalEnabled = false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LaterboxSecondaryButton(
+                        text = "Med Snow (45%)",
+                        onClick = { activatePreset("Winter · Med Snow (Dec 20)", 12, 20, 14, 0, 0, snowIntensity = 45, modalEnabled = false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+                ) {
+                    LaterboxSecondaryButton(
+                        text = "High Snow (85%)",
+                        onClick = { activatePreset("Winter · High Snow (Dec 20)", 12, 20, 14, 0, 0, snowIntensity = 85, modalEnabled = false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LaterboxSecondaryButton(
+                        text = "0% Snow + Dock Ice",
+                        onClick = { activatePreset("Winter · 0% Snow + Frost (Dec 20)", 12, 20, 14, 0, 0, snowIntensity = 0, modalEnabled = false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                LaterboxSecondaryButton(
+                    text = "Dec 25: Christmas Modal + Hat + Overlap Rotation",
+                    onClick = { activatePreset("Christmas Day + Overlap (Dec 25 10:00)", 12, 25, 10, 0, 0, snowIntensity = 45) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LaterboxSecondaryButton(
+                    text = "Dec 28: New Year Countdown (> 24h)",
+                    onClick = { activatePreset("New Year Countdown >24h (Dec 28 14:30)", 12, 28, 14, 30, 0, snowIntensity = 40, christmasEnabled = false) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LaterboxSecondaryButton(
+                    text = "Dec 31 23:59:45: Countdown <24h → Midnight",
+                    onClick = { activatePreset("New Year Final 15s (Dec 31 23:59:45)", 12, 31, 23, 59, 45, snowIntensity = 50, christmasEnabled = false) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LaterboxSecondaryButton(
+                    text = "Jan 1 00:00:05: Full-Screen New Year Celebration",
+                    onClick = { activatePreset("New Year Celebration (Jan 1 00:00:05)", 1, 1, 0, 0, 5, snowIntensity = 35, christmasEnabled = false) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xs),
+                ) {
+                    LaterboxSecondaryButton(
+                        text = "Reset Sim Dismissals",
+                        onClick = {
+                            com.laterbox.app.festive.FestiveSimulationController.resetSimulatedDismissals()
+                            feedbackBanner = "Reset simulated modal/celebration dismissals."
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    LaterboxSecondaryButton(
+                        text = "Clear All Overrides",
+                        onClick = {
+                            com.laterbox.app.festive.FestiveSimulationController.clear()
+                            feedbackBanner = "Cleared all festive simulation overrides."
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.navigationBarsPadding().height(32.dp))
         }
     }

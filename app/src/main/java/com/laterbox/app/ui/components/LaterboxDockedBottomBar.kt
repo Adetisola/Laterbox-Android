@@ -180,6 +180,10 @@ fun LaterboxDockedBottomBar(
                 onDragCollapse = { onAssistantLipDragCollapse?.invoke() ?: onAssistantLipTap?.invoke() }
             )
         }
+        val festiveState = com.laterbox.app.festive.LocalFestiveExperienceState.current
+        val festiveSurfaceActive = com.laterbox.app.festive.LocalFestiveSurfaceActive.current
+        val showDockFrost = festiveSurfaceActive && festiveState.isFrostedDockEnabled
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -188,6 +192,11 @@ fun LaterboxDockedBottomBar(
                     baseColor = colors.surfacePrimary,
                     isDark = colors.isDark
                 )
+                .let { mod ->
+                    with(com.laterbox.app.festive.FestiveDockFrostHelper) {
+                        mod.applyFrost(showDockFrost, colors.isDark)
+                    }
+                }
                 .testTag("laterbox_docked_bottom_bar")
         ) {
             Column(

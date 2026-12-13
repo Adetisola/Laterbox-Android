@@ -188,6 +188,7 @@ object RemoteConfigValidator {
         val notifObj = root.optJSONObject("notifications")
         val notificationPolicy = parseNotificationPolicy(notifObj)
         val seasonalCategoryRules = parseSeasonalCategoryRules(root.optJSONArray("seasonalCategoryRules"))
+        val festiveExperience = parseFestiveExperience(root.optJSONObject("festiveExperience"))
 
         return RemoteConfigParseResult.Valid(
             RemoteConfigSnapshot(
@@ -208,7 +209,105 @@ object RemoteConfigValidator {
                 analyticsPausedReason = analyticsPausedReason,
                 notificationPolicy = notificationPolicy,
                 seasonalCategoryRules = seasonalCategoryRules,
+                festiveExperience = festiveExperience,
             )
+        )
+    }
+
+    private fun parseFestiveExperience(obj: JSONObject?): com.laterbox.app.festive.RemoteFestiveExperienceConfig {
+        val defaults = com.laterbox.app.festive.RemoteFestiveExperienceConfig.DISABLED
+        if (obj == null) return defaults
+
+        fun validMonthDay(source: JSONObject?, key: String, fallback: String): String {
+            val raw = source?.optString(key, "")?.trim().orEmpty()
+            return if (com.laterbox.app.festive.FestiveExperienceEngine.parseMonthDayOrNull(raw) != null) {
+                raw
+            } else {
+                fallback
+            }
+        }
+
+        val waObj = obj.optJSONObject("winterAtmosphere")
+        val dw = defaults.winterAtmosphere
+        val winterAtmosphere = com.laterbox.app.festive.RemoteWinterAtmosphereConfig(
+            enabled = waObj?.optBoolean("enabled", dw.enabled) ?: dw.enabled,
+            snowEnabled = waObj?.optBoolean("snowEnabled", dw.snowEnabled) ?: dw.snowEnabled,
+            snowIntensity = (waObj?.optInt("snowIntensity", dw.snowIntensity) ?: dw.snowIntensity).coerceIn(0, 100),
+            frostedHeaderEnabled = waObj?.optBoolean("frostedHeaderEnabled", dw.frostedHeaderEnabled) ?: dw.frostedHeaderEnabled,
+            frostedDockEnabled = waObj?.optBoolean("frostedDockEnabled", dw.frostedDockEnabled) ?: dw.frostedDockEnabled,
+            startMonthDay = validMonthDay(waObj, "startMonthDay", dw.startMonthDay),
+            endMonthDay = validMonthDay(waObj, "endMonthDay", dw.endMonthDay),
+        )
+
+        val xmasObj = obj.optJSONObject("christmas")
+        val dx = defaults.christmas
+        val modalObj = xmasObj?.optJSONObject("modal")
+        val dm = dx.modal
+        val christmas = com.laterbox.app.festive.RemoteChristmasCampaignConfig(
+            enabled = xmasObj?.optBoolean("enabled", dx.enabled) ?: dx.enabled,
+            startMonthDay = validMonthDay(xmasObj, "startMonthDay", dx.startMonthDay),
+            endMonthDay = validMonthDay(xmasObj, "endMonthDay", dx.endMonthDay),
+            visualEffectsEnabled = xmasObj?.optBoolean("visualEffectsEnabled", dx.visualEffectsEnabled) ?: dx.visualEffectsEnabled,
+            santaHatEnabled = xmasObj?.optBoolean("santaHatEnabled", dx.santaHatEnabled) ?: dx.santaHatEnabled,
+            greetingEnabled = xmasObj?.optBoolean("greetingEnabled", dx.greetingEnabled) ?: dx.greetingEnabled,
+            greetingText = sanitizePlainText(xmasObj?.optString("greetingText", dx.greetingText) ?: dx.greetingText, 48)
+                .ifBlank { dx.greetingText },
+            greetingStartMonthDay = validMonthDay(xmasObj, "greetingStartMonthDay", dx.greetingStartMonthDay),
+            greetingEndMonthDay = validMonthDay(xmasObj, "greetingEndMonthDay", dx.greetingEndMonthDay),
+            modal = com.laterbox.app.festive.RemoteChristmasModalConfig(
+                enabled = modalObj?.optBoolean("enabled", dm.enabled) ?: dm.enabled,
+                headline = sanitizePlainText(modalObj?.optString("headline", dm.headline) ?: dm.headline, 80)
+                    .ifBlank { dm.headline },
+                message = sanitizePlainText(modalObj?.optString("message", dm.message) ?: dm.message, 400)
+                    .ifBlank { dm.message },
+                oncePerEventYear = modalObj?.optBoolean("oncePerEventYear", dm.oncePerEventYear) ?: dm.oncePerEventYear,
+            ),
+        )
+
+        val nyObj = obj.optJSONObject("newYear")
+        val dny = defaults.newYear
+        val cdObj = nyObj?.optJSONObject("countdown")
+        val dcd = dny.countdown
+        val celObj = nyObj?.optJSONObject("celebration")
+        val dcel = dny.celebration
+        val newYear = com.laterbox.app.festive.RemoteNewYearCampaignConfig(
+            enabled = nyObj?.optBoolean("enabled", dny.enabled) ?: dny.enabled,
+            countdown = com.laterbox.app.festive.RemoteNewYearCountdownConfig(
+                enabled = cdObj?.optBoolean("enabled", dcd.enabled) ?: dcd.enabled,
+                leadDays = (cdObj?.optInt("leadDays", dcd.leadDays) ?: dcd.leadDays).coerceIn(1, 30),
+                headerPresentationEnabled = cdObj?.optBoolean("headerPresentationEnabled", dcd.headerPresentationEnabled)
+                    ?: dcd.headerPresentationEnabled,
+                headerRotationIntervalSeconds = (cdObj?.optInt(
+                    "headerRotationIntervalSeconds",
+                    dcd.headerRotationIntervalSeconds,
+                ) ?: dcd.headerRotationIntervalSeconds).coerceIn(4, 30),
+            ),
+            celebration = com.laterbox.app.festive.RemoteNewYearCelebrationConfig(
+                enabled = celObj?.optBoolean("enabled", dcel.enabled) ?: dcel.enabled,
+                headlineLine1 = sanitizePlainText(
+                    celObj?.optString("headlineLine1", dcel.headlineLine1) ?: dcel.headlineLine1,
+                    24,
+                ).ifBlank { dcel.headlineLine1 },
+                headlineLine2 = sanitizePlainText(
+                    celObj?.optString("headlineLine2", dcel.headlineLine2) ?: dcel.headlineLine2,
+                    24,
+                ).ifBlank { dcel.headlineLine2 },
+                message = sanitizePlainText(
+                    celObj?.optString("message", dcel.message) ?: dcel.message,
+                    400,
+                ).ifBlank { dcel.message },
+                fireworksEnabled = celObj?.optBoolean("fireworksEnabled", dcel.fireworksEnabled) ?: dcel.fireworksEnabled,
+                fireworksIntensity = (celObj?.optInt("fireworksIntensity", dcel.fireworksIntensity)
+                    ?: dcel.fireworksIntensity).coerceIn(0, 100),
+                oncePerEventYear = celObj?.optBoolean("oncePerEventYear", dcel.oncePerEventYear) ?: dcel.oncePerEventYear,
+            ),
+        )
+
+        return com.laterbox.app.festive.RemoteFestiveExperienceConfig(
+            enabled = obj.optBoolean("enabled", false),
+            winterAtmosphere = winterAtmosphere,
+            christmas = christmas,
+            newYear = newYear,
         )
     }
 
