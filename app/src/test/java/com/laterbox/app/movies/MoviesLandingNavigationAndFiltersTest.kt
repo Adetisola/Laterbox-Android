@@ -449,8 +449,8 @@ class MoviesLandingNavigationAndFiltersTest {
         val heroTop = composeTestRule.onNodeWithTag("movies_hero_pager").assertIsDisplayed().getBoundsInRoot().top
         val verticalGapDp = (heroTop - listTop).value
         assertTrue(
-            "Expected minimal vertical gap between list top and hero without filter bar, was ${verticalGapDp}dp",
-            verticalGapDp in 0f..8f
+            "Expected restrained breathing room (10..20dp) between list top and hero without filter bar, was ${verticalGapDp}dp",
+            verticalGapDp in 10f..20f
         )
     }
 
