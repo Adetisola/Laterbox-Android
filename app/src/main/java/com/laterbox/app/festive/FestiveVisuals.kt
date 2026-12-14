@@ -728,7 +728,7 @@ fun LaterboxChristmasHatOverlay(
     Canvas(
         modifier = modifier
             .size(width = hatWidth, height = hatHeight)
-            .offset(x = -(markSize * 0.20f), y = -(markSize * 0.20f))
+            .offset(x = -(markSize * 0.15f), y = -(markSize * 0.24f))
             .testTag("festive_christmas_hat")
     ) {
         val w = size.width

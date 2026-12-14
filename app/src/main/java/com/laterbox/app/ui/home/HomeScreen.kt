@@ -473,18 +473,8 @@ fun HomeScreen(
             }
         }
 
-        var isHeaderSearchExpanded by remember { mutableStateOf(uiState.searchQuery.isNotBlank()) }
-        var searchFieldHadFocus by remember { mutableStateOf(false) }
-        val headerSearchFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
-
-        LaunchedEffect(isHeaderSearchExpanded) {
-            if (isHeaderSearchExpanded) {
-                searchFieldHadFocus = false
-                runCatching { headerSearchFocusRequester.requestFocus() }
-                keyboardController?.show()
-            } else {
-                keyboardController?.hide()
-            }
+        var isHeaderSearchExpanded by androidx.compose.runtime.saveable.rememberSaveable {
+            mutableStateOf(uiState.searchQuery.isNotBlank())
         }
 
         val festiveState = com.laterbox.app.festive.LocalFestiveExperienceState.current
@@ -568,14 +558,7 @@ fun HomeScreen(
                         contentDescription = if (isHeaderSearchExpanded) "Close search" else "Search",
                         selected = isHeaderSearchExpanded || uiState.searchQuery.isNotBlank(),
                         onClick = {
-                            if (isHeaderSearchExpanded) {
-                                isHeaderSearchExpanded = false
-                                if (uiState.searchQuery.isNotBlank()) {
-                                    onClearSearch()
-                                }
-                            } else {
-                                isHeaderSearchExpanded = true
-                            }
+                            isHeaderSearchExpanded = !isHeaderSearchExpanded
                         },
                         modifier = Modifier.testTag("home_header_search_toggle")
                     )
@@ -588,99 +571,16 @@ fun HomeScreen(
                 translucent = false
             )
 
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isHeaderSearchExpanded || uiState.searchQuery.isNotBlank(),
-                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
-                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = spacing.base, end = spacing.base, bottom = spacing.sm)
-                        .testTag("home_header_search_row"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val searchController = rememberSyncedTextFieldController(uiState.searchQuery)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(LaterboxShapeTokens.InputField)
-                            .background(colors.surfacePrimary.copy(alpha = 0.92f))
-                            .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
-                            .padding(horizontal = spacing.md),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                painter = painterResource(id = LaterboxIcons.Search),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = colors.textSecondary
-                            )
-                            Spacer(modifier = Modifier.width(spacing.sm))
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (searchController.text.isEmpty()) {
-                                    Text(
-                                        text = "Search links, shows, reminders…",
-                                        style = typography.bodySecondary,
-                                        color = colors.textSecondary.copy(alpha = 0.72f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchController.text,
-                                    onValueChange = { next ->
-                                        searchController.onLocalTextChange(next, onSearchQueryChange)
-                                    },
-                                    singleLine = true,
-                                    textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
-                                    cursorBrush = SolidColor(colors.accentPrimary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(onSearch = {
-                                        keyboardController?.hide()
-                                    }),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(headerSearchFocusRequester)
-                                        .onFocusChanged { focusState ->
-                                            if (focusState.isFocused) {
-                                                searchFieldHadFocus = true
-                                            } else if (searchFieldHadFocus && searchController.text.isBlank()) {
-                                                isHeaderSearchExpanded = false
-                                            }
-                                        }
-                                        .testTag("home_search_input")
-                                )
-                            }
-                            if (searchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(LaterboxShapeTokens.IconButton)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = "Clear search",
-                                            onClick = { searchController.clearLocal(onClearSearch) }
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = LaterboxIcons.Close),
-                                        contentDescription = "Clear search",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = colors.textSecondary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            com.laterbox.app.ui.components.LaterboxExpandableHeaderSearchField(
+                expanded = isHeaderSearchExpanded,
+                query = uiState.searchQuery,
+                onQueryChange = onSearchQueryChange,
+                onClearQuery = onClearSearch,
+                placeholder = "Search links, shows, reminders…",
+                containerTestTag = "home_header_search_row",
+                inputTestTag = "home_search_input",
+                clearButtonTestTag = "home_search_clear_button",
+            )
 
             HorizontalDivider(
                 thickness = spacing.hairline,

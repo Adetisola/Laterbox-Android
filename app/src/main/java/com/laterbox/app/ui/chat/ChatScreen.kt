@@ -523,6 +523,7 @@ fun ChatScreen(
                             onTextChange = onComposerTextChange,
                             onSend = onSendMessage,
                             isStreaming = uiState.isStreaming,
+                            hasAttachments = uiState.attachedTitles.isNotEmpty() || uiState.attachedContext != null,
                             onStopStreaming = onStopStreaming,
                             placeholder = if (uiState.attachedTitles.isNotEmpty()) {
                                 "Ask about ${uiState.attachedTitles.first().title}..."
@@ -691,7 +692,7 @@ fun ChatScreen(
 }
 
 @Composable
-private fun AiDisclosureConsentCard(
+internal fun AiDisclosureConsentCard(
     onAccept: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -1180,7 +1181,7 @@ private fun StarterChip(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChatMessageBubble(
+internal fun ChatMessageBubble(
     message: ChatMessageEntity,
     displayedContent: String,
     isStreamingThis: Boolean,

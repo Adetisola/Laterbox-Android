@@ -115,31 +115,6 @@ fun MoviesWatchlistScreen(
             )
         )
     }
-    androidx.compose.runtime.LaunchedEffect(searchQuery) {
-        if (searchFieldValue.text != searchQuery) {
-            searchFieldValue = androidx.compose.ui.text.input.TextFieldValue(
-                text = searchQuery,
-                selection = androidx.compose.ui.text.TextRange(searchQuery.length)
-            )
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(effectiveSearchExpanded) {
-        if (effectiveSearchExpanded) {
-            searchFieldValue = androidx.compose.ui.text.input.TextFieldValue(
-                text = searchQuery,
-                selection = androidx.compose.ui.text.TextRange(searchQuery.length)
-            )
-            runCatching { focusRequester.requestFocus() }
-            keyboardController?.show()
-        } else {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-            if (searchQuery.isNotEmpty()) {
-                searchQuery = ""
-            }
-        }
-    }
-
     val offlineLookup = remember(offlineMatches) { OfflineMediaLookup.from(offlineMatches) }
 
     val trimmedQuery = searchQuery.trim()
@@ -201,74 +176,17 @@ fun MoviesWatchlistScreen(
     }
 
     val expandableSearchBar: @Composable () -> Unit = {
-        androidx.compose.animation.AnimatedVisibility(
-            visible = effectiveSearchExpanded,
-            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
-            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically()
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = colors.surfacePrimary,
-                border = BorderStroke(spacing.hairline, colors.borderSubtle),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(LaterboxIcons.Search),
-                        contentDescription = null,
-                        tint = colors.textTertiary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (searchFieldValue.text.isEmpty()) {
-                            Text(
-                                text = "Search watchlist...",
-                                style = typography.bodyPrimary,
-                                color = colors.textTertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = searchFieldValue,
-                            onValueChange = { updated ->
-                                searchFieldValue = updated
-                                searchQuery = updated.text
-                            },
-                            singleLine = true,
-                            textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accentPrimary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                                .testTag("watchlist_search_input")
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        androidx.compose.material3.IconButton(
-                            onClick = { searchQuery = "" },
-                            modifier = Modifier
-                                .size(24.dp)
-                                .testTag("watchlist_search_clear")
-                        ) {
-                            Icon(
-                                painter = painterResource(LaterboxIcons.Close),
-                                contentDescription = "Clear search",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
+        if (!showHeader) {
+            com.laterbox.app.ui.components.LaterboxExpandableHeaderSearchField(
+                expanded = effectiveSearchExpanded,
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onClearQuery = { searchQuery = "" },
+                placeholder = "Search watchlist...",
+                containerTestTag = "watchlist_expandable_search_bar",
+                inputTestTag = "watchlist_search_input",
+                clearButtonTestTag = "watchlist_search_clear",
+            )
         }
     }
 
@@ -463,11 +381,23 @@ fun MoviesWatchlistScreen(
                     .then(
                         com.laterbox.app.ui.components.LaterboxHazeHelper.measureHeight { topBarHeightPx = it }
                     ),
+                bottomContent = {
+                    com.laterbox.app.ui.components.LaterboxExpandableHeaderSearchField(
+                        expanded = effectiveSearchExpanded,
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onClearQuery = { searchQuery = "" },
+                        placeholder = "Search watchlist...",
+                        containerTestTag = "watchlist_expandable_search_bar",
+                        inputTestTag = "watchlist_search_input",
+                        clearButtonTestTag = "watchlist_search_clear",
+                    )
+                },
                 actions = {
                     LaterboxIconButton(
                         iconRes = LaterboxIcons.Search,
                         contentDescription = if (effectiveSearchExpanded) "Close watchlist search" else "Search watchlist",
-                        selected = effectiveSearchExpanded,
+                        selected = effectiveSearchExpanded || searchQuery.isNotBlank(),
                         onClick = { setSearchExpanded(!effectiveSearchExpanded) },
                         modifier = Modifier.testTag("watchlist_search_button")
                     )

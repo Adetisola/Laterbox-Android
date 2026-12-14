@@ -625,6 +625,7 @@ fun LaterboxApp(
         LaterboxDestination.Home.route,
         LaterboxDestination.Inbox.route,
         LaterboxDestination.Movies.route,
+        LaterboxDestination.Downloads.route,
         LaterboxDestination.Profile.route,
     ) && !shouldShowFirstLaunchWelcome
 
@@ -760,6 +761,274 @@ fun LaterboxApp(
                         )
                     }
                     val chromeHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+                    var isAssistantHudExpanded by rememberSaveable { mutableStateOf(false) }
+
+                    // Root-scoped Assistant UI action executor, pending-dispatch collector, and TTS
+                    // error collector so approving actions or playing TTS from FloatingAssistantHud
+                    // works identically on every destination (without requiring ChatScreen mounted).
+                    val executeReadOnlyUiAction: (ChatAction, (Boolean, String) -> Unit) -> Unit = { action, onResult ->
+                        val reportAndCollapseIfNavigated: (Boolean, String, Boolean) -> Unit = { executed, detail, collapseHud ->
+                            if (executed && collapseHud) {
+                                isAssistantHudExpanded = false
+                            }
+                            onResult(executed, detail)
+                        }
+                        when (action) {
+                            is ChatAction.SearchLinks -> {
+                                inboxViewModel.onSearchQueryChange(action.query)
+                                navigateTopLevel(LaterboxDestination.Inbox.route)
+                                reportAndCollapseIfNavigated(true, "Filtered saved links for \"${action.query}\"", true)
+                            }
+                            is ChatAction.OpenLinkDetail -> {
+                                coroutineScope.launch {
+                                    val app = context.applicationContext as? LaterboxApplication
+                                    val link = try {
+                                        app?.container?.linkRepository?.getLinkById(action.linkId)?.first()
+                                    } catch (_: Exception) { null }
+                                    if (link != null) {
+                                        openUnifiedDetailSheet(link, DetailSheetTab.DETAILS)
+                                        reportAndCollapseIfNavigated(true, "Opened details for \"${link.title}\"", true)
+                                    } else {
+                                        toastController.showWarning("Saved link is no longer in your library.")
+                                        reportAndCollapseIfNavigated(false, "Saved link is no longer in your library.", false)
+                                    }
+                                }
+                            }
+                            is ChatAction.OpenDownloads -> {
+                                downloadsViewModel.onTabSelected(
+                                    if (action.initialTab == 1) DownloadsTab.QUEUE else DownloadsTab.LIBRARY
+                                )
+                                downloadsParentTab = DockedNavDestination.WATCH
+                                navigateTopLevel(LaterboxDestination.Downloads.route)
+                                reportAndCollapseIfNavigated(true, "Opened Downloads", true)
+                            }
+                            is ChatAction.OpenYouTubeTranscripts -> {
+                                youTubeTranscriptViewModel.openFromAssistant(action.url)
+                                reportAndCollapseIfNavigated(true, "Opened YouTube Transcripts", true)
+                            }
+                            is ChatAction.OpenCollections -> {
+                                navigateTopLevel(LaterboxDestination.Collections.route)
+                                reportAndCollapseIfNavigated(true, "Opened Collections", true)
+                            }
+                            is ChatAction.OpenSettings -> {
+                                val normalizedRoute = when (action.route) {
+                                    "settings/about_privacy" -> LaterboxDestination.Settings.route
+                                    "settings/app_storage" -> LaterboxDestination.SettingsDataStorage.route
+                                    else -> action.route
+                                }
+                                val isValidSettingsRoute = normalizedRoute == LaterboxDestination.Settings.route ||
+                                    normalizedRoute.startsWith("settings/")
+                                if (!isValidSettingsRoute) {
+                                    reportAndCollapseIfNavigated(false, "Unknown settings destination.", false)
+                                } else {
+                                    runCatching { navController.navigate(normalizedRoute) }
+                                        .onSuccess { reportAndCollapseIfNavigated(true, "Opened Settings", true) }
+                                        .onFailure { err -> reportAndCollapseIfNavigated(false, "Unable to open Settings: ${err.message}", false) }
+                                }
+                            }
+                            is ChatAction.OpenMoviesHome -> {
+                                runCatching { navigateTopLevel(LaterboxDestination.Movies.route) }
+                                    .onSuccess { reportAndCollapseIfNavigated(true, "Opened Movies & TV", true) }
+                                    .onFailure { err -> reportAndCollapseIfNavigated(false, "Unable to open Movies & TV: ${err.message}", false) }
+                            }
+                            is ChatAction.SearchMovies -> {
+                                val route = LaterboxDestination.MoviesCatalogue.createRoute(
+                                    kind = action.kind,
+                                    genre = action.genre,
+                                    query = action.query.takeIf { it.isNotBlank() }
+                                )
+                                runCatching { navController.navigate(route) }
+                                    .onSuccess { reportAndCollapseIfNavigated(true, "Opened Movies & TV search for \"${action.query}\"", true) }
+                                    .onFailure { err -> reportAndCollapseIfNavigated(false, "Unable to open Movies & TV search: ${err.message}", false) }
+                            }
+                            is ChatAction.OpenMovieDetail -> {
+                                if (action.providerId.isBlank() || action.titleId.isBlank()) {
+                                    reportAndCollapseIfNavigated(false, "Missing title reference for this movie or series.", false)
+                                } else if (!action.providerId.equals("moviebox", ignoreCase = true) && action.title.isNotBlank()) {
+                                    coroutineScope.launch {
+                                        val canonical = runCatching {
+                                            val page = appContainer?.moviesRepository?.search(
+                                                query = action.title,
+                                                kind = null,
+                                                page = 1,
+                                                pageSize = 6
+                                            )?.getOrNull()
+                                            page?.items?.firstOrNull { item ->
+                                                item.providerId.equals("moviebox", ignoreCase = true) &&
+                                                    item.title.equals(action.title, ignoreCase = true)
+                                            } ?: page?.items?.firstOrNull { item ->
+                                                item.providerId.equals("moviebox", ignoreCase = true)
+                                            }
+                                        }.getOrNull()
+                                        val targetProvider = canonical?.providerId ?: action.providerId
+                                        val targetId = canonical?.id ?: action.titleId
+                                        val route = LaterboxDestination.MovieDetail.createRoute(
+                                            providerId = targetProvider,
+                                            titleId = targetId
+                                        )
+                                        runCatching { navController.navigate(route) }
+                                            .onSuccess { reportAndCollapseIfNavigated(true, "Opened details for \"${action.title}\"", true) }
+                                            .onFailure { err -> reportAndCollapseIfNavigated(false, "Unable to open title details: ${err.message}", false) }
+                                    }
+                                } else {
+                                    val route = LaterboxDestination.MovieDetail.createRoute(
+                                        providerId = action.providerId,
+                                        titleId = action.titleId
+                                    )
+                                    runCatching { navController.navigate(route) }
+                                        .onSuccess { reportAndCollapseIfNavigated(true, "Opened details for \"${action.title}\"", true) }
+                                        .onFailure { err -> reportAndCollapseIfNavigated(false, "Unable to open title details: ${err.message}", false) }
+                                }
+                            }
+                            is ChatAction.OpenMoviePlayer -> {
+                                if (action.providerId.isBlank() || action.titleId.isBlank()) {
+                                    reportAndCollapseIfNavigated(false, "Missing playback reference for \"${action.title}\".", false)
+                                } else {
+                                    coroutineScope.launch {
+                                        var resolvedSeason = action.seasonNumber
+                                        var resolvedEpisode = action.episodeNumber
+                                        if (resolvedSeason == null && resolvedEpisode == null) {
+                                            val resumeItem = runCatching {
+                                                val cwList = appContainer?.moviesRepository
+                                                    ?.observeContinueWatching(25)
+                                                    ?.firstOrNull()
+                                                cwList?.firstOrNull { item ->
+                                                    !item.isCompleted && (
+                                                        (item.providerId.equals(action.providerId, ignoreCase = true) && item.titleId == action.titleId) ||
+                                                            (action.title.isNotBlank() && item.title.equals(action.title, ignoreCase = true))
+                                                        )
+                                                }
+                                            }.getOrNull()
+                                            if (resumeItem != null) {
+                                                resolvedSeason = resumeItem.seasonNumber
+                                                resolvedEpisode = resumeItem.episodeNumber
+                                            }
+                                        }
+                                        runCatching {
+                                            context.startActivity(
+                                                com.laterbox.app.movies.playback.PlayerActivity.createStreamIntent(
+                                                    context = context,
+                                                    providerId = action.providerId,
+                                                    titleId = action.titleId,
+                                                    seasonNumber = resolvedSeason,
+                                                    episodeNumber = resolvedEpisode
+                                                )
+                                            )
+                                        }.onSuccess {
+                                            reportAndCollapseIfNavigated(true, "Opened player for \"${action.title}\"", true)
+                                        }.onFailure { err ->
+                                            reportAndCollapseIfNavigated(false, "Unable to launch player for \"${action.title}\": ${err.message}", false)
+                                        }
+                                    }
+                                }
+                            }
+                            else -> reportAndCollapseIfNavigated(false, "Action requires approval handler", false)
+                        }
+                    }
+
+                    val pendingUiActionDispatch by chatViewModel.pendingUiActionDispatch.collectAsState()
+                    LaunchedEffect(pendingUiActionDispatch?.requestId) {
+                        val dispatch = pendingUiActionDispatch ?: return@LaunchedEffect
+                        if (dispatch.conversationId.isNotBlank() &&
+                            dispatch.conversationId != chatViewModel.uiState.value.activeConversationId
+                        ) {
+                            return@LaunchedEffect
+                        }
+                        executeReadOnlyUiAction(dispatch.action) { executed, detail ->
+                            chatViewModel.reportUiActionOutcome(
+                                requestId = dispatch.requestId,
+                                messageId = dispatch.messageId,
+                                actionId = dispatch.actionId,
+                                action = dispatch.action,
+                                executed = executed,
+                                detail = detail
+                            )
+                        }
+                    }
+
+                    LaunchedEffect(chatViewModel) {
+                        chatViewModel.ttsErrorEvents.collect { errorMsg ->
+                            com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
+                                context = context,
+                                message = errorMsg,
+                                variant = com.laterbox.app.ui.components.LaterboxToastVariant.WARNING,
+                                controller = toastController
+                            )
+                        }
+                    }
+
+                    val handleAssistantActionClick: (ChatAction) -> Unit = { action ->
+                        when (action) {
+                            is ChatAction.SearchLinks,
+                            is ChatAction.OpenLinkDetail,
+                            is ChatAction.OpenDownloads,
+                            is ChatAction.OpenYouTubeTranscripts,
+                            is ChatAction.OpenCollections,
+                            is ChatAction.OpenSettings,
+                            is ChatAction.OpenMoviesHome,
+                            is ChatAction.SearchMovies,
+                            is ChatAction.OpenMovieDetail,
+                            is ChatAction.OpenMoviePlayer -> executeReadOnlyUiAction(action) { _, _ -> }
+                            is ChatAction.RetryInspection,
+                            is ChatAction.RetryDownload,
+                            is ChatAction.RefreshMetadata,
+                            is ChatAction.ToggleMovieWatchlist,
+                            is ChatAction.AddMovieToCollection,
+                            is ChatAction.MarkMovieWatched,
+                            is ChatAction.ScheduleMovieReminder,
+                            is ChatAction.MuteSeriesReminders,
+                            is ChatAction.RenameConversation,
+                            is ChatAction.DeleteConversation,
+                            is ChatAction.DeleteDownload -> {
+                                chatViewModel.requestMutatingActionConfirmation(action)
+                            }
+                        }
+                    }
+
+                    val handleAssistantTrackedActionClick: (String, com.laterbox.app.ai.TrackedChatAction) -> Unit = { messageId, tracked ->
+                        val action = tracked.action
+                        when (action) {
+                            is ChatAction.SearchLinks,
+                            is ChatAction.OpenLinkDetail,
+                            is ChatAction.OpenDownloads,
+                            is ChatAction.OpenYouTubeTranscripts,
+                            is ChatAction.OpenCollections,
+                            is ChatAction.OpenSettings,
+                            is ChatAction.OpenMoviesHome,
+                            is ChatAction.SearchMovies,
+                            is ChatAction.OpenMovieDetail,
+                            is ChatAction.OpenMoviePlayer -> {
+                                executeReadOnlyUiAction(action) { executed, detail ->
+                                    chatViewModel.reportUiActionOutcome(
+                                        requestId = null,
+                                        messageId = messageId,
+                                        actionId = tracked.actionId,
+                                        action = action,
+                                        executed = executed,
+                                        detail = detail
+                                    )
+                                }
+                            }
+                            is ChatAction.RetryInspection,
+                            is ChatAction.RetryDownload,
+                            is ChatAction.RefreshMetadata,
+                            is ChatAction.ToggleMovieWatchlist,
+                            is ChatAction.AddMovieToCollection,
+                            is ChatAction.MarkMovieWatched,
+                            is ChatAction.ScheduleMovieReminder,
+                            is ChatAction.MuteSeriesReminders,
+                            is ChatAction.RenameConversation,
+                            is ChatAction.DeleteConversation,
+                            is ChatAction.DeleteDownload -> {
+                                chatViewModel.requestMutatingActionConfirmation(
+                                    action = action,
+                                    messageId = messageId,
+                                    actionId = tracked.actionId
+                                )
+                            }
+                        }
+                    }
+
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalLaterboxBottomChromePadding provides measuredChromeDp,
                         com.laterbox.app.ui.components.LocalLaterboxHazeState provides chromeHazeState
@@ -937,9 +1206,7 @@ fun LaterboxApp(
                                 onFilterDateRange = inboxViewModel::onFilterDateRange,
                                 onFilterQuickFilter = inboxViewModel::onFilterQuickFilter,
                                 onSelectTabScope = inboxViewModel::onSelectTabScope,
-                                onOpenArchive = {
-                                    navController.navigate(LaterboxDestination.Archive.route)
-                                },
+                                onOpenArchive = null,
                                 onArchiveAllRead = {
                                     inboxViewModel.onArchiveAllRead { archivedIds ->
                                         coroutineScope.launch {
@@ -1085,193 +1352,6 @@ fun LaterboxApp(
                                     initialPrompt = decodedPrompt,
                                     invocationKey = backStackEntry.id
                                 )
-                            }
-
-                            val pendingUiActionDispatch by chatViewModel.pendingUiActionDispatch.collectAsState()
-                            val executeReadOnlyUiAction: (ChatAction, (Boolean, String) -> Unit) -> Unit = { action, onResult ->
-                                when (action) {
-                                    is ChatAction.SearchLinks -> {
-                                        inboxViewModel.onSearchQueryChange(action.query)
-                                        navigateTopLevel(LaterboxDestination.Inbox.route)
-                                        onResult(true, "Filtered saved links for \"${action.query}\"")
-                                    }
-                                    is ChatAction.OpenLinkDetail -> {
-                                        coroutineScope.launch {
-                                            val app = context.applicationContext as? LaterboxApplication
-                                            val link = try {
-                                                app?.container?.linkRepository?.getLinkById(action.linkId)?.first()
-                                            } catch (_: Exception) { null }
-                                            if (link != null) {
-                                                openUnifiedDetailSheet(link, DetailSheetTab.DETAILS)
-                                                onResult(true, "Opened details for \"${link.title}\"")
-                                            } else {
-                                                toastController.showWarning("Saved link is no longer in your library.")
-                                                onResult(false, "Saved link is no longer in your library.")
-                                            }
-                                        }
-                                    }
-                                    is ChatAction.OpenDownloads -> {
-                                        downloadsViewModel.onTabSelected(
-                                            if (action.initialTab == 1) DownloadsTab.QUEUE else DownloadsTab.LIBRARY
-                                        )
-                                        downloadsParentTab = DockedNavDestination.WATCH
-                                        navigateTopLevel(LaterboxDestination.Downloads.route)
-                                        onResult(true, "Opened Downloads")
-                                    }
-                                    is ChatAction.OpenYouTubeTranscripts -> {
-                                        youTubeTranscriptViewModel.openFromAssistant(action.url)
-                                        onResult(true, "Opened YouTube Transcripts")
-                                    }
-                                    is ChatAction.OpenCollections -> {
-                                        navigateTopLevel(LaterboxDestination.Collections.route)
-                                        onResult(true, "Opened Collections")
-                                    }
-                                    is ChatAction.OpenSettings -> {
-                                        val normalizedRoute = when (action.route) {
-                                            "settings/about_privacy" -> LaterboxDestination.Settings.route
-                                            "settings/app_storage" -> LaterboxDestination.SettingsDataStorage.route
-                                            else -> action.route
-                                        }
-                                        val isValidSettingsRoute = normalizedRoute == LaterboxDestination.Settings.route ||
-                                            normalizedRoute.startsWith("settings/")
-                                        if (!isValidSettingsRoute) {
-                                            onResult(false, "Unknown settings destination.")
-                                        } else {
-                                            runCatching { navController.navigate(normalizedRoute) }
-                                                .onSuccess { onResult(true, "Opened Settings") }
-                                                .onFailure { err -> onResult(false, "Unable to open Settings: ${err.message}") }
-                                        }
-                                    }
-                                    is ChatAction.OpenMoviesHome -> {
-                                        runCatching { navigateTopLevel(LaterboxDestination.Movies.route) }
-                                            .onSuccess { onResult(true, "Opened Movies & TV") }
-                                            .onFailure { err -> onResult(false, "Unable to open Movies & TV: ${err.message}") }
-                                    }
-                                    is ChatAction.SearchMovies -> {
-                                        val route = LaterboxDestination.MoviesCatalogue.createRoute(
-                                            kind = action.kind,
-                                            genre = action.genre,
-                                            query = action.query.takeIf { it.isNotBlank() }
-                                        )
-                                        runCatching { navController.navigate(route) }
-                                            .onSuccess { onResult(true, "Opened Movies & TV search for \"${action.query}\"") }
-                                            .onFailure { err -> onResult(false, "Unable to open Movies & TV search: ${err.message}") }
-                                    }
-                                    is ChatAction.OpenMovieDetail -> {
-                                        if (action.providerId.isBlank() || action.titleId.isBlank()) {
-                                            onResult(false, "Missing title reference for this movie or series.")
-                                        } else if (!action.providerId.equals("moviebox", ignoreCase = true) && action.title.isNotBlank()) {
-                                            coroutineScope.launch {
-                                                val canonical = runCatching {
-                                                    val page = appContainer?.moviesRepository?.search(
-                                                        query = action.title,
-                                                        kind = null,
-                                                        page = 1,
-                                                        pageSize = 6
-                                                    )?.getOrNull()
-                                                    page?.items?.firstOrNull { item ->
-                                                        item.providerId.equals("moviebox", ignoreCase = true) &&
-                                                            item.title.equals(action.title, ignoreCase = true)
-                                                    } ?: page?.items?.firstOrNull { item ->
-                                                        item.providerId.equals("moviebox", ignoreCase = true)
-                                                    }
-                                                }.getOrNull()
-                                                val targetProvider = canonical?.providerId ?: action.providerId
-                                                val targetId = canonical?.id ?: action.titleId
-                                                val route = LaterboxDestination.MovieDetail.createRoute(
-                                                    providerId = targetProvider,
-                                                    titleId = targetId
-                                                )
-                                                runCatching { navController.navigate(route) }
-                                                    .onSuccess { onResult(true, "Opened details for \"${action.title}\"") }
-                                                    .onFailure { err -> onResult(false, "Unable to open title details: ${err.message}") }
-                                            }
-                                        } else {
-                                            val route = LaterboxDestination.MovieDetail.createRoute(
-                                                providerId = action.providerId,
-                                                titleId = action.titleId
-                                            )
-                                            runCatching { navController.navigate(route) }
-                                                .onSuccess { onResult(true, "Opened details for \"${action.title}\"") }
-                                                .onFailure { err -> onResult(false, "Unable to open title details: ${err.message}") }
-                                        }
-                                    }
-                                    is ChatAction.OpenMoviePlayer -> {
-                                        if (action.providerId.isBlank() || action.titleId.isBlank()) {
-                                            onResult(false, "Missing playback reference for \"${action.title}\".")
-                                        } else {
-                                            coroutineScope.launch {
-                                                var resolvedSeason = action.seasonNumber
-                                                var resolvedEpisode = action.episodeNumber
-                                                if (resolvedSeason == null && resolvedEpisode == null) {
-                                                    val resumeItem = runCatching {
-                                                        val cwList = appContainer?.moviesRepository
-                                                            ?.observeContinueWatching(25)
-                                                            ?.firstOrNull()
-                                                        cwList?.firstOrNull { item ->
-                                                            !item.isCompleted && (
-                                                                (item.providerId.equals(action.providerId, ignoreCase = true) && item.titleId == action.titleId) ||
-                                                                    (action.title.isNotBlank() && item.title.equals(action.title, ignoreCase = true))
-                                                                )
-                                                        }
-                                                    }.getOrNull()
-                                                    if (resumeItem != null) {
-                                                        resolvedSeason = resumeItem.seasonNumber
-                                                        resolvedEpisode = resumeItem.episodeNumber
-                                                    }
-                                                }
-                                                runCatching {
-                                                    context.startActivity(
-                                                        com.laterbox.app.movies.playback.PlayerActivity.createStreamIntent(
-                                                            context = context,
-                                                            providerId = action.providerId,
-                                                            titleId = action.titleId,
-                                                            seasonNumber = resolvedSeason,
-                                                            episodeNumber = resolvedEpisode
-                                                        )
-                                                    )
-                                                }.onSuccess {
-                                                    onResult(true, "Opened player for \"${action.title}\"")
-                                                }.onFailure { err ->
-                                                    onResult(false, "Unable to launch player for \"${action.title}\": ${err.message}")
-                                                }
-                                            }
-                                        }
-                                    }
-                                    else -> onResult(false, "Action requires approval handler")
-                                }
-                            }
-
-                            LaunchedEffect(pendingUiActionDispatch?.requestId) {
-                                val dispatch = pendingUiActionDispatch ?: return@LaunchedEffect
-                                if (dispatch.conversationId.isNotBlank() &&
-                                    dispatch.conversationId != chatViewModel.uiState.value.activeConversationId
-                                ) {
-                                    return@LaunchedEffect
-                                }
-                                executeReadOnlyUiAction(dispatch.action) { executed, detail ->
-                                    chatViewModel.reportUiActionOutcome(
-                                        requestId = dispatch.requestId,
-                                        messageId = dispatch.messageId,
-                                        actionId = dispatch.actionId,
-                                        action = dispatch.action,
-                                        executed = executed,
-                                        detail = detail
-                                    )
-                                }
-                            }
-
-                            val localContext = androidx.compose.ui.platform.LocalContext.current
-                            val localToastController = com.laterbox.app.ui.components.LocalLaterboxToastController.current
-                            LaunchedEffect(chatViewModel) {
-                                chatViewModel.ttsErrorEvents.collect { errorMsg ->
-                                    com.laterbox.app.ui.util.SaveFeedbackHelper.showInAppOrSystem(
-                                        context = localContext,
-                                        message = errorMsg,
-                                        variant = com.laterbox.app.ui.components.LaterboxToastVariant.WARNING,
-                                        controller = localToastController
-                                    )
-                                }
                             }
 
                             val chatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
@@ -1579,15 +1659,29 @@ fun LaterboxApp(
                                         showHeader = false,
                                         topChromePadding = downloadsTopBarHeightDp,
                                         isSearchExpanded = isDownloadsSearchExpanded,
-                                        onSearchExpandedChange = { isDownloadsSearchExpanded = it }
+                                        onSearchExpandedChange = { isDownloadsSearchExpanded = it },
+                                        searchInHeader = true
                                     )
                                 }
+                                val downloadsUiState by downloadsViewModel.uiState.collectAsStateWithLifecycle()
                                 com.laterbox.app.ui.components.LaterboxBrandedTopBar(
                                     translucent = true,
                                     hazeState = downloadsTopBarHazeState,
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
                                         .onSizeChanged { downloadsTopBarHeightPx = it.height },
+                                    bottomContent = {
+                                        com.laterbox.app.ui.components.LaterboxExpandableHeaderSearchField(
+                                            expanded = isDownloadsSearchExpanded,
+                                            query = downloadsUiState.searchQuery,
+                                            onQueryChange = downloadsViewModel::onSearchQueryChange,
+                                            onClearQuery = { downloadsViewModel.onSearchQueryChange("") },
+                                            placeholder = "Search downloads...",
+                                            containerTestTag = "downloads_expandable_search_bar",
+                                            inputTestTag = "downloads_search_input",
+                                            clearButtonTestTag = "downloads_search_clear_button",
+                                        )
+                                    },
                                     actions = {
                                         com.laterbox.app.ui.components.LaterboxIconButton(
                                             iconRes = LaterboxIcons.Search,
@@ -1596,13 +1690,9 @@ fun LaterboxApp(
                                             } else {
                                                 "Search downloads"
                                             },
-                                            tint = if (isDownloadsSearchExpanded) colors.accentPrimary else colors.textPrimary,
+                                            selected = isDownloadsSearchExpanded || downloadsUiState.searchQuery.isNotBlank(),
                                             onClick = {
-                                                val next = !isDownloadsSearchExpanded
-                                                isDownloadsSearchExpanded = next
-                                                if (!next) {
-                                                    downloadsViewModel.onSearchQueryChange("")
-                                                }
+                                                isDownloadsSearchExpanded = !isDownloadsSearchExpanded
                                             },
                                             modifier = Modifier.testTag("downloads_search_button")
                                         )
@@ -2831,20 +2921,27 @@ fun LaterboxApp(
                             }
 
                             if (showHandsetBottomBar) {
-                                var isAssistantHudExpanded by rememberSaveable { mutableStateOf(false) }
                                 val hudChatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
+                                val hudSpeechState by chatViewModel.speechState.collectAsStateWithLifecycle()
+                                val openFullAssistantFromHud: () -> Unit = {
+                                    isAssistantHudExpanded = false
+                                    val targetConvId = hudChatUiState.activeConversationId
+                                        ?.takeIf { it.isNotBlank() && hudChatUiState.messages.isNotEmpty() }
+                                    val targetRoute = LaterboxDestination.Chat.createRoute(
+                                        conversationId = targetConvId,
+                                        initialPrompt = null
+                                    )
+                                    navController.navigate(targetRoute) {
+                                        launchSingleTop = true
+                                    }
+                                }
 
                                 if (effectiveAssistantEnabled) {
                                     com.laterbox.app.ui.chat.FloatingAssistantHud(
                                         visible = isAssistantHudExpanded,
                                         uiState = hudChatUiState,
                                         onCollapse = { isAssistantHudExpanded = false },
-                                        onOpenFullAssistant = {
-                                            isAssistantHudExpanded = false
-                                            navController.navigate(LaterboxDestination.Chat.route) {
-                                                launchSingleTop = true
-                                            }
-                                        },
+                                        onOpenFullAssistant = openFullAssistantFromHud,
                                         onComposerTextChange = chatViewModel::onComposerTextChange,
                                         onSendMessage = { chatViewModel.sendCurrentMessage() },
                                         onStopStreaming = { chatViewModel.cancelStreaming() },
@@ -2853,9 +2950,39 @@ fun LaterboxApp(
                                         onRemoveAttachedTitle = { key -> chatViewModel.removeAttachedTitle(key) },
                                         onSelectMentionSuggestion = { suggestion -> chatViewModel.selectMentionSuggestion(suggestion) },
                                         onDismissMentionPopover = { chatViewModel.dismissMentionSuggestions() },
+                                        onMicClick = { beginDictationFor("CHAT") },
+                                        speechState = hudSpeechState,
+                                        onStopDictation = { chatViewModel.stopDictationIntoChatDraft() },
+                                        onSendDictation = { chatViewModel.sendDictatedChatPrompt() },
+                                        onCancelDictation = { chatViewModel.cancelDictation() },
+                                        showAudioConsent = pendingAudioConsentTarget == "CHAT",
+                                        onAcceptAudioConsent = acceptAudioConsentAndStart,
+                                        onDismissAudioConsent = { pendingAudioConsentTarget = null },
                                         onDenyAction = { chatViewModel.dismissMutatingAction() },
                                         onAllowActionOnce = { chatViewModel.confirmMutatingAction() },
-                                        onAlwaysAllowAction = { chatViewModel.alwaysAllowMutatingActionInConversation() }
+                                        onAlwaysAllowAction = { chatViewModel.alwaysAllowMutatingActionInConversation() },
+                                        onRetryMessage = { msgId -> chatViewModel.retryMessage(msgId) },
+                                        onActionClick = handleAssistantActionClick,
+                                        onTrackedActionClick = handleAssistantTrackedActionClick,
+                                        onMarkdownLinkClick = { url ->
+                                            runCatching {
+                                                context.startActivity(
+                                                    android.content.Intent(
+                                                        android.content.Intent.ACTION_VIEW,
+                                                        android.net.Uri.parse(url)
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        onReadAloudClick = { msgId, content -> chatViewModel.toggleReadAloud(msgId, content) },
+                                        onAcceptAiDisclosure = { chatViewModel.acceptAiDisclosure() },
+                                        onOpenAiSettings = {
+                                            isAssistantHudExpanded = false
+                                            navController.navigate(LaterboxDestination.Settings.route) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onDismissNotice = { chatViewModel.clearStatusNotice() },
                                     )
                                 }
 
@@ -2892,10 +3019,7 @@ fun LaterboxApp(
                                     },
                                     onAssistantLipLongPress = {
                                         haptics.tick()
-                                        isAssistantHudExpanded = false
-                                        navController.navigate(LaterboxDestination.Chat.route) {
-                                            launchSingleTop = true
-                                        }
+                                        openFullAssistantFromHud()
                                     },
                                     onAssistantLipDragExpand = {
                                         haptics.tick()

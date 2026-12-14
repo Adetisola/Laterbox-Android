@@ -564,20 +564,27 @@ fun MoviesScreen(
                                 val heroSlides = heroSlot?.component?.slides.orEmpty()
                                 if (heroSlides.any { it.enabled } || heroState.isLoading || heroState.banners.isNotEmpty()) {
                                     item(key = "hero_carousel") {
-                                        MoviesHeroCarouselSection(
-                                            heroCarouselStateFlow = heroCarouselStateFlow,
-                                            fallbackState = heroState,
-                                            hiddenMediaKeys = uiState.hiddenMediaKeys,
-                                            watchlistIds = watchlistIds,
-                                            offlineLookup = offlineLookup,
-                                            heroSlides = heroSlides,
-                                            maxItems = heroSlot?.maxItems ?: 6,
-                                            autoAdvanceIntervalMs = (heroSlot?.component?.autoAdvanceMs?.toLong() ?: 6_000L),
-                                            onOpenDetail = onOpenDetail,
-                                            onOpenPlayer = onOpenPlayer,
-                                            onToggleWatchlist = onToggleWatchlist,
-                                            onRemoteAction = onRemoteAction
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 10.dp)
+                                                .testTag("movies_hero_carousel_container")
+                                        ) {
+                                            MoviesHeroCarouselSection(
+                                                heroCarouselStateFlow = heroCarouselStateFlow,
+                                                fallbackState = heroState,
+                                                hiddenMediaKeys = uiState.hiddenMediaKeys,
+                                                watchlistIds = watchlistIds,
+                                                offlineLookup = offlineLookup,
+                                                heroSlides = heroSlides,
+                                                maxItems = heroSlot?.maxItems ?: 6,
+                                                autoAdvanceIntervalMs = (heroSlot?.component?.autoAdvanceMs?.toLong() ?: 6_000L),
+                                                onOpenDetail = onOpenDetail,
+                                                onOpenPlayer = onOpenPlayer,
+                                                onToggleWatchlist = onToggleWatchlist,
+                                                onRemoteAction = onRemoteAction
+                                            )
+                                        }
                                     }
                                 }
 

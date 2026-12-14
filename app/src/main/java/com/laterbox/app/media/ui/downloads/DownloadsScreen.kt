@@ -100,7 +100,8 @@ fun DownloadsScreen(
     showHeader: Boolean = true,
     topChromePadding: androidx.compose.ui.unit.Dp = 0.dp,
     isSearchExpanded: Boolean? = null,
-    onSearchExpandedChange: ((Boolean) -> Unit)? = null
+    onSearchExpandedChange: ((Boolean) -> Unit)? = null,
+    searchInHeader: Boolean = false
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
@@ -116,6 +117,7 @@ fun DownloadsScreen(
         topChromePadding = topChromePadding,
         isSearchExpanded = isSearchExpanded,
         onSearchExpandedChange = onSearchExpandedChange,
+        searchInHeader = searchInHeader,
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onCategorySelected = viewModel::onCategorySelected,
         onTabSelected = viewModel::onTabSelected,
@@ -280,6 +282,7 @@ internal fun DownloadsScreenContent(
     topChromePadding: androidx.compose.ui.unit.Dp = 0.dp,
     isSearchExpanded: Boolean? = null,
     onSearchExpandedChange: ((Boolean) -> Unit)? = null,
+    searchInHeader: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -303,15 +306,6 @@ internal fun DownloadsScreenContent(
             onSearchExpandedChange(visible)
         } else {
             localSearchVisible = visible
-        }
-    }
-    LaunchedEffect(isSearchVisible) {
-        if (isSearchVisible) {
-            runCatching { searchFocusRequester.requestFocus() }
-            keyboardController?.show()
-        } else {
-            focusManager.clearFocus()
-            keyboardController?.hide()
         }
     }
     var showStorageSheet by remember { mutableStateOf(false) }
@@ -544,114 +538,18 @@ internal fun DownloadsScreenContent(
                 Spacer(modifier = Modifier.height(effectiveTopChromePadding))
             }
 
-            // Expandable Search Bar (controlled exclusively by the shared branded top header search action)
-            AnimatedVisibility(
-                visible = isSearchVisible,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                var searchFieldValue by remember {
-                    mutableStateOf(
-                        androidx.compose.ui.text.input.TextFieldValue(
-                            text = uiState.searchQuery,
-                            selection = androidx.compose.ui.text.TextRange(uiState.searchQuery.length)
-                        )
-                    )
-                }
-                LaunchedEffect(uiState.searchQuery, isSearchVisible) {
-                    if (searchFieldValue.text != uiState.searchQuery || isSearchVisible) {
-                        searchFieldValue = androidx.compose.ui.text.input.TextFieldValue(
-                            text = uiState.searchQuery,
-                            selection = androidx.compose.ui.text.TextRange(uiState.searchQuery.length)
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.base, vertical = spacing.xs)
-                        .testTag("downloads_expandable_search_bar"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(LaterboxShapeTokens.InputField)
-                            .background(colors.surfacePrimary)
-                            .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
-                            .padding(horizontal = spacing.md),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                painter = painterResource(id = LaterboxIcons.Search),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = colors.textSecondary
-                            )
-                            Spacer(modifier = Modifier.width(spacing.sm))
-
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (searchFieldValue.text.isEmpty()) {
-                                    Text(
-                                        text = "Search downloads...",
-                                        style = typography.bodySecondary,
-                                        color = colors.textSecondary.copy(alpha = 0.7f)
-                                    )
-                                }
-                                BasicTextField(
-                                    value = searchFieldValue,
-                                    onValueChange = { next ->
-                                        searchFieldValue = next
-                                        if (next.text != uiState.searchQuery) {
-                                            onSearchQueryChange(next.text)
-                                        }
-                                    },
-                                    singleLine = true,
-                                    textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
-                                    cursorBrush = SolidColor(colors.accentPrimary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(searchFocusRequester)
-                                        .testTag("downloads_search_input")
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(LaterboxShapeTokens.IconButton)
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = if (searchFieldValue.text.isNotEmpty()) "Clear search" else "Close search",
-                                        onClick = {
-                                            if (searchFieldValue.text.isNotEmpty()) {
-                                                searchFieldValue = androidx.compose.ui.text.input.TextFieldValue("")
-                                                onSearchQueryChange("")
-                                            } else {
-                                                setSearchVisible(false)
-                                            }
-                                        }
-                                    )
-                                    .testTag("downloads_search_clear_button"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = LaterboxIcons.Close),
-                                    contentDescription = if (searchFieldValue.text.isNotEmpty()) "Clear search" else "Close search",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = colors.textSecondary
-                                )
-                            }
-                        }
-                    }
-                }
+            // Expandable Search Bar (when not already hosted inside the outer frosted header)
+            if (!searchInHeader) {
+                com.laterbox.app.ui.components.LaterboxExpandableHeaderSearchField(
+                    expanded = isSearchVisible,
+                    query = uiState.searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    onClearQuery = { onSearchQueryChange("") },
+                    placeholder = "Search downloads...",
+                    containerTestTag = "downloads_expandable_search_bar",
+                    inputTestTag = "downloads_search_input",
+                    clearButtonTestTag = "downloads_search_clear_button",
+                )
             }
 
             // Contextual Queue Selection Toolbar

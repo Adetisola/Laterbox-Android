@@ -117,6 +117,7 @@ fun FloatingChatComposer(
     showAudioConsent: Boolean = false,
     onAcceptAudioConsent: () -> Unit = {},
     onDismissAudioConsent: () -> Unit = {},
+    hasAttachments: Boolean = false,
     headerContent: (@Composable () -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
@@ -153,7 +154,7 @@ fun FloatingChatComposer(
     val controlSize = 36.dp
     val showPlus = onAddLinkClick != null
 
-    val canSend = text.isNotBlank() && !isStreaming
+    val canSend = (text.isNotBlank() || hasAttachments) && !isStreaming
     val isRecording = speechState.status == SpeechStatus.RECORDING
     val isTranscribing = speechState.status == SpeechStatus.TRANSCRIBING_GEMINI ||
         speechState.status == SpeechStatus.TRANSCRIBING_FALLBACK

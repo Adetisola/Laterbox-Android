@@ -126,8 +126,9 @@ class AssistantDockHudAndScreenCheckpoint4Test {
         // Add (+) button is visible and functional in the dock HUD
         composeRule.onNodeWithContentDescription("Add link").assertIsDisplayed()
 
-        // Tap reply sheet -> hands off cleanly to full Assistant and collapses HUD
-        composeRule.onNodeWithTag("floating_assistant_hud_reply_sheet").performClick()
+        // Tap compact expand button in HUD top strip -> hands off cleanly to full Assistant and collapses HUD
+        // (reply list itself stays unintercepted so markdown links, selection, Copy, Retry, and Read-aloud work)
+        composeRule.onNodeWithTag("floating_assistant_hud_expand_button").performClick()
         assertEquals(1, fullAssistantOpens)
         assertFalse(hudExpanded)
 

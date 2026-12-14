@@ -660,6 +660,22 @@ class ChatViewModel(
         _statusNotice.value = null
     }
 
+    @Volatile
+    private var isSubmittingPrompt: Boolean = false
+    private val lastTransportPromptByConversation = mutableMapOf<String, String>()
+
+    private fun sanitizeNavPlaceholderArg(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        // Guard against unresolved NavHost route template placeholders like "{conversationId}" / "{initialPrompt}"
+        if (trimmed.length >= 3 && trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            val inner = trimmed.substring(1, trimmed.length - 1)
+            if (inner.isNotBlank() && inner.all { it.isLetterOrDigit() || it == '_' }) {
+                return null
+            }
+        }
+        return trimmed
+    }
+
     fun openChat(
         conversationId: String?,
         initialPrompt: String?,
@@ -671,12 +687,14 @@ class ChatViewModel(
         }
         lastHandledInvocationKey = key
 
-        val trimmedPrompt = initialPrompt?.trim().orEmpty()
-        val targetConvId = conversationId?.trim()?.takeIf { it.isNotBlank() }
+        val trimmedPrompt = sanitizeNavPlaceholderArg(initialPrompt).orEmpty()
+        val targetConvId = sanitizeNavPlaceholderArg(conversationId)
 
         if (trimmedPrompt.isBlank()) {
             if (targetConvId != null) {
-                selectConversation(targetConvId)
+                if (_activeConversationId.value != targetConvId) {
+                    selectConversation(targetConvId)
+                }
             } else if (_activeConversationId.value == null) {
                 startNewChat()
             }
@@ -820,7 +838,8 @@ class ChatViewModel(
                     val lastUser = chatRepository.getMessagesSnapshot(pendingConvId)
                         .lastOrNull { it.role == ChatRole.USER.name }
                     if (lastUser != null) {
-                        generateAssistantReply(pendingConvId, lastUser.content)
+                        val effectivePrompt = lastTransportPromptByConversation[pendingConvId] ?: lastUser.content
+                        generateAssistantReply(pendingConvId, effectivePrompt)
                     }
                 }
             }
@@ -830,7 +849,7 @@ class ChatViewModel(
     fun sendCurrentMessage() {
         val prompt = _composerText.value.trim()
         val hasStructuredAttachments = _attachedTitles.value.isNotEmpty() || _inlineLinkMentions.value.isNotEmpty()
-        if ((prompt.isBlank() && !hasStructuredAttachments) || _isStreaming.value) return
+        if ((prompt.isBlank() && !hasStructuredAttachments) || _isStreaming.value || isSubmittingPrompt) return
         _composerText.value = ""
         val fallbackPrompt = if (prompt.isBlank() && _attachedTitles.value.isNotEmpty()) {
             "Tell me about ${_attachedTitles.value.first().title}"
@@ -846,7 +865,8 @@ class ChatViewModel(
         val attachedTitles = _attachedTitles.value
         val linkMentions = _inlineLinkMentions.value
         if (trimmed.isBlank() && attachedTitles.isEmpty() && linkMentions.isEmpty()) return
-        if (_isStreaming.value) return
+        if (_isStreaming.value || isSubmittingPrompt) return
+        isSubmittingPrompt = true
 
         _attachedContext.value = null
         _attachedTitles.value = emptyList()
@@ -878,15 +898,20 @@ class ChatViewModel(
         }
 
         viewModelScope.launch {
-            val convId = _activeConversationId.value ?: chatRepository.createConversation(cleanDisplayText).also {
-                _activeConversationId.value = it
+            try {
+                val convId = _activeConversationId.value ?: chatRepository.createConversation(cleanDisplayText).also {
+                    _activeConversationId.value = it
+                }
+                lastTransportPromptByConversation[convId] = transportPrompt
+                submitUserPromptToConversation(
+                    conversationId = convId,
+                    displayPrompt = cleanDisplayText,
+                    transportPrompt = transportPrompt,
+                    attachments = attachments
+                )
+            } finally {
+                isSubmittingPrompt = false
             }
-            submitUserPromptToConversation(
-                conversationId = convId,
-                displayPrompt = cleanDisplayText,
-                transportPrompt = transportPrompt,
-                attachments = attachments
-            )
         }
     }
 
@@ -921,46 +946,53 @@ class ChatViewModel(
     }
 
     fun retryMessage(assistantMessageId: String) {
-        if (_isStreaming.value) return
+        if (_isStreaming.value || isSubmittingPrompt) return
         val convId = _activeConversationId.value ?: return
+        isSubmittingPrompt = true
 
         viewModelScope.launch {
-            val prefs = userPreferencesRepository.userPreferencesFlow.first()
-            if (!prefs.assistantEnabled) {
-                _statusNotice.value = "AI Assistant is turned off in Settings → Reminders & AI."
-                return@launch
-            }
-            if (isAssistantRemotePaused()) {
-                _statusNotice.value = "Laterbox Assistant is temporarily paused during maintenance. Your local links and offline library remain available."
-                return@launch
-            }
-            if (!prefs.assistantAiDisclosureAccepted) {
-                pendingConsentConversationId = convId
-                return@launch
-            }
-            val snapshot = chatRepository.getMessagesSnapshot(convId)
-            val targetIndex = snapshot.indexOfFirst { it.id == assistantMessageId }
-            if (targetIndex < 0) return@launch
-            val targetMessage = snapshot[targetIndex]
-            if (targetMessage.role != ChatRole.ASSISTANT.name) return@launch
-            if (hasBlockingMutatingActionForRetry(targetMessage.actionsJson)) {
-                _statusNotice.value = "Cannot retry a response that already applied in-app changes."
-                return@launch
-            }
-            val promptToRetry = snapshot.subList(0, targetIndex)
-                .lastOrNull { it.role == ChatRole.USER.name }
-                ?.content
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?: return@launch
+            try {
+                val prefs = userPreferencesRepository.userPreferencesFlow.first()
+                if (!prefs.assistantEnabled) {
+                    _statusNotice.value = "AI Assistant is turned off in Settings → Reminders & AI."
+                    return@launch
+                }
+                if (isAssistantRemotePaused()) {
+                    _statusNotice.value = "Laterbox Assistant is temporarily paused during maintenance. Your local links and offline library remain available."
+                    return@launch
+                }
+                if (!prefs.assistantAiDisclosureAccepted) {
+                    pendingConsentConversationId = convId
+                    return@launch
+                }
+                val snapshot = chatRepository.getMessagesSnapshot(convId)
+                val targetIndex = snapshot.indexOfFirst { it.id == assistantMessageId }
+                if (targetIndex < 0) return@launch
+                val targetMessage = snapshot[targetIndex]
+                if (targetMessage.role != ChatRole.ASSISTANT.name) return@launch
+                if (hasBlockingMutatingActionForRetry(targetMessage.actionsJson)) {
+                    _statusNotice.value = "Cannot retry a response that already applied in-app changes."
+                    return@launch
+                }
+                val promptToRetry = snapshot.subList(0, targetIndex)
+                    .lastOrNull { it.role == ChatRole.USER.name }
+                    ?.content
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: return@launch
 
-            val latestAssistantIndex = snapshot.indexOfLast { it.role == ChatRole.ASSISTANT.name }
-            if (targetIndex == latestAssistantIndex) {
-                chatRepository.deleteMessage(assistantMessageId)
-            } else {
-                chatRepository.addUserMessage(convId, promptToRetry)
+                val latestAssistantIndex = snapshot.indexOfLast { it.role == ChatRole.ASSISTANT.name }
+                val effectiveTransportPrompt = if (targetIndex == latestAssistantIndex) {
+                    chatRepository.deleteMessage(assistantMessageId)
+                    lastTransportPromptByConversation[convId] ?: promptToRetry
+                } else {
+                    chatRepository.addUserMessage(convId, promptToRetry)
+                    promptToRetry
+                }
+                generateAssistantReply(convId, effectiveTransportPrompt)
+            } finally {
+                isSubmittingPrompt = false
             }
-            generateAssistantReply(convId, promptToRetry)
         }
     }
 
@@ -1500,7 +1532,8 @@ class ChatViewModel(
     fun startDictationIntoChatDraft() {
         speech?.startDictation { text ->
             val current = _composerText.value
-            _composerText.value = if (current.isBlank()) text.trim() else current.trimEnd() + " " + text.trim()
+            val updated = if (current.isBlank()) text.trim() else current.trimEnd() + " " + text.trim()
+            onComposerTextChange(updated)
         }
     }
 
@@ -1520,7 +1553,8 @@ class ChatViewModel(
     fun stopDictationIntoChatDraft() {
         stopDictation { text ->
             val current = _composerText.value
-            _composerText.value = if (current.isBlank()) text.trim() else current.trimEnd() + " " + text.trim()
+            val updated = if (current.isBlank()) text.trim() else current.trimEnd() + " " + text.trim()
+            onComposerTextChange(updated)
         }
     }
 
@@ -1534,6 +1568,11 @@ class ChatViewModel(
                 else -> current.trimEnd() + " " + cleanTranscript
             }.trim()
             if (combined.isNotBlank()) {
+                if (_isStreaming.value || isSubmittingPrompt) {
+                    // Preserve the dictated prompt in the composer instead of silently dropping it
+                    onComposerTextChange(combined)
+                    return@stopDictation
+                }
                 _composerText.value = ""
                 sendMessage(combined)
             } else if (speechState.value.message.isNullOrBlank()) {
@@ -1581,7 +1620,15 @@ class ChatViewModel(
                     }
                     Triple(ctxDeferred.await(), snapDeferred.await(), prefsDeferred.await())
                 }
-                val turns = buildTurnsFromSnapshot(snapshot)
+                val baseTurns = buildTurnsFromSnapshot(snapshot)
+                // Ensure the latest user turn carries the full transportPrompt (attached media
+                // providerId/titleId, @-mentioned link references, and AssistantContextPayload)
+                // while Room keeps the clean displayPrompt for UI bubbles.
+                val turns = if (latestPrompt.isNotBlank() && baseTurns.lastOrNull()?.role == GeminiRole.USER) {
+                    baseTurns.dropLast(1) + baseTurns.last().copy(text = latestPrompt)
+                } else {
+                    baseTurns
+                }
                 val recentActionReceipts = extractRecentActionReceipts(snapshot)
 
                 val proposedActionsMap = linkedMapOf<String, ChatAction>()

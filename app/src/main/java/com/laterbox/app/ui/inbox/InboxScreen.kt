@@ -55,6 +55,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -183,8 +185,18 @@ fun InboxScreen(
     val coroutineScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    var lastNonArchiveScope by rememberSaveable { mutableStateOf(InboxTabScope.ALL) }
+    LaunchedEffect(uiState.activeTabScope) {
+        if (uiState.activeTabScope != InboxTabScope.ARCHIVE) {
+            lastNonArchiveScope = uiState.activeTabScope
+        }
+    }
+
     BackHandler(enabled = uiState.isSelectionMode) {
         onClearSelection()
+    }
+    BackHandler(enabled = !uiState.isSelectionMode && uiState.activeTabScope == InboxTabScope.ARCHIVE) {
+        onSelectTabScope(lastNonArchiveScope)
     }
 
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -198,6 +210,9 @@ fun InboxScreen(
     }
 
     var showDateFilterRow by rememberSaveable { mutableStateOf(false) }
+    var isHeaderSearchExpanded by rememberSaveable {
+        mutableStateOf(uiState.searchQuery.isNotBlank() || uiState.activeDateRangeFilter != DateRangeFilter.ALL)
+    }
     var collapsedGroups by rememberSaveable { mutableStateOf(setOf<String>()) }
 
     var scrollJob by remember { mutableStateOf<Job?>(null) }
@@ -357,22 +372,6 @@ fun InboxScreen(
                 )
             }
         } else {
-            var isHeaderSearchExpanded by remember {
-                mutableStateOf(uiState.searchQuery.isNotBlank() || uiState.activeDateRangeFilter != DateRangeFilter.ALL)
-            }
-            var inboxSearchHadFocus by remember { mutableStateOf(false) }
-            val inboxSearchFocusRequester = remember { FocusRequester() }
-
-            LaunchedEffect(isHeaderSearchExpanded) {
-                if (isHeaderSearchExpanded) {
-                    inboxSearchHadFocus = false
-                    runCatching { inboxSearchFocusRequester.requestFocus() }
-                    keyboardController?.show()
-                } else {
-                    keyboardController?.hide()
-                }
-            }
-
             com.laterbox.app.ui.components.LaterboxPrimaryTopBar(
                 title = "Inbox",
                 subtitle = null,
@@ -391,21 +390,21 @@ fun InboxScreen(
                             if (isHeaderSearchExpanded) {
                                 isHeaderSearchExpanded = false
                                 showDateFilterRow = false
-                                if (uiState.searchQuery.isNotBlank()) {
-                                    onClearSearch()
-                                }
                             } else {
                                 isHeaderSearchExpanded = true
                             }
                         },
                         modifier = Modifier.testTag("inbox_header_search_toggle")
                     )
+                    val isArchiveActive = uiState.activeTabScope == InboxTabScope.ARCHIVE
                     LaterboxIconButton(
                         iconRes = LaterboxIcons.Archive,
-                        contentDescription = "Archive",
-                        selected = uiState.activeTabScope == InboxTabScope.ARCHIVE,
+                        contentDescription = if (isArchiveActive) "Back to Inbox" else "Archive",
+                        selected = isArchiveActive,
                         onClick = {
-                            if (onOpenArchive != null) {
+                            if (isArchiveActive) {
+                                onSelectTabScope(lastNonArchiveScope)
+                            } else if (onOpenArchive != null) {
                                 onOpenArchive()
                             } else {
                                 onSelectTabScope(InboxTabScope.ARCHIVE)
@@ -423,142 +422,49 @@ fun InboxScreen(
                 translucent = false
             )
 
-            // Expandable Search + Date Filter inside header
+            // Expandable Search + Date Filter inside Inbox floating frosted header
+            com.laterbox.app.ui.components.LaterboxExpandableHeaderSearchField(
+                expanded = isHeaderSearchExpanded,
+                query = uiState.searchQuery,
+                onQueryChange = onSearchQueryChange,
+                onClearQuery = onClearSearch,
+                placeholder = "Search links, titles, notes...",
+                onSearchSubmit = onSearchSubmit,
+                containerTestTag = "inbox_header_search_section",
+                inputTestTag = "inbox_search_input",
+                clearButtonTestTag = "inbox_search_clear_button",
+                trailingContent = {
+                    Spacer(modifier = Modifier.width(spacing.xs))
+                    // Date Filter Toggle Button paired with expanded Search
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Filter,
+                        contentDescription = "Filter by date",
+                        selected = showDateFilterRow || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
+                        onClick = { showDateFilterRow = !showDateFilterRow },
+                        modifier = Modifier.testTag("inbox_date_filter_toggle")
+                    )
+                },
+            )
+
             AnimatedVisibility(
-                visible = isHeaderSearchExpanded || uiState.searchQuery.isNotBlank() || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
+                visible = isHeaderSearchExpanded && (showDateFilterRow || uiState.activeDateRangeFilter != DateRangeFilter.ALL),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("inbox_header_search_section")
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = spacing.base, end = spacing.base, bottom = spacing.xs)
+                        .testTag("inbox_date_filter_chips"),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xs)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = spacing.base, vertical = spacing.xs),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(LaterboxShapeTokens.InputField)
-                                .background(colors.surfacePrimary.copy(alpha = 0.92f))
-                                .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
-                                .padding(horizontal = spacing.md),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = LaterboxIcons.Search),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = colors.textSecondary
-                                )
-                                Spacer(modifier = Modifier.width(spacing.sm))
-
-                                val inboxSearchController = com.laterbox.app.ui.components.rememberSyncedTextFieldController(uiState.searchQuery)
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (inboxSearchController.text.isEmpty()) {
-                                        Text(
-                                            text = "Search links, titles, notes...",
-                                            style = typography.bodySecondary,
-                                            color = colors.textSecondary.copy(alpha = 0.7f)
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = inboxSearchController.text,
-                                        onValueChange = { next ->
-                                            inboxSearchController.onLocalTextChange(next, onSearchQueryChange)
-                                        },
-                                        singleLine = true,
-                                        textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
-                                        cursorBrush = SolidColor(colors.accentPrimary),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(onSearch = {
-                                            keyboardController?.hide()
-                                            onSearchSubmit(inboxSearchController.text)
-                                        }),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .focusRequester(inboxSearchFocusRequester)
-                                            .onFocusChanged { focusState ->
-                                                if (focusState.isFocused) {
-                                                    inboxSearchHadFocus = true
-                                                } else if (
-                                                    inboxSearchHadFocus &&
-                                                    inboxSearchController.text.isBlank() &&
-                                                    uiState.activeDateRangeFilter == DateRangeFilter.ALL &&
-                                                    !showDateFilterRow
-                                                ) {
-                                                    isHeaderSearchExpanded = false
-                                                }
-                                            }
-                                            .testTag("inbox_search_input")
-                                    )
-                                }
-
-                                if (inboxSearchController.text.isNotEmpty() || uiState.searchQuery.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(LaterboxShapeTokens.IconButton)
-                                            .clickable(
-                                                role = Role.Button,
-                                                onClickLabel = "Clear search",
-                                                onClick = { inboxSearchController.clearLocal(onClearSearch) }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(id = LaterboxIcons.Close),
-                                            contentDescription = "Clear search",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = colors.textSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(spacing.xs))
-
-                        // Date Filter Toggle Button paired with expanded Search
-                        LaterboxIconButton(
-                            iconRes = LaterboxIcons.Filter,
-                            contentDescription = "Filter by date",
-                            selected = showDateFilterRow || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
-                            onClick = { showDateFilterRow = !showDateFilterRow },
-                            modifier = Modifier.testTag("inbox_date_filter_toggle")
+                    DateRangeFilter.entries.forEach { filter ->
+                        FilterChip(
+                            text = filter.label,
+                            isSelected = uiState.activeDateRangeFilter == filter,
+                            onClick = { onFilterDateRange(filter) }
                         )
-                    }
-
-                    AnimatedVisibility(
-                        visible = showDateFilterRow || uiState.activeDateRangeFilter != DateRangeFilter.ALL,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = spacing.base, vertical = spacing.xxs)
-                                .testTag("inbox_date_filter_chips"),
-                            horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                        ) {
-                            DateRangeFilter.entries.forEach { filter ->
-                                FilterChip(
-                                    text = filter.label,
-                                    isSelected = uiState.activeDateRangeFilter == filter,
-                                    onClick = { onFilterDateRange(filter) }
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -683,10 +589,23 @@ fun InboxScreen(
                 .fillMaxSize()
                 .laterboxBackdropSource(topBarHazeState)
         ) {
-            // Main Content Area with Pull-to-Refresh (scrolls full-bleed beneath floating frosted chrome)
+            // Main Content Area with Pull-to-Refresh (scrolls full-bleed beneath floating frosted chrome).
+            // Custom indicator starts below the measured floating frosted header so the spinner is never occluded.
+            val pullToRefreshState = rememberPullToRefreshState()
             PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,
                 onRefresh = onRefresh,
+                state = pullToRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullToRefreshState,
+                        isRefreshing = uiState.isRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topChromeHeightDp)
+                            .testTag("inbox_pull_to_refresh_indicator"),
+                    )
+                },
                 modifier = Modifier.fillMaxSize()
             ) {
                 when {

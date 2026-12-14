@@ -1,26 +1,46 @@
 package com.laterbox.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.laterbox.app.ui.theme.LaterboxShapeTokens
 import com.laterbox.app.ui.theme.LaterboxTheme
 
 /**
@@ -320,6 +340,7 @@ fun LaterboxBrandedTopBar(
     modifier: Modifier = Modifier,
     translucent: Boolean = true,
     hazeState: dev.chrisbanes.haze.HazeState? = null,
+    bottomContent: (@Composable ColumnScope.() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
@@ -369,6 +390,7 @@ fun LaterboxBrandedTopBar(
                 content = actions
             )
         }
+        bottomContent?.invoke(this)
         if (translucent) {
             androidx.compose.material3.HorizontalDivider(
                 thickness = spacing.hairline,
@@ -393,6 +415,7 @@ fun LaterboxFrostedChildTopBar(
     backButtonTestTag: String? = null,
     hazeState: dev.chrisbanes.haze.HazeState? = null,
     translucent: Boolean = true,
+    bottomContent: (@Composable ColumnScope.() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val colors = LaterboxTheme.colors
@@ -456,11 +479,149 @@ fun LaterboxFrostedChildTopBar(
                 content = actions
             )
         }
+        bottomContent?.invoke(this)
         if (translucent) {
             androidx.compose.material3.HorizontalDivider(
                 thickness = spacing.hairline,
                 color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.50f else 0.68f)
             )
+        }
+    }
+}
+
+/**
+ * Unified expandable header search bar shared across Home, Inbox, Downloads, and Watchlist.
+ *
+ * Guarantees:
+ * - Consistent 44.dp input height, corner radius, padding, typography, and clear-only X button.
+ * - Focus is requested from inside AnimatedVisibility after the BasicTextField attaches, preventing
+ *   the open -> close -> reopen FocusRequester race.
+ * - Focus and IME are explicitly cleared on collapse, with no racy onFocusChanged auto-collapse.
+ * - Clear (X) button is visible only when text is non-empty and ONLY clears the query (never collapses).
+ */
+@Composable
+fun LaterboxExpandableHeaderSearchField(
+    expanded: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    onSearchSubmit: ((String) -> Unit)? = null,
+    containerTestTag: String? = null,
+    inputTestTag: String? = null,
+    clearButtonTestTag: String? = null,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val colors = LaterboxTheme.colors
+    val typography = LaterboxTheme.typography
+    val spacing = LaterboxTheme.spacing
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = expanded,
+        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
+        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
+        modifier = modifier,
+    ) {
+        val focusRequester = remember { FocusRequester() }
+        val searchController = rememberSyncedTextFieldController(query)
+
+        LaunchedEffect(Unit) {
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+        DisposableEffect(Unit) {
+            onDispose {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            }
+        }
+
+        val rowModifier = Modifier
+            .fillMaxWidth()
+            .padding(start = spacing.base, end = spacing.base, bottom = spacing.sm)
+            .let { if (!containerTestTag.isNullOrBlank()) it.testTag(containerTestTag) else it }
+
+        Row(
+            modifier = rowModifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(LaterboxShapeTokens.InputField)
+                    .background(colors.surfacePrimary.copy(alpha = 0.92f))
+                    .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.InputField)
+                    .padding(horizontal = spacing.md),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(id = LaterboxIcons.Search),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = colors.textSecondary,
+                    )
+                    Spacer(modifier = Modifier.width(spacing.sm))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchController.text.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = typography.bodySecondary,
+                                color = colors.textSecondary.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = searchController.text,
+                            onValueChange = { next ->
+                                searchController.onLocalTextChange(next, onQueryChange)
+                            },
+                            singleLine = true,
+                            textStyle = typography.bodyPrimary.copy(color = colors.textPrimary),
+                            cursorBrush = SolidColor(colors.accentPrimary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                keyboardController?.hide()
+                                onSearchSubmit?.invoke(searchController.text)
+                            }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .let { if (!inputTestTag.isNullOrBlank()) it.testTag(inputTestTag) else it },
+                        )
+                    }
+                    if (searchController.text.isNotEmpty() || query.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(LaterboxShapeTokens.IconButton)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Clear search",
+                                    onClick = { searchController.clearLocal(onClearQuery) },
+                                )
+                                .let { if (!clearButtonTestTag.isNullOrBlank()) it.testTag(clearButtonTestTag) else it },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(id = LaterboxIcons.Close),
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(16.dp),
+                                tint = colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+            trailingContent?.invoke(this)
         }
     }
 }
