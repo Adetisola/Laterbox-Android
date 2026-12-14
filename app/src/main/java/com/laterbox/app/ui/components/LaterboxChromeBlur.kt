@@ -2,11 +2,13 @@ package com.laterbox.app.ui.components
 
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -122,6 +124,17 @@ internal fun buildLaterboxHazeStyle(
  * Only the backdrop behind the surface is diffused; foreground text, logos, and icons remain crisp.
  * On API < 31 or non-hardware test environments, gracefully falls back to a clean translucent scrim.
  */
+/**
+ * Transparent, no-ripple tap boundary for floating chrome bars (top headers and bottom dock).
+ * Absorbs unhandled taps on empty chrome space so they cannot leak through to clickable content
+ * behind the bar, while allowing nested child controls to handle their own taps and allowing
+ * vertical drag/scroll gestures to pass through unblocked.
+ */
+fun Modifier.laterboxChromeTouchBarrier(): Modifier =
+    this.pointerInput(Unit) {
+        detectTapGestures { /* intentionally absorb unhandled taps on chrome backdrop */ }
+    }
+
 @OptIn(ExperimentalHazeApi::class)
 fun Modifier.laterboxFrostedChrome(
     hazeState: HazeState?,
@@ -132,7 +145,7 @@ fun Modifier.laterboxFrostedChrome(
 ): Modifier {
     val tintBase = if (isDark) LaterboxChromeBlurTokens.DarkTintBase else LaterboxChromeBlurTokens.LightTintBase
     val fallbackAlpha = if (isDark) LaterboxChromeBlurTokens.DarkFallbackAlpha else LaterboxChromeBlurTokens.LightFallbackAlpha
-    return if (hazeState != null && supportsNativeBackdropBlur()) {
+    val chromeBackdrop = if (hazeState != null && supportsNativeBackdropBlur()) {
         val style = buildLaterboxHazeStyle(
             baseColor = baseColor,
             isDark = isDark,
@@ -150,6 +163,7 @@ fun Modifier.laterboxFrostedChrome(
     } else {
         this.background(tintBase.copy(alpha = fallbackAlpha))
     }
+    return chromeBackdrop.laterboxChromeTouchBarrier()
 }
 
 object LaterboxHazeHelper {

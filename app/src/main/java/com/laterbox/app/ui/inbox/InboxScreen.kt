@@ -970,6 +970,10 @@ fun InboxScreen(
         }
 
         // Floating Frosted Top Chrome (samples backdrop source directly behind it)
+        val inboxFestiveState = com.laterbox.app.festive.LocalFestiveExperienceState.current
+        val inboxFestiveSurfaceActive = com.laterbox.app.festive.LocalFestiveSurfaceActive.current
+        val showInboxHeaderFrost = inboxFestiveSurfaceActive && inboxFestiveState.isFrostedHeaderEnabled
+
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -979,6 +983,11 @@ fun InboxScreen(
                     baseColor = colors.surfacePrimary,
                     isDark = colors.isDark
                 )
+                .let { mod ->
+                    with(com.laterbox.app.festive.FestiveHeaderFrostHelper) {
+                        mod.applyFrost(showInboxHeaderFrost, colors.isDark)
+                    }
+                }
                 .then(
                     LaterboxHazeHelper.measureHeight { measured ->
                         if (headerOffsetPx == 0f || topChromeExpandedHeightPx == 0) {
@@ -986,6 +995,7 @@ fun InboxScreen(
                         }
                     }
                 )
+                .testTag("inbox_frosted_header")
         ) {
             inboxTopChromeContent()
             Box(
