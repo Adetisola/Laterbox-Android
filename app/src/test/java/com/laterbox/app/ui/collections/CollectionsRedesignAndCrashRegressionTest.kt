@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.laterbox.app.auth.AccountSessionState
@@ -158,6 +160,12 @@ class CollectionsRedesignAndCrashRegressionTest {
 
         composeRule.onNodeWithText("See all")
             .performScrollTo()
+        // Nudge list slightly down so "See all" sits below the floating frosted top header
+        // (which now intentionally blocks taps on content obscured behind it).
+        composeRule.onNodeWithTag("home_collection_card_1")
+            .performTouchInput { swipeDown(startY = centerY, endY = centerY + 220f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("See all")
             .performClick()
         assertTrue(seeAllClicked)
     }
