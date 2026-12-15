@@ -215,7 +215,9 @@ fun LaterboxApp(
             kotlinx.coroutines.flow.MutableStateFlow<com.laterbox.app.remoteconfig.VersionEnforcementBlockState?>(null)
         }
         ).collectAsState()
-    var sessionDismissedRecommendedUpdate by rememberSaveable { mutableStateOf(false) }
+    var sessionDismissedRecommendedUpdate by rememberSaveable(
+        remoteConfig.versionPolicy.recommendedVersionCode
+    ) { mutableStateOf(false) }
     val adaptiveUpdatePrompt = remember(
         remoteConfig.versionPolicy,
         serverVersionBlockState,

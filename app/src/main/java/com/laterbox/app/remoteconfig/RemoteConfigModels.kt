@@ -395,4 +395,9 @@ data class RemoteConfigState(
     val lastError: String? = null,
     val consecutiveFailures: Int = 0,
     val nextRetryAtEpochMs: Long = 0L,
+    val lastServerCacheStatus: String? = null,
+    val lastServerCacheAgeSec: Int? = null,
+    val lastFetchDurationMs: Long = 0L,
+    val lastBackendOrigin: String? = null,
+    val effectivePollIntervalMs: Long = 60_000L,
 )

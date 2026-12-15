@@ -15,10 +15,16 @@ sealed class RemoteConfigFetchOutcome {
         val rawJson: String,
         val snapshot: RemoteConfigSnapshot,
         val etag: String?,
+        val serverCacheStatus: String? = null,
+        val serverCacheAgeSec: Int? = null,
+        val backendOrigin: String? = null,
     ) : RemoteConfigFetchOutcome()
 
     data class NotModified(
         val etag: String?,
+        val serverCacheStatus: String? = null,
+        val serverCacheAgeSec: Int? = null,
+        val backendOrigin: String? = null,
     ) : RemoteConfigFetchOutcome()
 
     data class Failed(
@@ -119,8 +125,26 @@ class RemoteConfigClient(
         try {
             okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
                 val responseEtag = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                val serverCacheStatus = response.header("X-Laterbox-Config-Cache")
+                    ?.trim()
+                    ?.lowercase()
+                    ?.takeIf { it.isNotEmpty() }
+                val serverCacheAgeSec = response.header("X-Laterbox-Config-Cache-Age-Sec")
+                    ?.trim()
+                    ?.toIntOrNull()
+                    ?.coerceAtLeast(0)
+                val baseOrigin = "${url.scheme}://${url.host}" + if (
+                    (url.scheme == "https" && url.port != 443) ||
+                    (url.scheme == "http" && url.port != 80)
+                ) ":${url.port}" else ""
+
                 if (response.code == 304) {
-                    return@withContext RemoteConfigFetchOutcome.NotModified(responseEtag ?: cachedEtag)
+                    return@withContext RemoteConfigFetchOutcome.NotModified(
+                        etag = responseEtag ?: cachedEtag,
+                        serverCacheStatus = serverCacheStatus,
+                        serverCacheAgeSec = serverCacheAgeSec,
+                        backendOrigin = baseOrigin,
+                    )
                 }
                 if (!response.isSuccessful) {
                     return@withContext RemoteConfigFetchOutcome.Failed(
@@ -132,10 +156,6 @@ class RemoteConfigClient(
 
                 val body = response.body?.string().orEmpty()
                 val now = clockMs()
-                val baseOrigin = "${url.scheme}://${url.host}" + if (
-                    (url.scheme == "https" && url.port != 443) ||
-                    (url.scheme == "http" && url.port != 80)
-                ) ":${url.port}" else ""
                 when (
                     val parsed = RemoteConfigValidator.parseAndValidate(
                         rawJson = body,
@@ -152,6 +172,9 @@ class RemoteConfigClient(
                         rawJson = body,
                         snapshot = parsed.snapshot,
                         etag = responseEtag,
+                        serverCacheStatus = serverCacheStatus,
+                        serverCacheAgeSec = serverCacheAgeSec,
+                        backendOrigin = baseOrigin,
                     )
                     is RemoteConfigParseResult.Rejected -> RemoteConfigFetchOutcome.Failed(
                         message = "Invalid remote configuration payload: ${parsed.reason}",

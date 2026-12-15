@@ -882,8 +882,8 @@ class RemoteConfigTest {
     }
 
     @Test
-    fun manager_defaultPollIntervalIs15Minutes_andForegroundRespectsMinRefreshInterval() = runBlocking {
-        assertEquals(900_000L, RemoteConfigManager.DEFAULT_FOREGROUND_POLL_INTERVAL_MS)
+    fun manager_defaultPollIntervalIs60Seconds_andForegroundRespectsMinRefreshInterval() = runBlocking {
+        assertEquals(60_000L, RemoteConfigManager.DEFAULT_FOREGROUND_POLL_INTERVAL_MS)
 
         val dsFile = File(tempFolder.newFolder("rc_fg_throttle_ds"), "test_fg_throttle.preferences_pb")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
