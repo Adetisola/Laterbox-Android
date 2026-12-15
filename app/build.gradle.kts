@@ -91,8 +91,8 @@ android {
         minSdk = 26
         buildConfigField("boolean", "ENABLE_JANK_STATS", "false")
         targetSdk = 35
-        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 97
-        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.97"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 98
+        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.98"
         buildConfigField("String", "GIT_COMMIT_SHA", "\"${escapeBuildConfigString(resolveGitCommitSha(project))}\"")
         buildConfigField("String", "BUILD_TIMESTAMP_UTC", "\"${escapeBuildConfigString(resolveBuildTimestampUtc())}\"")
 
