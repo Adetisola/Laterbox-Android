@@ -70,6 +70,8 @@ object LaterboxAnalyticsSchema {
         "stream_resolution_failed",
         "metadata_fetch_error",
         "download_error",
+        "social_download_error",
+        "download_retry_error",
         "transcript_extraction_failed",
         "ai_request_failed",
         "database_error",

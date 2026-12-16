@@ -147,7 +147,8 @@ class DownloadWorker(
                 savedLinkId = task.savedLinkId,
                 title = task.title,
                 errorMessage = FailureCode.INSUFFICIENT_STORAGE.userMessage,
-                retryCount = task.retryCount
+                retryCount = task.retryCount,
+                isSocialOrYtDlp = task.formatSelector != null || task.sourceRef.isNullOrBlank(),
             )
             return Result.failure()
         }
@@ -256,7 +257,8 @@ class DownloadWorker(
                                 savedLinkId = activeTask.savedLinkId,
                                 title = activeTask.title,
                                 errorMessage = failMsg,
-                                retryCount = newRetry
+                                retryCount = newRetry,
+                                isSocialOrYtDlp = activeTask.formatSelector != null || activeTask.sourceRef.isNullOrBlank(),
                             )
                             return@withTaskConcurrencyPermit Result.failure()
                         }
@@ -530,7 +532,8 @@ class DownloadWorker(
                                 savedLinkId = task.savedLinkId,
                                 title = task.title,
                                 errorMessage = validation.reason,
-                                retryCount = task.retryCount
+                                retryCount = task.retryCount,
+                                isSocialOrYtDlp = task.formatSelector != null || task.sourceRef.isNullOrBlank(),
                             )
                             return Result.failure()
                         }
@@ -808,7 +811,8 @@ class DownloadWorker(
                                 savedLinkId = task.savedLinkId,
                                 title = task.title,
                                 errorMessage = result.message ?: "Download failed",
-                                retryCount = newRetry
+                                retryCount = newRetry,
+                                isSocialOrYtDlp = activeTask.formatSelector != null || activeTask.sourceRef.isNullOrBlank(),
                             )
                             Result.failure()
                         }
@@ -856,7 +860,8 @@ class DownloadWorker(
                         savedLinkId = task.savedLinkId,
                         title = task.title,
                         errorMessage = msg,
-                        retryCount = newRetry
+                        retryCount = newRetry,
+                        isSocialOrYtDlp = task.formatSelector != null || task.sourceRef.isNullOrBlank(),
                     )
                     Result.failure()
                 }
@@ -882,11 +887,17 @@ class DownloadWorker(
         savedLinkId: Long?,
         title: String?,
         errorMessage: String,
-        retryCount: Int
+        retryCount: Int,
+        isSocialOrYtDlp: Boolean = false,
     ) {
         if (container == null) return
         try {
             val validLinkId = savedLinkId?.takeIf { it > 0 }
+            val errorCategory = when {
+                isSocialOrYtDlp -> "social_download_error"
+                retryCount > 0 -> "download_retry_error"
+                else -> "download_error"
+            }
             container.activityEventRepository.recordEvent(
                 type = com.laterbox.app.data.repository.ActivityEventType.DOWNLOAD_FAILED,
                 title = "Download failed: ${title ?: "media"}",
@@ -894,7 +905,7 @@ class DownloadWorker(
                 linkId = validLinkId
             )
             container.analyticsTracker.trackErrorObserved(
-                errorCategory = "download_error",
+                errorCategory = errorCategory,
                 featureId = "media_download",
             )
             container.contextualNotificationEngine.notifyDownloadFailure(
