@@ -269,7 +269,7 @@ class MoviesCatalogueViewModel(
         librarySuggestJob?.cancel()
         librarySuggestJob = viewModelScope.launch {
             if (!force && normalized.isNotEmpty()) {
-                delay(160L)
+                delay(25L)
                 if (seq != librarySuggestSeq || normalizeQuery(_uiState.value.query) != normalized) {
                     return@launch
                 }
@@ -849,11 +849,15 @@ class MoviesCatalogueViewModel(
         retryJob = viewModelScope.launch {
             _uiState.update { it.copy(isRetrying = true) }
             try {
-                val availability = moviesRepository.checkMovieBoxAvailability()
-                if (availability.status == MovieBoxAvailabilityStatus.AVAILABLE &&
-                    _uiState.value.availableGenres == MoviesCatalogueUiState.DEFAULT_GENRES
-                ) {
-                    refreshGenresInternal()
+                // Fire availability/genre check in parallel so retry never blocks loadPage(1)
+                // behind an extra /home round-trip.
+                launch {
+                    val availability = runCatching { moviesRepository.checkMovieBoxAvailability() }.getOrNull()
+                    if (availability?.status == MovieBoxAvailabilityStatus.AVAILABLE &&
+                        _uiState.value.availableGenres == MoviesCatalogueUiState.DEFAULT_GENRES
+                    ) {
+                        refreshGenresInternal()
+                    }
                 }
                 loadPage(page = 1, append = false)
             } finally {

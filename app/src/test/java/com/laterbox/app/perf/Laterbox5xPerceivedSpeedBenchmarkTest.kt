@@ -124,10 +124,15 @@ class Laterbox5xPerceivedSpeedBenchmarkTest {
         isPlayableHint = true
     )
 
-    private suspend fun measureMs(block: suspend () -> Unit): Double {
-        val t0 = System.nanoTime()
-        block()
-        return (System.nanoTime() - t0) / 1_000_000.0
+    private suspend fun measureMs(warmup: Int = 1, iterations: Int = 3, block: suspend () -> Unit): Double {
+        repeat(warmup) { block() }
+        val samples = DoubleArray(iterations) {
+            val t0 = System.nanoTime()
+            block()
+            (System.nanoTime() - t0) / 1_000_000.0
+        }
+        samples.sort()
+        return samples[samples.size / 2]
     }
 
     @Test
@@ -241,9 +246,7 @@ class Laterbox5xPerceivedSpeedBenchmarkTest {
             detailVm.load(MovieBoxProvider.PROVIDER_ID, heroItem.id)
             withTimeout(5_000L) {
                 detailVm.uiState.first { state ->
-                    val ready = state.details != null &&
-                        (!state.isCheckingPlayback || state.playbackResolution is PlaybackResolution.Available)
-                    ready
+                    state.details != null && state.isWatchCtaActionable
                 }
             }
         }

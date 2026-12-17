@@ -1414,6 +1414,16 @@ class MoviesHomeViewModel(
                 syncSectionFlowsFromUiState()
             } else {
                 val previousFailed = _feedSessionState.value as? WatchFeedSessionState.InitialLoadFailed
+                // Hybrid SWR: if a recent (<30m, non-stale) cached home feed exists in Room/RAM,
+                // paint it immediately (<50ms) while silently refreshing live data in the background.
+                val freshCachedFeed = if (previousFailed == null && !wasExplicitRefresh) {
+                    runCatching { moviesRepository.getCachedHomeFeedWithinStaleCeiling() }
+                        .getOrNull()
+                        ?.takeIf { !it.isStale && (it.feed.sections.any { s -> s.items.isNotEmpty() } || it.feed.featuredBanners.isNotEmpty()) }
+                        ?.feed
+                } else {
+                    null
+                }
                 val nextState: WatchFeedSessionState = if (previousFailed != null) {
                     previousFailed.copy(isRetrying = true)
                 } else {
@@ -1421,29 +1431,43 @@ class MoviesHomeViewModel(
                 }
                 _feedSessionState.value = nextState
                 _uiState.update { current ->
-                    current.copy(
-                        isLoading = previousFailed == null,
-                        isRefreshing = previousFailed != null,
-                        feedSessionState = nextState,
-                        isHeroCarouselLoading = previousFailed == null,
-                        isCatalogueRowsLoading = previousFailed == null,
-                        feed = null,
-                        rankedHeroBanners = emptyList(),
-                        eiHeroPicks = emptyList(),
-                        topRatedRail = emptyList(),
-                        recentlyAddedRail = emptyList(),
-                        personalizedSections = emptyList(),
-                        becauseYouWatchedGroups = emptyList(),
-                        personalizedForYouRail = emptyList(),
-                        newEpisodesRail = emptyList(),
-                        recommendedDiscoveriesRail = emptyList(),
-                        popularInInterestsRail = emptyList(),
-                        homepagePlan = null,
-                        activeV3Composition = null,
-                        surprisePick = null,
-                        errorMessage = previousFailed?.message,
-                        actionErrorMessage = null
-                    )
+                    if (freshCachedFeed != null) {
+                        current.copy(
+                            isLoading = false,
+                            isRefreshing = true,
+                            feedSessionState = nextState,
+                            isHeroCarouselLoading = false,
+                            isCatalogueRowsLoading = false,
+                            feed = freshCachedFeed,
+                            rankedHeroBanners = freshCachedFeed.featuredBanners,
+                            errorMessage = null,
+                            actionErrorMessage = null
+                        )
+                    } else {
+                        current.copy(
+                            isLoading = previousFailed == null,
+                            isRefreshing = previousFailed != null,
+                            feedSessionState = nextState,
+                            isHeroCarouselLoading = previousFailed == null,
+                            isCatalogueRowsLoading = previousFailed == null,
+                            feed = null,
+                            rankedHeroBanners = emptyList(),
+                            eiHeroPicks = emptyList(),
+                            topRatedRail = emptyList(),
+                            recentlyAddedRail = emptyList(),
+                            personalizedSections = emptyList(),
+                            becauseYouWatchedGroups = emptyList(),
+                            personalizedForYouRail = emptyList(),
+                            newEpisodesRail = emptyList(),
+                            recommendedDiscoveriesRail = emptyList(),
+                            popularInInterestsRail = emptyList(),
+                            homepagePlan = null,
+                            activeV3Composition = null,
+                            surprisePick = null,
+                            errorMessage = previousFailed?.message,
+                            actionErrorMessage = null
+                        )
+                    }
                 }
                 syncSectionFlowsFromUiState()
             }

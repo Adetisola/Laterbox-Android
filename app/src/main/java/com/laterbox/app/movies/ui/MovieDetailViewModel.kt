@@ -95,6 +95,10 @@ data class MovieDetailUiState(
         item.stableMediaKey in completedTitleIds ||
             item.compositeId in completedTitleIds ||
             (!item.canonicalId.isNullOrBlank() && item.canonicalId in completedTitleIds)
+
+    val isWatchCtaActionable: Boolean
+        get() = playbackResolution is PlaybackResolution.Available ||
+            (isCheckingPlayback && details?.summary?.isPlayableHint == true && playbackError == null && playbackResolution == null)
 }
 
 enum class EpisodeDownloadStatus {

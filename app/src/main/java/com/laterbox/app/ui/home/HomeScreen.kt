@@ -832,14 +832,7 @@ private fun HomeWatchPickCard(
     val posterUrl = item.posterUrl?.takeIf { it.startsWith("http", true) }
     val posterRequest = remember(posterUrl, context) {
         posterUrl?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .crossfade(false)
-                .size(240, 360)
-                .precision(coil.size.Precision.INEXACT)
-                .diskCacheKey(it)
-                .memoryCacheKey("${it}_240x360")
-                .build()
+            com.laterbox.app.movies.ui.LaterboxImageRequests.poster(context, it)
         }
     }
 
