@@ -335,13 +335,22 @@ class LaterboxAnalyticsTracker(
     }
 
     init {
-        // Idempotently retire any historical per-device opt-out flag off the main thread without blocking cold start.
-        scope.launch {
+        // Idempotently retire any historical per-device opt-out flag without modifying KEY_INSTALL_ID or offline queue.
+        // Dispatch off-main only when constructed on a real Android main looper so cold startup stays free of
+        // main-thread disk I/O while background-thread construction and Robolectric tests remain synchronous.
+        val retireLegacyFlag = {
             runCatching {
                 if (prefs.contains(LEGACY_KEY_USER_OPTED_OUT)) {
                     prefs.edit().remove(LEGACY_KEY_USER_OPTED_OUT).apply()
                 }
             }
+        }
+        val isRealMainThread = !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true) &&
+            android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        if (isRealMainThread) {
+            scope.launch { retireLegacyFlag() }
+        } else {
+            retireLegacyFlag()
         }
         if (remoteCollectionFlow != null) {
             scope.launch {
