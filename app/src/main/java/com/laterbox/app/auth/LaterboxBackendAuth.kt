@@ -58,6 +58,14 @@ class LaterboxBackendAuthProvider(
     @Volatile
     private var appCheckUnsupportedOnDevice: Boolean = false
 
+    private data class CachedCredential(
+        val credential: LaterboxBackendCredential,
+        val expiresAtMs: Long
+    )
+
+    @Volatile
+    private var cachedCredential: CachedCredential? = null
+
     @Volatile
     var lastResolutionReason: String = "uninitialized"
         private set
@@ -69,7 +77,22 @@ class LaterboxBackendAuthProvider(
         get() = appCheckUnsupportedOnDevice
 
     suspend fun resolveCredential(forceRefresh: Boolean = false): LaterboxBackendCredential? {
+        if (!forceRefresh) {
+            val cached = cachedCredential
+            if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
+                return cached.credential
+            }
+        }
         return selectionMutex.withLock {
+            if (!forceRefresh) {
+                val cached = cachedCredential
+                if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
+                    return@withLock cached.credential
+                }
+            } else {
+                cachedCredential = null
+            }
+
             // Once Play Integrity / App Check succeeds on this device, never downgrade it to guest auth.
             if (verifiedAppCheckDevice) {
                 val appCheckResult = runCatching { appCheckFetcher(forceRefresh) }
@@ -77,7 +100,9 @@ class LaterboxBackendAuthProvider(
                 val appCheckToken = appCheckResult.getOrNull()?.trim().orEmpty()
                 if (appCheckToken.isNotBlank()) {
                     lastResolutionReason = "verified_appcheck"
-                    return@withLock LaterboxBackendCredential.AppCheck(appCheckToken)
+                    val cred = LaterboxBackendCredential.AppCheck(appCheckToken)
+                    cachedCredential = CachedCredential(cred, System.currentTimeMillis() + IN_MEMORY_TOKEN_TTL_MS)
+                    return@withLock cred
                 }
                 val err = appCheckResult.exceptionOrNull()
                 lastResolutionReason = if (err != null) {
@@ -94,7 +119,9 @@ class LaterboxBackendAuthProvider(
                 val guestToken = guestResult.getOrNull()?.trim().orEmpty()
                 if (guestToken.isNotBlank()) {
                     lastResolutionReason = "guest_fallback_ok"
-                    return@withLock LaterboxBackendCredential.GuestAuth(guestToken)
+                    val cred = LaterboxBackendCredential.GuestAuth(guestToken)
+                    cachedCredential = CachedCredential(cred, System.currentTimeMillis() + IN_MEMORY_TOKEN_TTL_MS)
+                    return@withLock cred
                 }
                 val err = guestResult.exceptionOrNull()
                 lastResolutionReason = if (err != null) {
@@ -119,7 +146,9 @@ class LaterboxBackendAuthProvider(
                 verifiedAppCheckDevice = true
                 appCheckUnsupportedOnDevice = false
                 lastResolutionReason = "verified_appcheck"
-                return@withLock LaterboxBackendCredential.AppCheck(primaryToken)
+                val cred = LaterboxBackendCredential.AppCheck(primaryToken)
+                cachedCredential = CachedCredential(cred, System.currentTimeMillis() + IN_MEMORY_TOKEN_TTL_MS)
+                return@withLock cred
             }
 
             // Never treat an offline device or a temporary network error as proof that the device is an emulator.
@@ -159,7 +188,9 @@ class LaterboxBackendAuthProvider(
             if (guestToken.isNotBlank()) {
                 appCheckUnsupportedOnDevice = true
                 lastResolutionReason = "guest_fallback_ok"
-                return@withLock LaterboxBackendCredential.GuestAuth(guestToken)
+                val cred = LaterboxBackendCredential.GuestAuth(guestToken)
+                cachedCredential = CachedCredential(cred, System.currentTimeMillis() + IN_MEMORY_TOKEN_TTL_MS)
+                return@withLock cred
             }
 
             val guestError = guestResult.exceptionOrNull()
@@ -190,6 +221,7 @@ class LaterboxBackendAuthProvider(
         const val HEADER_APP_CHECK = "X-Firebase-AppCheck"
         const val HEADER_GUEST_AUTH = "X-Firebase-Auth"
         private const val TOKEN_FETCH_TIMEOUT_MS = 10_000L
+        private const val IN_MEMORY_TOKEN_TTL_MS = 4 * 60_000L
 
         suspend fun resolveAuthHeader(
             forceRefresh: Boolean,

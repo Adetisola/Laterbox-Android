@@ -161,7 +161,8 @@ class LaterboxBackendAuthProviderTest {
 
         val results = awaitAll(d1, d2, d3)
         assertEquals(1, appCheckCalls.get())
-        assertEquals(3, guestCalls.get())
+        // In-memory credential cache coalesces concurrent callers to a single guest token fetch.
+        assertEquals(1, guestCalls.get())
         results.forEach { header ->
             assertNotNull(header)
             assertEquals("X-Firebase-Auth" to "guest-concurrent-jwt", header)

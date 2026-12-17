@@ -348,6 +348,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
+    private val sharedMediaStorageManager: com.laterbox.app.media.data.storage.MediaStorageManager by lazy {
+        com.laterbox.app.media.data.storage.MediaStorageManager(context.applicationContext)
+    }
+
     private val sharedOkHttpClient: okhttp3.OkHttpClient by lazy {
         val httpCacheDir = java.io.File(context.cacheDir, "http_cache")
         val httpCache = okhttp3.Cache(httpCacheDir, 40L * 1024L * 1024L)
@@ -360,7 +364,11 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
 
     override val imageOkHttpClient: okhttp3.OkHttpClient by lazy {
-        sharedOkHttpClient.newBuilder().build()
+        // Coil maintains its own 120MB disk cache (image_cache). Disabling OkHttp's http_cache
+        // on imageOkHttpClient prevents double disk-writes and stops images from evicting API JSON responses.
+        sharedOkHttpClient.newBuilder()
+            .cache(null)
+            .build()
     }
 
     override val inboxResolverClient: com.laterbox.app.media.data.inbox.LaterboxInboxResolverClient by lazy {
@@ -448,8 +456,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         val movieBoxProvider = com.laterbox.app.movies.data.provider.MovieBoxProvider(
             okHttpClient = moviesOkHttpClient,
             baseUrlProvider = {
-                userPreferencesRepository.userPreferencesFlow.first().movieBoxApiBaseUrl
-                    .ifBlank { com.laterbox.app.BuildConfig.MOVIEBOX_API_BASE_URL }
+                resolveBackendBaseUrl()
             },
             appCheckTokenProvider = { forceRefresh ->
                 getBackendAppCheckToken(forceRefresh)
@@ -482,8 +489,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             mediaResolver = com.laterbox.app.movies.data.resolver.MediaResolver(database.moviesDao()),
             downloadedAssetDao = database.downloadedAssetDao(),
             localMediaUriResolver = { relPath ->
-                val file = com.laterbox.app.media.data.storage.MediaStorageManager(context.applicationContext)
-                    .resolveFile(relPath)
+                val file = sharedMediaStorageManager.resolveFile(relPath)
                 if (file.exists() && file.length() > 0L) android.net.Uri.fromFile(file).toString() else null
             },
             subtitleDownloadManager = subtitleDownloadManager,

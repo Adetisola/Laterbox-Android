@@ -1451,7 +1451,117 @@ class MoviesHomeViewModel(
             // Strict new-session isolation: ALWAYS request a fresh primary feed from the live
             // provider (forceRefresh = true) so a previous process session's Room disk cache
             // can NEVER appear on initial load, loading placeholder, or failure fallback.
-            val result = moviesRepository.getHomeFeed(forceRefresh = true)
+            // Launch secondary rails (topRated, newest) and local Room seeds in parallel with
+            // the primary /home request so we pay 1 network RTT instead of 2+ serial hops.
+            val boundedRailTimeoutMs: Long? = if (wasExplicitRefresh && existingSnapshot != null) {
+                null
+            } else {
+                (atomicCompositionCeilingMs / 2L).coerceAtLeast(250L)
+            }
+            val boundedEiTimeoutMs: Long? = if (wasExplicitRefresh && existingSnapshot != null) {
+                null
+            } else {
+                (atomicCompositionCeilingMs - (boundedRailTimeoutMs ?: 0L)).coerceAtLeast(250L)
+            }
+
+            val needFacetsSeed = latestFacets.isEmpty() && userUnderstandingRepository != null
+            val needHistorySeed = latestNonTrailerHistory.isEmpty()
+            val needWatchlistSeed = rawWatchlist.isEmpty()
+
+            val parallelLoad = coroutineScope {
+                val primaryDeferred = async { moviesRepository.getHomeFeed(forceRefresh = true) }
+                val topRatedDeferred = async(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
+                    runCatching {
+                        moviesRepository.getCatalogue(
+                            kind = null,
+                            page = 1,
+                            pageSize = 12,
+                            sort = CatalogueSort.TOP_RATED
+                        ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
+                    }.getOrDefault(emptyList())
+                }
+                val newestDeferred = async(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
+                    runCatching {
+                        moviesRepository.getCatalogue(
+                            kind = null,
+                            page = 1,
+                            pageSize = 12,
+                            sort = CatalogueSort.NEWEST
+                        ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
+                    }.getOrDefault(emptyList())
+                }
+                val facetsDeferred: kotlinx.coroutines.Deferred<List<com.laterbox.app.data.local.entity.UserTasteFacetEntity>>? =
+                    if (needFacetsSeed) {
+                        async(computeDispatcher) {
+                            runCatching {
+                                userUnderstandingRepository!!.observeAllFacets().first().filter { facet ->
+                                    !facet.isSuppressedByUser &&
+                                        (facet.surfaceScope == IntelligenceSurfaceScope.MOVIES.name ||
+                                            facet.surfaceScope == IntelligenceSurfaceScope.ALL.name)
+                                }
+                            }.getOrDefault(emptyList())
+                        }
+                    } else null
+                val movieHistDeferred: kotlinx.coroutines.Deferred<List<WatchHistoryItem>>? =
+                    if (needHistorySeed) {
+                        async(computeDispatcher) {
+                            runCatching { moviesRepository.observeMovieWatchHistory(30).first() }.getOrDefault(emptyList())
+                        }
+                    } else null
+                val epHistDeferred: kotlinx.coroutines.Deferred<List<WatchHistoryItem>>? =
+                    if (needHistorySeed) {
+                        async(computeDispatcher) {
+                            runCatching { moviesRepository.observeEpisodeWatchHistory(30).first() }.getOrDefault(emptyList())
+                        }
+                    } else null
+                val watchlistDeferred: kotlinx.coroutines.Deferred<List<MovieTitleSummary>>? =
+                    if (needWatchlistSeed) {
+                        async(computeDispatcher) {
+                            runCatching { moviesRepository.observeWatchlist().first() }.getOrDefault(emptyList())
+                        }
+                    } else null
+
+                val primaryResult = primaryDeferred.await()
+                if (primaryResult.isFailure) {
+                    topRatedDeferred.cancel()
+                    newestDeferred.cancel()
+                    facetsDeferred?.cancel()
+                    movieHistDeferred?.cancel()
+                    epHistDeferred?.cancel()
+                    watchlistDeferred?.cancel()
+                    return@coroutineScope ParallelHomeLoadResult(primaryResult)
+                }
+
+                // Single shared deadline across secondary rails (instead of 2x sequential timeouts)
+                val (resolvedTopRated, resolvedNewest) = if (boundedRailTimeoutMs != null) {
+                    withContext(computeDispatcher) {
+                        val deadlineAt = System.nanoTime() + boundedRailTimeoutMs * 1_000_000L
+                        val remainingForNewest = ((deadlineAt - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L)
+                        val n = kotlinx.coroutines.withTimeoutOrNull(remainingForNewest) { newestDeferred.await() }.orEmpty()
+                        val remainingForTopRated = ((deadlineAt - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L)
+                        val t = kotlinx.coroutines.withTimeoutOrNull(remainingForTopRated) { topRatedDeferred.await() }.orEmpty()
+                        t to n
+                    }
+                } else {
+                    topRatedDeferred.await() to newestDeferred.await()
+                }
+
+                val seededFacets = facetsDeferred?.await().orEmpty()
+                val seededMovies = movieHistDeferred?.await().orEmpty()
+                val seededEpisodes = epHistDeferred?.await().orEmpty()
+                val seededWatchlist = watchlistDeferred?.await().orEmpty()
+
+                ParallelHomeLoadResult(
+                    primaryResult = primaryResult,
+                    topRated = resolvedTopRated,
+                    newest = resolvedNewest,
+                    seededFacets = seededFacets,
+                    seededMoviesHistory = seededMovies,
+                    seededEpisodesHistory = seededEpisodes,
+                    seededWatchlist = seededWatchlist
+                )
+            }
+            val result = parallelLoad.primaryResult
             ensureActive()
             if (myLoadGen != loadGeneration.get() || activeAccountScope != scopeNow) {
                 logWatchSession("load_discarded_stale_gen", "gen=$myLoadGen currentGen=${loadGeneration.get()}")
@@ -1529,98 +1639,28 @@ class MoviesHomeViewModel(
                     discoveryGeneration.incrementAndGet()
                     discoveryJob?.cancel()
 
-                    // Bounded atomic composition: resolve secondary rails + fresh Cloud EI together
-                    // BEFORE publishing to UI so partial/incomplete layouts never paint or pin.
-                    // Use Dispatchers.IO for bounded waits so virtual test clocks never prematurely
-                    // abort live OkHttp/MockWebServer calls.
-                    val boundedRailTimeoutMs: Long? = if (wasExplicitRefresh && existingSnapshot != null) {
-                        null
-                    } else {
-                        (atomicCompositionCeilingMs / 2L).coerceAtLeast(250L)
-                    }
-                    val boundedEiTimeoutMs: Long? = if (wasExplicitRefresh && existingSnapshot != null) {
-                        null
-                    } else {
-                        (atomicCompositionCeilingMs - (boundedRailTimeoutMs ?: 0L)).coerceAtLeast(250L)
-                    }
-
-                    val (topRated, newest) = coroutineScope {
-                        val topRatedDeferred = async(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
-                            runCatching {
-                                moviesRepository.getCatalogue(
-                                    kind = null,
-                                    page = 1,
-                                    pageSize = 12,
-                                    sort = CatalogueSort.TOP_RATED
-                                ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
-                            }.getOrDefault(emptyList())
-                        }
-                        val newestDeferred = async(com.laterbox.app.movies.domain.repository.SuppressGlobalOutageReporting) {
-                            runCatching {
-                                moviesRepository.getCatalogue(
-                                    kind = null,
-                                    page = 1,
-                                    pageSize = 12,
-                                    sort = CatalogueSort.NEWEST
-                                ).getOrNull()?.items.orEmpty().distinctBy { m -> m.compositeId }
-                            }.getOrDefault(emptyList())
-                        }
-                        val resolvedNewest = if (boundedRailTimeoutMs != null) {
-                            withContext(computeDispatcher) {
-                                kotlinx.coroutines.withTimeoutOrNull(boundedRailTimeoutMs) { newestDeferred.await() }
-                            }.orEmpty()
-                        } else {
-                            newestDeferred.await()
-                        }
-                        val resolvedTopRated = if (boundedRailTimeoutMs != null) {
-                            withContext(computeDispatcher) {
-                                kotlinx.coroutines.withTimeoutOrNull(boundedRailTimeoutMs) { topRatedDeferred.await() }
-                            }.orEmpty()
-                        } else {
-                            topRatedDeferred.await()
-                        }
-                        resolvedTopRated to resolvedNewest
-                    }
-                    ensureActive()
-                    if (myLoadGen != loadGeneration.get() || activeAccountScope != scopeNow) {
-                        logWatchSession("load_discarded_after_secondary", "gen=$myLoadGen")
-                        return@launch
-                    }
-
+                    val topRated = parallelLoad.topRated
+                    val newest = parallelLoad.newest
                     if (newest.isNotEmpty()) {
                         latestNewestPool = newest
                     }
                     val effectiveTopRated = topRated.ifEmpty {
                         if (existingSnapshot != null) existingSnapshot.topRatedRail else emptyList()
                     }
-                    if (latestFacets.isEmpty() && userUnderstandingRepository != null) {
-                        val seededFacets = runCatching {
-                            userUnderstandingRepository.observeAllFacets().first().filter { facet ->
-                                !facet.isSuppressedByUser &&
-                                    (facet.surfaceScope == IntelligenceSurfaceScope.MOVIES.name ||
-                                        facet.surfaceScope == IntelligenceSurfaceScope.ALL.name)
-                            }
-                        }.getOrDefault(emptyList())
-                        if (seededFacets.isNotEmpty()) {
-                            latestFacets = seededFacets
-                        }
+                    if (latestFacets.isEmpty() && parallelLoad.seededFacets.isNotEmpty()) {
+                        latestFacets = parallelLoad.seededFacets
                     }
-                    if (latestNonTrailerHistory.isEmpty()) {
-                        val seededMovies = runCatching { moviesRepository.observeMovieWatchHistory(30).first() }
-                            .getOrDefault(emptyList())
-                        val seededEpisodes = runCatching { moviesRepository.observeEpisodeWatchHistory(30).first() }
-                            .getOrDefault(emptyList())
-                        val combinedHistory = (seededMovies + seededEpisodes).sortedByDescending { it.lastWatchedAt }
+                    if (latestNonTrailerHistory.isEmpty() &&
+                        (parallelLoad.seededMoviesHistory.isNotEmpty() || parallelLoad.seededEpisodesHistory.isNotEmpty())
+                    ) {
+                        val combinedHistory = (parallelLoad.seededMoviesHistory + parallelLoad.seededEpisodesHistory)
+                            .sortedByDescending { it.lastWatchedAt }
                         if (combinedHistory.isNotEmpty()) {
                             latestNonTrailerHistory = combinedHistory
                         }
                     }
-                    if (rawWatchlist.isEmpty()) {
-                        val seededWatchlist = runCatching { moviesRepository.observeWatchlist().first() }
-                            .getOrDefault(emptyList())
-                        if (seededWatchlist.isNotEmpty()) {
-                            rawWatchlist = seededWatchlist
-                        }
+                    if (rawWatchlist.isEmpty() && parallelLoad.seededWatchlist.isNotEmpty()) {
+                        rawWatchlist = parallelLoad.seededWatchlist
                     }
                     val candidateBaseState = _uiState.value.copy(
                         feed = rawFeed,
@@ -4318,6 +4358,16 @@ class MoviesHomeViewModel(
             userPreferencesRepository.setMoviesUseSampleFixturesOnly(enabled)
         }
     }
+
+    private data class ParallelHomeLoadResult(
+        val primaryResult: Result<MoviesHomeFeed>,
+        val topRated: List<MovieTitleSummary> = emptyList(),
+        val newest: List<MovieTitleSummary> = emptyList(),
+        val seededFacets: List<com.laterbox.app.data.local.entity.UserTasteFacetEntity> = emptyList(),
+        val seededMoviesHistory: List<WatchHistoryItem> = emptyList(),
+        val seededEpisodesHistory: List<WatchHistoryItem> = emptyList(),
+        val seededWatchlist: List<MovieTitleSummary> = emptyList()
+    )
 
     companion object {
         const val DEFAULT_SESSION_REVALIDATION_TTL_MS: Long = 5L * 60L * 1000L

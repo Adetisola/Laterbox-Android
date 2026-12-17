@@ -1877,7 +1877,7 @@ class MovieBoxProvider(
                             startElapsedMs = startElapsedMs,
                             durationMs = elapsedMs,
                             cacheStatus = com.laterbox.app.diagnostics.NetworkWaterfallLogger.CacheStatus.FAILED,
-                            payloadBytes = body.toByteArray().size,
+                            payloadBytes = body.length,
                             blockingFirstPaint = isBlockingFirstPaintPath(redactedPath)
                         )
 
@@ -1915,7 +1915,7 @@ class MovieBoxProvider(
                         startElapsedMs = startElapsedMs,
                         durationMs = elapsedMs,
                         cacheStatus = cacheSrc,
-                        payloadBytes = body.toByteArray().size,
+                        payloadBytes = body.length,
                         blockingFirstPaint = isBlockingFirstPaintPath(redactedPath)
                     )
                     safeLogInfo("$methodLabel $redactedPath -> HTTP ${response.code} (${elapsedMs}ms)")

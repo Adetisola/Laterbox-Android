@@ -4,11 +4,15 @@ import android.graphics.BitmapFactory
 import com.laterbox.app.movies.domain.model.MovieTitleSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -137,10 +141,42 @@ class HeroImageAspectCache(
             clean
         }.distinct().take(16)
         if (toProbe.isEmpty()) return
-        for (url in toProbe) {
-            scope.launch(Dispatchers.IO) {
-                probeUrl(url)
+        scope.launch(Dispatchers.IO) {
+            val semaphore = Semaphore(4)
+            var changed = false
+            coroutineScope {
+                toProbe.map { url ->
+                    async {
+                        semaphore.acquire()
+                        try {
+                            if (probeUrlSilent(url)) {
+                                changed = true
+                            }
+                        } finally {
+                            semaphore.release()
+                        }
+                    }
+                }.awaitAll()
             }
+            if (changed) {
+                _revision.update { it + 1 }
+            }
+        }
+    }
+
+    private suspend fun probeUrlSilent(url: String): Boolean {
+        val clean = url.trim()
+        if (!isHttpUrl(clean)) return false
+        if (entries.containsKey(clean)) return false
+        if (!inFlight.add(clean)) return false
+        return try {
+            val resolved = when (val probe = dimensionProbe(clean)) {
+                is HeroDimensionProbe.Dimensions -> classify(probe.width, probe.height)
+                HeroDimensionProbe.Failed -> Entry.Broken
+            }
+            entries.put(clean, resolved) != resolved
+        } finally {
+            inFlight.remove(clean)
         }
     }
 
@@ -155,6 +191,7 @@ class HeroImageAspectCache(
 
         private val probeClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .dns(com.laterbox.app.network.ResilientDns.INSTANCE)
                 .connectTimeout(4, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.SECONDS)
                 .callTimeout(6, TimeUnit.SECONDS)
@@ -177,13 +214,15 @@ class HeroImageAspectCache(
 
         suspend fun probeHttpImageDimensions(url: String): HeroDimensionProbe = withContext(Dispatchers.IO) {
             runCatching {
+                // Request only the first 64 KB (image headers) so we never download multi-MB backdrops twice.
                 val request = Request.Builder()
                     .url(url)
                     .header("User-Agent", "Laterbox/1.0")
+                    .header("Range", "bytes=0-65535")
                     .get()
                     .build()
                 probeClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@withContext HeroDimensionProbe.Failed
+                    if (!response.isSuccessful && response.code != 206) return@withContext HeroDimensionProbe.Failed
                     val body = response.body ?: return@withContext HeroDimensionProbe.Failed
                     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     body.byteStream().use { stream ->

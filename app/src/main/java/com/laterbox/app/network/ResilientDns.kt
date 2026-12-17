@@ -39,6 +39,15 @@ class ResilientDns(
         if (cleanHost.isEmpty()) {
             throw UnknownHostException("Empty hostname")
         }
+        val lowerHost = cleanHost.lowercase()
+        // Fast-path: if system DNS previously failed for this host and we hold a valid DoH entry,
+        // return it immediately instead of paying another carrier DNS blackhole timeout.
+        if (!isIpLiteral(cleanHost)) {
+            val cached = cache[lowerHost]
+            if (cached != null && cached.expiresAtMs > nowMs() && cached.addresses.isNotEmpty()) {
+                return cached.addresses
+            }
+        }
         try {
             val systemResult = systemDns.lookup(cleanHost)
             if (systemResult.isNotEmpty()) {
@@ -48,7 +57,6 @@ class ResilientDns(
             if (isIpLiteral(cleanHost)) {
                 throw systemErr
             }
-            val lowerHost = cleanHost.lowercase()
             val now = nowMs()
             val cached = cache[lowerHost]
             if (cached != null && cached.expiresAtMs > now && cached.addresses.isNotEmpty()) {

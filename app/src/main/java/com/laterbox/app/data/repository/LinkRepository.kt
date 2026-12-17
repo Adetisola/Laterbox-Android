@@ -533,6 +533,7 @@ class LinkRepository(
         var allClean = true
         val processedInRun = mutableSetOf<Long>()
 
+        val fetchSemaphore = kotlinx.coroutines.sync.Semaphore(4)
         while (true) {
             val pending = savedLinkDao.getPendingLinks()
                 .filter { it.id !in processedInRun }
@@ -544,7 +545,12 @@ class LinkRepository(
             val results = coroutineScope {
                 pending.map { link ->
                     async {
-                        fetchMetadataNow(link.id, isManualRetry = false)
+                        fetchSemaphore.acquire()
+                        try {
+                            fetchMetadataNow(link.id, isManualRetry = false)
+                        } finally {
+                            fetchSemaphore.release()
+                        }
                     }
                 }.awaitAll()
             }
@@ -558,18 +564,23 @@ class LinkRepository(
     }
 
     /**
-     * Triggered by manual Pull-to-Refresh: retries eligible PENDING, PARTIAL, and FAILED links concurrently.
+     * Triggered by manual Pull-to-Refresh: retries eligible PENDING, PARTIAL, and FAILED links concurrently
+     * with bounded concurrency to prevent socket/memory exhaustion on large queues.
      */
     suspend fun retryPendingAndFailedFetches() {
         val linksToRetry = savedLinkDao.getLinksNeedingEnrichment()
         if (linksToRetry.isEmpty()) return
 
-        appContext?.let { MetadataSyncWorker.enqueue(it) }
-
+        val fetchSemaphore = kotlinx.coroutines.sync.Semaphore(4)
         coroutineScope {
             linksToRetry.map { link ->
                 async {
-                    fetchMetadataNow(link.id, isManualRetry = true)
+                    fetchSemaphore.acquire()
+                    try {
+                        fetchMetadataNow(link.id, isManualRetry = true)
+                    } finally {
+                        fetchSemaphore.release()
+                    }
                 }
             }.awaitAll()
         }
