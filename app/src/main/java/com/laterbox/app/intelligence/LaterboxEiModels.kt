@@ -711,6 +711,8 @@ data class EiV3EventPayload(
     val actualWatchDurationMs: Long? = null,
     val positionMs: Long? = null,
     val durationMs: Long? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
     val createdAtMs: Long,
     val deviceId: String = "",
     val metadata: Map<String, Any?> = emptyMap()
@@ -746,6 +748,8 @@ data class EiV3EventPayload(
         actualWatchDurationMs?.takeIf { it >= 0L }?.let { put("actualWatchDurationMs", it.coerceAtMost(86_400_000L)) }
         positionMs?.takeIf { it >= 0L }?.let { put("positionMs", it.coerceAtMost(86_400_000L)) }
         durationMs?.takeIf { it >= 0L }?.let { put("durationMs", it.coerceAtMost(86_400_000L)) }
+        seasonNumber?.takeIf { it >= 0 }?.let { put("seasonNumber", it.coerceAtMost(200)) }
+        episodeNumber?.takeIf { it >= 0 }?.let { put("episodeNumber", it.coerceAtMost(5000)) }
         put("createdAtMs", createdAtMs.coerceAtLeast(0L))
         put("deviceId", deviceId.take(128))
         put("metadata", JSONObject().apply {
@@ -833,6 +837,8 @@ data class EiV3EventPayload(
                 actualWatchDurationMs = optLongNullable("actualWatchDurationMs"),
                 positionMs = optLongNullable("posMs") ?: optLongNullable("positionMs"),
                 durationMs = optLongNullable("durMs") ?: optLongNullable("durationMs"),
+                seasonNumber = optLongNullable("seasonNumber")?.toInt(),
+                episodeNumber = optLongNullable("episodeNumber")?.toInt(),
                 createdAtMs = entity.createdAtMs,
                 deviceId = deviceId,
                 metadata = metaMap

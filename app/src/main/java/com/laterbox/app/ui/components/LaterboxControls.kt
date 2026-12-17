@@ -622,7 +622,7 @@ fun LaterboxFilterChip(
 
     Box(
         modifier = modifier
-            .heightIn(min = 34.dp)
+            .heightIn(min = 44.dp)
             .clip(LaterboxShapeTokens.Chip)
             .background(bg)
             .border(spacing.hairline, borderColor, LaterboxShapeTokens.Chip)
@@ -689,8 +689,8 @@ fun LaterboxSegmentedControl(
             .clip(LaterboxShapeTokens.SegmentedTrack)
             .background(colors.surfaceSecondary)
             .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.SegmentedTrack)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         options.forEachIndexed { index, label ->
@@ -713,7 +713,7 @@ fun LaterboxSegmentedControl(
             )
             val tabModifier = Modifier
                 .weight(1f)
-                .heightIn(min = 42.dp)
+                .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(bgColor)
                 .let { mod ->

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -312,7 +313,13 @@ fun InboxScreen(
     var topChromeExpandedHeightPx by remember { mutableIntStateOf(0) }
     val chromeDensity = LocalDensity.current
     val topChromeHeightDp = with(chromeDensity) {
-        if (topChromeExpandedHeightPx > 0) topChromeExpandedHeightPx.toDp() else 176.dp
+        if (topChromeExpandedHeightPx > 0) {
+            topChromeExpandedHeightPx.toDp()
+        } else if (isHeaderSearchExpanded) {
+            176.dp
+        } else {
+            112.dp
+        }
     }
     val bottomChromePadding = LaterboxTheme.bottomChromePadding
 
@@ -538,7 +545,7 @@ fun InboxScreen(
                 if (uiState.activeTabScope != InboxTabScope.ARCHIVE && uiState.readInboxCount > 0) {
                     Box(
                         modifier = Modifier
-                            .height(32.dp)
+                            .heightIn(min = 44.dp)
                             .clip(LaterboxShapeTokens.Chip)
                             .background(colors.accentContainer.copy(alpha = 0.7f))
                             .border(spacing.hairline, colors.accentPrimary.copy(alpha = 0.35f), LaterboxShapeTokens.Chip)
@@ -1039,15 +1046,17 @@ private fun ClipboardSuggestionBanner(
             Spacer(modifier = Modifier.width(spacing.sm))
             Box(
                 modifier = Modifier
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(spacing.radiusSmall))
                     .background(colors.accentPrimary)
                     .clickable(role = Role.Button, onClick = onSave)
-                    .padding(horizontal = spacing.md, vertical = spacing.xs)
+                    .padding(horizontal = spacing.md, vertical = spacing.xs),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Save",
                     style = typography.buttonLabel.copy(
-                        color = colors.backgroundPrimary,
+                        color = colors.onAccentPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
@@ -1056,7 +1065,7 @@ private fun ClipboardSuggestionBanner(
             Spacer(modifier = Modifier.width(spacing.xs))
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(48.dp)
                     .clip(LaterboxShapeTokens.IconButton)
                     .clickable(role = Role.Button, onClickLabel = "Dismiss", onClick = onDismiss),
                 contentAlignment = Alignment.Center
@@ -1136,7 +1145,7 @@ private fun InboxResurfacerStrip(
                         Spacer(modifier = Modifier.width(spacing.xxs))
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(48.dp)
                                 .clip(LaterboxShapeTokens.IconButton)
                                 .clickable(role = Role.Button, onClickLabel = "Dismiss suggestion") {
                                     onDismiss(item.link)
@@ -1205,16 +1214,18 @@ private fun InboxCollectionSuggestionBanner(
             Spacer(modifier = Modifier.width(spacing.xs))
             Box(
                 modifier = Modifier
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(spacing.radiusSmall))
                     .background(colors.accentPrimary)
                     .clickable(role = Role.Button, onClick = onAccept)
-                    .padding(horizontal = spacing.sm, vertical = spacing.xs)
-                    .testTag("inbox_collection_accept_${suggestion.link.id}")
+                    .padding(horizontal = spacing.md, vertical = spacing.xs)
+                    .testTag("inbox_collection_accept_${suggestion.link.id}"),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Add",
                     style = typography.buttonLabel.copy(
-                        color = colors.backgroundPrimary,
+                        color = colors.onAccentPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
@@ -1223,7 +1234,7 @@ private fun InboxCollectionSuggestionBanner(
             Spacer(modifier = Modifier.width(spacing.xxs))
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(48.dp)
                     .clip(LaterboxShapeTokens.IconButton)
                     .clickable(role = Role.Button, onClickLabel = "Dismiss collection suggestion", onClick = onDismiss)
                     .testTag("inbox_collection_dismiss_${suggestion.link.id}"),

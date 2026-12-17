@@ -415,7 +415,7 @@ fun MoviesCatalogueScreen(
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp),
+                    .height(48.dp),
                 shape = RoundedCornerShape(14.dp),
                 color = colors.surfacePrimary,
                 border = BorderStroke(1.dp, colors.borderSubtle)
@@ -492,7 +492,7 @@ fun MoviesCatalogueScreen(
                                 runCatching { focusManager.clearFocus(force = true) }
                             },
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(48.dp)
                                 .testTag("catalogue_search_clear")
                         ) {
                             Icon(
@@ -803,6 +803,60 @@ fun MoviesCatalogueScreen(
                                         )
                                     }
                                 }
+                                Text(
+                                    text = "Or explore popular categories",
+                                    style = typography.caption,
+                                    color = colors.textTertiary,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("catalogue_empty_suggestions")
+                                ) {
+                                    QuickFilterStripPill(
+                                        label = "Movies",
+                                        selected = false,
+                                        onClick = {
+                                            if (uiState.query.isNotBlank()) onClearSearch()
+                                            onResetFilters()
+                                            onSelectKind(MediaKind.MOVIE)
+                                        },
+                                        modifier = Modifier.testTag("catalogue_empty_suggest_movies")
+                                    )
+                                    QuickFilterStripPill(
+                                        label = "TV Series",
+                                        selected = false,
+                                        onClick = {
+                                            if (uiState.query.isNotBlank()) onClearSearch()
+                                            onResetFilters()
+                                            onSelectKind(MediaKind.TV_SERIES)
+                                        },
+                                        modifier = Modifier.testTag("catalogue_empty_suggest_series")
+                                    )
+                                    QuickFilterStripPill(
+                                        label = "Anime",
+                                        selected = false,
+                                        onClick = {
+                                            if (uiState.query.isNotBlank()) onClearSearch()
+                                            onResetFilters()
+                                            onSelectGenre("Animation")
+                                        },
+                                        modifier = Modifier.testTag("catalogue_empty_suggest_anime")
+                                    )
+                                    QuickFilterStripPill(
+                                        label = "Top Rated",
+                                        selected = false,
+                                        onClick = {
+                                            if (uiState.query.isNotBlank()) onClearSearch()
+                                            onResetFilters()
+                                            onSelectSort(CatalogueSort.TOP_RATED)
+                                        },
+                                        modifier = Modifier.testTag("catalogue_empty_suggest_top_rated")
+                                    )
+                                }
                             }
                         }
                     }
@@ -1073,12 +1127,12 @@ private fun QuickFilterStripPill(
         else -> colors.textSecondary
     }
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = containerColor,
         border = BorderStroke(if (selected) 1.dp else 0.75.dp, borderColor),
         modifier = modifier
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -1107,12 +1161,12 @@ private fun ActiveDismissibleChip(
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         color = colors.accentContainer,
         border = BorderStroke(1.dp, colors.accentPrimary),
         modifier = modifier
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onDismiss)
     ) {
         Row(
@@ -1183,12 +1237,12 @@ private fun <T> CatalogueFilterSection(
                     else -> colors.textPrimary
                 }
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = bgColor,
                     border = BorderStroke(if (selected) 1.dp else 0.75.dp, borderColor),
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(22.dp))
                         .clickable { onSelect(item) }
                         .testTag(itemTestTag(item))
                 ) {

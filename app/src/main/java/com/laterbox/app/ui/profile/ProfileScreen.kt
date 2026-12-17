@@ -90,6 +90,7 @@ fun ProfileScreen(
     onOpenTermsOfService: () -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     scrollToCollectionsSignal: kotlinx.coroutines.flow.Flow<Unit> = kotlinx.coroutines.flow.emptyFlow(),
+    scrollToTopSignal: kotlinx.coroutines.flow.Flow<Unit> = kotlinx.coroutines.flow.emptyFlow(),
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
@@ -110,6 +111,12 @@ fun ProfileScreen(
     androidx.compose.runtime.LaunchedEffect(scrollToCollectionsSignal, listState) {
         scrollToCollectionsSignal.collect {
             listState.animateScrollToItem(3)
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(scrollToTopSignal, listState) {
+        scrollToTopSignal.collect {
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -194,34 +201,44 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Privacy Policy",
-                            style = typography.metaText.copy(fontWeight = FontWeight.Medium),
-                            color = colors.textSecondary,
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button, onClick = onOpenPrivacyPolicy)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                                .testTag("profile_privacy_policy_link")
-                        )
+                                .padding(horizontal = 10.dp)
+                                .testTag("profile_privacy_policy_link"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Privacy Policy",
+                                style = typography.metaText.copy(fontWeight = FontWeight.Medium),
+                                color = colors.textSecondary
+                            )
+                        }
                         Text(
                             text = "·",
                             style = typography.metaText,
                             color = colors.textTertiary
                         )
-                        Text(
-                            text = "Terms of Service",
-                            style = typography.metaText.copy(fontWeight = FontWeight.Medium),
-                            color = colors.textSecondary,
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button, onClick = onOpenTermsOfService)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                                .testTag("profile_terms_of_service_link")
-                        )
+                                .padding(horizontal = 10.dp)
+                                .testTag("profile_terms_of_service_link"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Terms of Service",
+                                style = typography.metaText.copy(fontWeight = FontWeight.Medium),
+                                color = colors.textSecondary
+                            )
+                        }
                     }
                     Text(
                         text = "© $currentYear Laterbox",
@@ -730,7 +747,7 @@ private fun ProfileHistoryCarouselCard(
         ) {
             if (!entry.artworkUrl.isNullOrBlank()) {
                 val request = remember(entry.artworkUrl) {
-                    com.laterbox.app.movies.ui.LaterboxImageRequests.backdrop(context, entry.artworkUrl)
+                    com.laterbox.app.movies.ui.LaterboxImageRequests.backdropThumb(context, entry.artworkUrl)
                 }
                 coil.compose.AsyncImage(
                     model = request,
@@ -980,20 +997,20 @@ private fun ProfileLibraryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 148.dp)
+            .heightIn(min = 84.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(colors.surfacePrimary)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .width(88.dp)
+                .width(52.dp)
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(colors.surfaceSecondary)
                 .testTag("${testTag}_poster"),
             contentAlignment = Alignment.Center
@@ -1001,7 +1018,7 @@ private fun ProfileLibraryRow(
             var posterLoadFailed by remember(previewUrl) { mutableStateOf(false) }
             if (!previewUrl.isNullOrBlank() && !posterLoadFailed) {
                 val request = remember(previewUrl) {
-                    com.laterbox.app.movies.ui.LaterboxImageRequests.poster(context, previewUrl)
+                    com.laterbox.app.movies.ui.LaterboxImageRequests.posterMicro(context, previewUrl)
                 }
                 AsyncImage(
                     model = request,

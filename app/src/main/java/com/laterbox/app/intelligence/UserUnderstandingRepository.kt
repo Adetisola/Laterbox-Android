@@ -559,6 +559,40 @@ class UserUnderstandingRepository(
         }
     }
 
+    fun observeEpisodeReaction(episodeMediaKey: String, episodeCompositeId: String): Flow<TitleFeedbackEntity?> =
+        intelligenceDao.observeTitleFeedbackByMediaKey(episodeMediaKey, episodeCompositeId)
+
+    suspend fun setEpisodeReaction(
+        item: MovieTitleSummary,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        reaction: TitleReaction?,
+        timestampMs: Long = nowMs()
+    ) = withContext(Dispatchers.IO) {
+        val episodeMediaKey = "${item.stableMediaKey}:s${seasonNumber}:e${episodeNumber}"
+        val episodeCompositeId = "${item.compositeId}:s${seasonNumber}:e${episodeNumber}"
+        writeMutex.withLock {
+            if (reaction == null) {
+                intelligenceDao.deleteTitleFeedbackByMediaKey(episodeMediaKey, episodeCompositeId)
+            } else {
+                intelligenceDao.upsertTitleFeedback(
+                    TitleFeedbackEntity(
+                        mediaKey = episodeMediaKey,
+                        compositeId = episodeCompositeId,
+                        providerId = item.providerId,
+                        titleId = item.id,
+                        canonicalId = null,
+                        kind = item.kind.wireValue,
+                        title = "${item.title.take(86)} S${seasonNumber}·E${episodeNumber}",
+                        reaction = reaction.name,
+                        genresCsv = item.genres.joinToString(","),
+                        updatedAtMs = timestampMs
+                    )
+                )
+            }
+        }
+    }
+
     suspend fun getTitleReaction(mediaKey: String, compositeId: String): TitleReaction? =
         withContext(Dispatchers.IO) {
             val entity = intelligenceDao.getTitleFeedback(mediaKey, compositeId) ?: return@withContext null

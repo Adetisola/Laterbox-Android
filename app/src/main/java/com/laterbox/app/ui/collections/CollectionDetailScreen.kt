@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -247,16 +248,22 @@ fun CollectionDetailScreen(
                                             width = spacing.hairline,
                                             color = if (selected) colors.accentPrimary else colors.borderSubtle
                                         ),
-                                        modifier = Modifier.testTag("collection_detail_filter_${filter.name.lowercase()}")
+                                        modifier = Modifier
+                                            .heightIn(min = 44.dp)
+                                            .testTag("collection_detail_filter_${filter.name.lowercase()}")
                                     ) {
-                                        Text(
-                                            text = filter.label,
-                                            style = typography.uiLabel.copy(
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                            ),
-                                            color = if (selected) androidx.compose.ui.graphics.Color.White else colors.textPrimary,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = filter.label,
+                                                style = typography.uiLabel.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                ),
+                                                color = if (selected) colors.onAccentPrimary else colors.textPrimary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -302,7 +309,9 @@ fun CollectionDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onOpenMovieDetail(summary.providerId, summary.id) }
+                                        .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                            onOpenMovieDetail(summary.providerId, summary.id)
+                                        }
                                         .testTag("collection_media_item_${summary.id}")
                                 ) {
                                     Row(

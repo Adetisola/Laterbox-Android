@@ -133,8 +133,16 @@ fun LibraryAssetCard(
                 }
 
                 if (imageModel != null) {
+                    val thumbReq = remember(imageModel) {
+                        com.laterbox.app.movies.ui.LaterboxImageRequests.localThumbnail(
+                            context = context,
+                            data = imageModel,
+                            widthPx = com.laterbox.app.movies.ui.LaterboxImageRequests.POSTER_CARD_W,
+                            heightPx = com.laterbox.app.movies.ui.LaterboxImageRequests.POSTER_CARD_H
+                        )
+                    }
                     AsyncImage(
-                        model = imageModel,
+                        model = thumbReq,
                         contentDescription = asset.title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -445,8 +453,16 @@ fun DownloadedSeriesGroupCard(
                     else -> null
                 }
                 if (imageModel != null) {
+                    val seriesThumbReq = remember(imageModel) {
+                        com.laterbox.app.movies.ui.LaterboxImageRequests.localThumbnail(
+                            context = context,
+                            data = imageModel,
+                            widthPx = com.laterbox.app.movies.ui.LaterboxImageRequests.POSTER_CARD_W,
+                            heightPx = com.laterbox.app.movies.ui.LaterboxImageRequests.POSTER_CARD_H
+                        )
+                    }
                     AsyncImage(
-                        model = imageModel,
+                        model = seriesThumbReq,
                         contentDescription = group.seriesTitle,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -663,8 +679,12 @@ fun ReadyToDownloadCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (!item.thumbnailUrl.isNullOrBlank()) {
+                    val readyThumbCtx = LocalContext.current
+                    val readyThumbReq = remember(item.thumbnailUrl) {
+                        com.laterbox.app.movies.ui.LaterboxImageRequests.backdropThumb(readyThumbCtx, item.thumbnailUrl)
+                    }
                     AsyncImage(
-                        model = item.thumbnailUrl,
+                        model = readyThumbReq,
                         contentDescription = item.title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop

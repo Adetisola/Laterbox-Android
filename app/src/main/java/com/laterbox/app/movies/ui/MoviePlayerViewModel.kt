@@ -110,7 +110,8 @@ data class MoviePlayerUiState(
     val isRetryingSubtitles: Boolean = false,
     val nextEpisodeLocalAssetId: String? = null,
     val isTransitioningNextEpisode: Boolean = false,
-    val transitioningEpisodeLabel: String? = null
+    val transitioningEpisodeLabel: String? = null,
+    val playbackReaction: com.laterbox.app.data.local.entity.TitleReaction? = null
 ) {
     val episodeKey: String
         get() = "${activeTitleId}:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
@@ -220,6 +221,61 @@ class MoviePlayerViewModel(
         }
     }
 
+    private var reactionObserveJob: kotlinx.coroutines.Job? = null
+
+    private fun observePlaybackReactionFor(
+        providerId: String,
+        titleId: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?
+    ) {
+        reactionObserveJob?.cancel()
+        _uiState.update { it.copy(playbackReaction = null) }
+        if (titleId.isBlank()) return
+        reactionObserveJob = viewModelScope.launch {
+            moviesRepository.observePlaybackReaction(
+                providerId = providerId,
+                titleId = titleId,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber
+            ).collect { reaction ->
+                _uiState.update { it.copy(playbackReaction = reaction) }
+            }
+        }
+    }
+
+    fun togglePlaybackReaction(
+        target: com.laterbox.app.data.local.entity.TitleReaction,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        val state = _uiState.value
+        val summary = state.summary ?: return
+        if (state.isGenericLocalVideo) return
+        val nextReaction = if (state.playbackReaction == target) null else target
+        val epTag = if (state.seasonNumber != null && state.episodeNumber != null) {
+            " S${state.seasonNumber}·E${state.episodeNumber}"
+        } else {
+            ""
+        }
+        val notice = when (nextReaction) {
+            com.laterbox.app.data.local.entity.TitleReaction.LIKE -> "Liked$epTag"
+            com.laterbox.app.data.local.entity.TitleReaction.DISLIKE -> "Disliked$epTag"
+            null -> "Feedback cleared"
+        }
+        _uiState.update { it.copy(playbackReaction = nextReaction, playbackNoticeMessage = notice) }
+        viewModelScope.launch {
+            moviesRepository.setPlaybackReaction(
+                item = summary,
+                reaction = nextReaction,
+                seasonNumber = state.seasonNumber,
+                episodeNumber = state.episodeNumber,
+                positionMs = positionMs.coerceAtLeast(0L),
+                durationMs = durationMs.coerceAtLeast(0L)
+            )
+        }
+    }
+
     fun setAmbientModeEnabled(enabled: Boolean) {
         _uiState.update {
             it.copy(playbackPreferences = it.playbackPreferences.copy(ambientModeEnabled = enabled))
@@ -239,6 +295,7 @@ class MoviePlayerViewModel(
         forceReload: Boolean = false,
         preResolvedAvailable: PlaybackResolution.Available? = null
     ) {
+        observePlaybackReactionFor(providerId, titleId, seasonNumber, episodeNumber)
         val key = "$providerId:$titleId:${seasonNumber ?: 0}:${episodeNumber ?: 0}"
         val activeStreamTarget = com.laterbox.app.movies.playback.LaterboxPlaybackBridge.activeTarget
             as? com.laterbox.app.movies.playback.PlaybackSessionTarget.MovieStream
@@ -823,6 +880,12 @@ class MoviePlayerViewModel(
         val seasonNumber = movieRefParts?.seasonNumber ?: parsedEpisode?.seasonNumber
         val episodeNumber = movieRefParts?.episodeNumber ?: parsedEpisode?.episodeNumber
         val isGenericLocal = movieRefParts == null
+        if (!isGenericLocal && providerId.isNotBlank() && titleId.isNotBlank()) {
+            observePlaybackReactionFor(providerId, titleId, seasonNumber, episodeNumber)
+        } else {
+            reactionObserveJob?.cancel()
+            _uiState.update { it.copy(playbackReaction = null) }
+        }
         activeProviderId = providerId
 
         val qualityText = parsedEpisode?.qualityLabel?.takeIf { it.isNotBlank() }

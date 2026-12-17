@@ -189,6 +189,8 @@ fun MoviePlayerScreen(
     onNextEpisode: () -> Unit = {},
     onSubtitleStyleChange: (SubtitleStyleConfig) -> Unit = {},
     onToggleAmbientMode: (Boolean) -> Unit = {},
+    onTogglePlaybackReaction: ((com.laterbox.app.data.local.entity.TitleReaction, Long, Long) -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
     onOpenRelatedTitle: (providerId: String, titleId: String) -> Unit = { _, _ -> },
     onSaveProgressForEpisode: ((positionMs: Long, durationMs: Long, expectedEpisodeKey: String) -> Unit)? = null,
     onSaveProgressWithState: ((positionMs: Long, durationMs: Long, expectedEpisodeKey: String, isPlaybackEnded: Boolean, isGenuineTick: Boolean) -> Unit)? = null,
@@ -352,6 +354,10 @@ fun MoviePlayerScreen(
                     onDismissDownloadStatus = onDismissDownloadStatus,
                     onSubtitleStyleChange = onSubtitleStyleChange,
                     onToggleAmbientMode = onToggleAmbientMode,
+                    playbackReaction = uiState.playbackReaction,
+                    showQuickEngagementActions = !uiState.isGenericLocalVideo && uiState.summary != null,
+                    onTogglePlaybackReaction = onTogglePlaybackReaction,
+                    onShareClick = onShareClick,
                     onOpenRelatedTitle = onOpenRelatedTitle,
                     introSkipEnabled = introSkipEnabled,
                     introDbEnabled = introDbEnabled,
@@ -720,6 +726,10 @@ private fun ActiveVideoPlayerContent(
     onDismissDownloadStatus: () -> Unit,
     onSubtitleStyleChange: (SubtitleStyleConfig) -> Unit,
     onToggleAmbientMode: (Boolean) -> Unit = {},
+    playbackReaction: com.laterbox.app.data.local.entity.TitleReaction? = null,
+    showQuickEngagementActions: Boolean = false,
+    onTogglePlaybackReaction: ((com.laterbox.app.data.local.entity.TitleReaction, Long, Long) -> Unit)? = null,
+    onShareClick: (() -> Unit)? = null,
     onOpenRelatedTitle: (String, String) -> Unit,
     introSkipEnabled: Boolean = true,
     introDbEnabled: Boolean = true,
@@ -1336,7 +1346,9 @@ private fun ActiveVideoPlayerContent(
         showMoreMenu,
         isSeeking,
         isHorizontalScrubbing,
-        playerErrorText
+        playerErrorText,
+        ambientModeEnabled,
+        playbackReaction
     ) {
         if (showControls && isPlaying && !isBuffering && !isLocked && playerErrorText == null &&
             activeMoreSubmenu == null && !showSubtitleStyleDialog &&
@@ -2205,48 +2217,103 @@ private fun ActiveVideoPlayerContent(
                         ) {
                             Row(
                                 modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Ambient Mode Toggle moved to left of bottom bar
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (ambientModeEnabled) colors.accentPrimary else Color.White.copy(alpha = 0.16f),
+                                // Transparent HUD Quick-Action Cluster: Ambient, Thumbs Up, Thumbs Down, Share
+                                Box(
                                     modifier = Modifier
-                                        .let { base -> if (effectiveIsLandscape) base.heightIn(min = 40.dp) else base.size(40.dp) }
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                                             val next = !ambientModeEnabled
                                             ambientModeEnabled = next
                                             onToggleAmbientMode(next)
                                         }
-                                        .testTag("player_ambient_toggle_button")
+                                        .testTag("player_ambient_toggle_button"),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    if (effectiveIsLandscape) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    Icon(
+                                        painter = painterResource(LaterboxIcons.Sun),
+                                        contentDescription = if (ambientModeEnabled) "Disable Ambient Mode" else "Enable Ambient Mode",
+                                        tint = if (ambientModeEnabled) colors.accentPrimary else Color.White.copy(alpha = 0.92f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                if (showQuickEngagementActions) {
+                                    val isLiked = playbackReaction == com.laterbox.app.data.local.entity.TitleReaction.LIKE
+                                    val isDisliked = playbackReaction == com.laterbox.app.data.local.entity.TitleReaction.DISLIKE
+
+                                    if (onTogglePlaybackReaction != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                                    onTogglePlaybackReaction(
+                                                        com.laterbox.app.data.local.entity.TitleReaction.LIKE,
+                                                        exoPlayer.currentPosition.coerceAtLeast(0L),
+                                                        exoPlayer.duration.coerceAtLeast(0L)
+                                                    )
+                                                }
+                                                .testTag("player_like_button"),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                painter = painterResource(LaterboxIcons.Sun),
-                                                contentDescription = if (ambientModeEnabled) "Disable Ambient Mode" else "Enable Ambient Mode",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Text(
-                                                text = "Ambient",
-                                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                                color = Color.White
+                                                painter = painterResource(
+                                                    if (isLiked) LaterboxIcons.ThumbsUpFilled else LaterboxIcons.ThumbsUp
+                                                ),
+                                                contentDescription = if (isLiked) "Remove like" else "Like",
+                                                tint = if (isLiked) colors.accentPrimary else Color.White.copy(alpha = 0.92f),
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                    } else {
-                                        Box(contentAlignment = Alignment.Center) {
+
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                                    onTogglePlaybackReaction(
+                                                        com.laterbox.app.data.local.entity.TitleReaction.DISLIKE,
+                                                        exoPlayer.currentPosition.coerceAtLeast(0L),
+                                                        exoPlayer.duration.coerceAtLeast(0L)
+                                                    )
+                                                }
+                                                .testTag("player_dislike_button"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
-                                                painter = painterResource(LaterboxIcons.Sun),
-                                                contentDescription = if (ambientModeEnabled) "Disable Ambient Mode" else "Enable Ambient Mode",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(17.dp)
+                                                painter = painterResource(
+                                                    if (isDisliked) LaterboxIcons.ThumbsDownFilled else LaterboxIcons.ThumbsDown
+                                                ),
+                                                contentDescription = if (isDisliked) "Remove dislike" else "Dislike",
+                                                tint = if (isDisliked) colors.accentPrimary else Color.White.copy(alpha = 0.92f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+
+                                    if (onShareClick != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                                                    if (exoPlayer.isPlaying) {
+                                                        exoPlayer.pause()
+                                                    }
+                                                    onShareClick()
+                                                }
+                                                .testTag("player_share_button"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(LaterboxIcons.Share),
+                                                contentDescription = "Share title",
+                                                tint = Color.White.copy(alpha = 0.92f),
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
@@ -2282,7 +2349,7 @@ private fun ActiveVideoPlayerContent(
                                         shape = RoundedCornerShape(10.dp),
                                         color = colors.accentPrimary,
                                         modifier = Modifier
-                                            .height(40.dp)
+                                            .heightIn(min = 48.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .clickable(enabled = !isTransitioningNextEpisode) {
                                                 latestSaveEpisodeProgress(
@@ -2344,7 +2411,7 @@ private fun ActiveVideoPlayerContent(
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (forcedLandscape != null) colors.accentPrimary else Color.White.copy(alpha = 0.16f),
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(48.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             forcedLandscape = !effectiveIsLandscape

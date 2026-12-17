@@ -3957,6 +3957,68 @@ class MoviesRepositoryImpl(
         Unit
     }
 
+    override fun observePlaybackReaction(
+        providerId: String,
+        titleId: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?
+    ): Flow<com.laterbox.app.data.local.entity.TitleReaction?> = kotlinx.coroutines.flow.flow {
+        val repo = userUnderstandingRepository
+        if (repo == null) {
+            emit(null)
+            return@flow
+        }
+        val compositeId = "$providerId:$titleId"
+        val resolvedCid = mediaResolver.resolveCanonicalIdForProvider(providerId, titleId)
+        val baseMediaKey = resolvedCid ?: compositeId
+        if (seasonNumber != null && episodeNumber != null) {
+            val epKey = "${baseMediaKey}:s${seasonNumber}:e${episodeNumber}"
+            val epCompositeId = "${compositeId}:s${seasonNumber}:e${episodeNumber}"
+            emitAll(
+                repo.observeEpisodeReaction(epKey, epCompositeId).map { entity ->
+                    entity?.reaction?.let { raw ->
+                        runCatching { com.laterbox.app.data.local.entity.TitleReaction.valueOf(raw) }.getOrNull()
+                    }
+                }
+            )
+        } else {
+            emitAll(
+                repo.observeTitleReaction(mediaKey = baseMediaKey, compositeId = compositeId).map { entity ->
+                    entity?.reaction?.let { raw ->
+                        runCatching { com.laterbox.app.data.local.entity.TitleReaction.valueOf(raw) }.getOrNull()
+                    }
+                }
+            )
+        }
+    }.flowOn(ioDispatcher)
+
+    override suspend fun setPlaybackReaction(
+        item: MovieTitleSummary,
+        reaction: com.laterbox.app.data.local.entity.TitleReaction?,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        positionMs: Long?,
+        durationMs: Long?
+    ) = withContext(ioDispatcher) {
+        val resolved = if (item.canonicalId != null) item else mediaResolver.resolveOrRegister(item)
+        cacheSummaries(listOf(resolved))
+        if (intelligenceSignalLogger != null) {
+            intelligenceSignalLogger.logPlaybackFeedback(
+                item = resolved,
+                reaction = reaction,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                positionMs = positionMs,
+                durationMs = durationMs
+            )
+        } else if (seasonNumber != null && episodeNumber != null) {
+            userUnderstandingRepository?.setEpisodeReaction(resolved, seasonNumber, episodeNumber, reaction, nowMs())
+        } else {
+            userUnderstandingRepository?.setTitleReaction(resolved, reaction, nowMs())
+        }
+        Unit
+    }
+
     override suspend fun logPlaybackStarted(item: MovieTitleSummary) =
         logPlaybackStarted(item, audioTrackLanguage = null, subtitleLanguage = null, isDub = null, seasonNumber = null, episodeNumber = null)
 

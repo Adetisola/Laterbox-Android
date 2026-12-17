@@ -155,70 +155,78 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(spacing.sm))
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.base),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                SettingsCategoryRow(
-                    iconRes = LaterboxIcons.Sparkles,
-                    title = "Your Week in Laterbox",
-                    onClick = onNavigateToWeeklyRecap,
-                    modifier = Modifier.testTag("settings_category_weekly_recap")
-                )
-
-                SettingsCategoryRow(
-                    iconRes = LaterboxIcons.User,
-                    title = "Appearance",
-                    onClick = onNavigateToAppearanceProfile
-                )
-
-                SettingsCategoryRow(
-                    iconRes = LaterboxIcons.Sparkles,
-                    title = "Reminders & AI",
-                    onClick = onNavigateToRemindersAi
-                )
-
-                SettingsCategoryRow(
-                    iconRes = LaterboxIcons.Copy,
-                    title = "Capture & Shortcuts",
-                    onClick = onNavigateToCaptureShortcuts
-                )
-
-                SettingsCategoryRow(
-                    iconRes = LaterboxIcons.ViewList,
-                    title = "Reading & Behaviour",
-                    onClick = onNavigateToReadingBehavior
-                )
-
-                SettingsCategoryRow(
-                    iconRes = LaterboxIcons.Download,
-                    title = "Media & Downloads",
-                    onClick = onNavigateToMediaDownloads
-                )
-
-                SettingsCategoryRow(
-                    iconRes = LaterboxIcons.Movies,
-                    title = "Movies & TV",
-                    onClick = onNavigateToMoviesTv,
-                    modifier = Modifier.testTag("settings_category_movies_tv")
-                )
-
-                SettingsCategoryRow(
-                    iconRes = LaterboxIcons.Folder,
-                    title = "Data & Storage",
-                    onClick = onNavigateToDataStorage,
-                    modifier = Modifier.testTag("settings_category_data_storage")
-                )
-
-                if (onOpenStarterGuide != null) {
+            SettingsSectionHeader(title = "Experience")
+            SettingsCard {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SettingsCategoryRow(
-                        iconRes = LaterboxIcons.Bookmark,
-                        title = "Starter Guide",
-                        onClick = onOpenStarterGuide,
-                        modifier = Modifier.testTag("settings_category_starter_guide")
+                        iconRes = LaterboxIcons.Sun,
+                        title = "Appearance",
+                        onClick = onNavigateToAppearanceProfile
                     )
+                    SettingsDivider()
+                    SettingsCategoryRow(
+                        iconRes = LaterboxIcons.ViewList,
+                        title = "Reading & Behaviour",
+                        onClick = onNavigateToReadingBehavior
+                    )
+                    SettingsDivider()
+                    SettingsCategoryRow(
+                        iconRes = LaterboxIcons.Movies,
+                        title = "Movies & TV",
+                        onClick = onNavigateToMoviesTv,
+                        modifier = Modifier.testTag("settings_category_movies_tv")
+                    )
+                    SettingsDivider()
+                    SettingsCategoryRow(
+                        iconRes = LaterboxIcons.Download,
+                        title = "Media & Downloads",
+                        onClick = onNavigateToMediaDownloads
+                    )
+                }
+            }
+
+            SettingsSectionHeader(title = "Intelligence & Capture")
+            SettingsCard {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SettingsCategoryRow(
+                        iconRes = LaterboxIcons.Clock,
+                        title = "Your Week in Laterbox",
+                        onClick = onNavigateToWeeklyRecap,
+                        modifier = Modifier.testTag("settings_category_weekly_recap")
+                    )
+                    SettingsDivider()
+                    SettingsCategoryRow(
+                        iconRes = LaterboxIcons.Sparkles,
+                        title = "Reminders & AI",
+                        onClick = onNavigateToRemindersAi
+                    )
+                    SettingsDivider()
+                    SettingsCategoryRow(
+                        iconRes = LaterboxIcons.Copy,
+                        title = "Capture & Shortcuts",
+                        onClick = onNavigateToCaptureShortcuts
+                    )
+                }
+            }
+
+            SettingsSectionHeader(title = "Data & Help")
+            SettingsCard {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SettingsCategoryRow(
+                        iconRes = LaterboxIcons.Folder,
+                        title = "Data & Storage",
+                        onClick = onNavigateToDataStorage,
+                        modifier = Modifier.testTag("settings_category_data_storage")
+                    )
+                    if (onOpenStarterGuide != null) {
+                        SettingsDivider()
+                        SettingsCategoryRow(
+                            iconRes = LaterboxIcons.Bookmark,
+                            title = "Starter Guide",
+                            onClick = onOpenStarterGuide,
+                            modifier = Modifier.testTag("settings_category_starter_guide")
+                        )
+                    }
                 }
             }
 

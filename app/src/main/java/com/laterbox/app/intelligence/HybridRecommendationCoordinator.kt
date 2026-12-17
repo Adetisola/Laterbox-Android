@@ -493,10 +493,19 @@ class HybridRecommendationCoordinator(
                 (!s.canonicalId.isNullOrBlank() && s.canonicalId in keys)
 
         val usedAcrossRails = mutableSetOf<String>()
+        val usedTitlesAcrossRails = mutableSetOf<String>()
+        fun normTitle(title: String): String = title.trim().lowercase().replace(Regex("\\s+"), " ")
+        fun isAlreadyUsed(s: MovieTitleSummary): Boolean {
+            if (summaryMatches(s, usedAcrossRails)) return true
+            val nt = normTitle(s.title)
+            return nt.isNotEmpty() && nt in usedTitlesAcrossRails
+        }
         fun markUsed(s: MovieTitleSummary) {
             usedAcrossRails.add(s.stableMediaKey)
             usedAcrossRails.add(s.compositeId)
             s.canonicalId?.takeIf { it.isNotBlank() }?.let { usedAcrossRails.add(it) }
+            val nt = normTitle(s.title)
+            if (nt.isNotEmpty()) usedTitlesAcrossRails.add(nt)
         }
 
         fun backfillSummaries(
@@ -505,12 +514,12 @@ class HybridRecommendationCoordinator(
             maxCap: Int = 10,
             allowWatched: Boolean = false
         ): List<MovieTitleSummary> {
-            val out = existing.distinctBy { it.compositeId }.take(maxCap).toMutableList()
+            val out = existing.distinctBy { it.compositeId }.filterNot(::isAlreadyUsed).take(maxCap).toMutableList()
             out.forEach(::markUsed)
             if (out.size >= minTarget) return out
             for (cand in candidatePool) {
                 if (out.size >= minTarget) break
-                if (summaryMatches(cand, allExcluded) || summaryMatches(cand, usedAcrossRails)) continue
+                if (summaryMatches(cand, allExcluded) || isAlreadyUsed(cand)) continue
                 if (!allowWatched && summaryMatches(cand, watchedKeys)) continue
                 out.add(cand)
                 markUsed(cand)
@@ -541,23 +550,22 @@ class HybridRecommendationCoordinator(
             }
         }
 
-        val paddedBywGroups = bywGroups.map { grp ->
-            val deduped = grp.items.filterNot { summaryMatches(it, usedAcrossRails) }
-                .ifEmpty { grp.items }
+        val paddedBywGroups = bywGroups.mapNotNull { grp ->
+            val deduped = grp.items.filterNot(::isAlreadyUsed)
             val backfilled = backfillSummaries(deduped, minTarget = 8, maxCap = 10, allowWatched = false)
-            grp.copy(items = backfilled)
+            if (backfilled.isEmpty()) null else grp.copy(items = backfilled)
         }
 
         val paddedDiscoveries = if (discoveries.isEmpty()) emptyList() else {
             backfillSummaries(
-                discoveries.filterNot { summaryMatches(it, usedAcrossRails) }.ifEmpty { discoveries },
+                discoveries.filterNot(::isAlreadyUsed),
                 minTarget = 8,
                 maxCap = 10
             )
         }
         val paddedTrending = if (trending.isEmpty()) emptyList() else {
             backfillSummaries(
-                trending.filterNot { summaryMatches(it, usedAcrossRails) }.ifEmpty { trending },
+                trending.filterNot(::isAlreadyUsed),
                 minTarget = 8,
                 maxCap = 10
             )
@@ -566,9 +574,10 @@ class HybridRecommendationCoordinator(
         val heroPicks = comp.eiHeroPicks
             .mapNotNull { dtoItem ->
                 val summary = resolveItem(dtoItem) ?: return@mapNotNull null
-                if (summaryMatches(summary, watchedKeys) || summaryMatches(summary, usedAcrossRails)) {
+                if (summaryMatches(summary, watchedKeys) || isAlreadyUsed(summary)) {
                     return@mapNotNull null
                 }
+                markUsed(summary)
                 PersonalizedTitleRecommendation(
                     item = summary,
                     score = dtoItem.confidence * 100.0,
@@ -579,7 +588,8 @@ class HybridRecommendationCoordinator(
             .take(2)
 
         val surprise = comp.surpriseMe?.let { s ->
-            resolveItem(s)?.let { summary ->
+            resolveItem(s)?.takeUnless(::isAlreadyUsed)?.let { summary ->
+                markUsed(summary)
                 SurprisePickResult(
                     pick = summary,
                     rationale = s.reason.ifBlank { "Picked fresh for you" },
@@ -588,8 +598,19 @@ class HybridRecommendationCoordinator(
             }
         }
 
+        val dedupedRecentAdded = recentAdded
+            .distinctBy { it.compositeId }
+            .filterNot(::isAlreadyUsed)
+            .take(10)
+            .also { it.forEach(::markUsed) }
+        val dedupedNewEpisodes = newEpisodes
+            .distinctBy { it.compositeId }
+            .filterNot(::isAlreadyUsed)
+            .take(10)
+            .also { it.forEach(::markUsed) }
+
         if (basePicked.isEmpty() && paddedBywGroups.isEmpty() && paddedDiscoveries.isEmpty() &&
-            paddedTrending.isEmpty() && newEpisodes.isEmpty() && recentAdded.isEmpty() && surprise == null
+            paddedTrending.isEmpty() && dedupedNewEpisodes.isEmpty() && dedupedRecentAdded.isEmpty() && surprise == null
         ) {
             return null
         }
@@ -598,10 +619,10 @@ class HybridRecommendationCoordinator(
             pickedForYou = basePicked,
             becauseYouWatchedGroups = paddedBywGroups,
             surprisePick = surprise,
-            recentlyAdded = recentAdded.distinctBy { it.compositeId }.take(10),
+            recentlyAdded = dedupedRecentAdded,
             recommendedDiscoveries = paddedDiscoveries,
             popularInInterests = paddedTrending,
-            newEpisodes = newEpisodes.distinctBy { it.compositeId }.take(10),
+            newEpisodes = dedupedNewEpisodes,
             eiHeroPicks = heroPicks,
             v3Composition = comp,
             refreshStatus = comp.refreshStatus,

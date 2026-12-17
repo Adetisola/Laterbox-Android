@@ -80,7 +80,7 @@ fun ArticleReaderContent(
     val typography = LaterboxTheme.typography
     val spacing = LaterboxTheme.spacing
     val context = LocalContext.current
-    val effectiveScale = fontScale.coerceIn(0.8f, 1.3f)
+    val effectiveScale = fontScale.coerceIn(0.8f, 1.5f)
 
     Column(
         modifier = modifier
@@ -140,15 +140,20 @@ fun ArticleReaderContent(
                         color = colors.surfaceSecondary,
                         border = BorderStroke(spacing.hairline, colors.borderSubtle),
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(LaterboxShapeTokens.Button)
                             .clickable(role = Role.Button, onClick = onOpenOriginal)
                     ) {
-                        Text(
-                            text = "Web ↗",
-                            style = typography.uiMedium.copy(fontSize = 12.sp),
-                            color = colors.accentPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Web ↗",
+                                style = typography.uiMedium.copy(fontSize = 12.sp),
+                                color = colors.accentPrimary
+                            )
+                        }
                     }
 
                     LaterboxIconButton(

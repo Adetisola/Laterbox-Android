@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -160,9 +162,12 @@ fun NotificationHistoryScreen(
             }
 
             else -> {
+                val navBarBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+                    .asPaddingValues()
+                    .calculateBottomPadding()
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = spacing.xl)
+                    contentPadding = PaddingValues(bottom = spacing.xl + LaterboxTheme.bottomChromePadding + navBarBottom)
                 ) {
                     uiState.groupedItems.forEach { group ->
                         item(key = "header_${group.title}") {
@@ -226,12 +231,12 @@ private fun NotificationHistoryCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(com.laterbox.app.ui.components.LaterboxShapeTokens.Card)
             .background(cardBg)
             .border(
                 width = if (item.isRead) spacing.hairline else 1.dp,
                 color = borderCol,
-                shape = RoundedCornerShape(8.dp)
+                shape = com.laterbox.app.ui.components.LaterboxShapeTokens.Card
             )
             .clickable(onClick = onClick)
             .padding(spacing.base)
@@ -291,8 +296,7 @@ private fun NotificationHistoryCard(
                 LaterboxIconButton(
                     iconRes = if (item.isRead) LaterboxIcons.Check else LaterboxIcons.Sparkles,
                     contentDescription = if (item.isRead) "Mark unread" else "Mark read",
-                    onClick = onToggleRead,
-                    modifier = Modifier.size(24.dp)
+                    onClick = onToggleRead
                 )
             }
 

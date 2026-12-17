@@ -45,6 +45,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,7 +105,7 @@ fun DownloadsScreen(
     searchInHeader: Boolean = false
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     var activeViewerAsset by remember { mutableStateOf<MediaAsset?>(null) }
 
@@ -656,9 +657,6 @@ internal fun DownloadsScreenContent(
                 if (!hasFixedTopPanel) {
                     Spacer(modifier = Modifier.height(effectiveTopChromePadding))
                 }
-                Box(modifier = Modifier.padding(horizontal = spacing.base)) {
-                    summaryActionsRow()
-                }
                 EmptyStateView(
                     title = "No downloads yet",
                     subtitle = "Saved movies, series episodes, and downloads will appear here with offline access and live progress.",
@@ -813,14 +811,38 @@ internal fun DownloadsScreenContent(
                     ).distinctBy { it.entryKey }
                     if (effectiveEntries.isEmpty()) {
                         item(key = "empty_filter_state", contentType = "empty_state") {
-                            EmptyStateView(
-                                title = "No ${uiState.selectedCategory.label.lowercase()} downloads",
-                                subtitle = if (uiState.searchQuery.isNotBlank()) {
-                                    "Try clearing your search or switching the category filter."
-                                } else {
-                                    "Completed ${uiState.selectedCategory.label.lowercase()} downloads will appear here."
+                            val hasActiveFilterOrSearch = uiState.selectedCategory != DownloadsFilterCategory.ALL ||
+                                uiState.searchQuery.isNotBlank()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = spacing.md),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(spacing.sm)
+                            ) {
+                                EmptyStateView(
+                                    title = "No ${uiState.selectedCategory.label.lowercase()} downloads",
+                                    subtitle = if (uiState.searchQuery.isNotBlank()) {
+                                        "Try clearing your search or switching the category filter."
+                                    } else {
+                                        "Completed ${uiState.selectedCategory.label.lowercase()} downloads will appear here."
+                                    }
+                                )
+                                if (hasActiveFilterOrSearch) {
+                                    com.laterbox.app.ui.components.LaterboxSecondaryButton(
+                                        text = "Reset filters",
+                                        onClick = {
+                                            if (uiState.searchQuery.isNotBlank()) {
+                                                onSearchQueryChange("")
+                                            }
+                                            if (uiState.selectedCategory != DownloadsFilterCategory.ALL) {
+                                                onCategorySelected(DownloadsFilterCategory.ALL)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("downloads_empty_reset_filters")
+                                    )
                                 }
-                            )
+                            }
                         }
                     } else {
                         items(

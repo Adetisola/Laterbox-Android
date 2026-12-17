@@ -181,6 +181,19 @@ class PlayerActivity : ComponentActivity() {
                                 onNextEpisode = { moviePlayerViewModel.playNextEpisode() },
                                 onSubtitleStyleChange = moviePlayerViewModel::updateSubtitleStyle,
                                 onToggleAmbientMode = moviePlayerViewModel::setAmbientModeEnabled,
+                                onTogglePlaybackReaction = moviePlayerViewModel::togglePlaybackReaction,
+                                onShareClick = {
+                                    val summary = playerState.summary
+                                    if (summary != null && !playerState.isGenericLocalVideo) {
+                                        com.laterbox.app.media.share.LaterboxShareHelper.shareMovieDetails(
+                                            context = this@PlayerActivity,
+                                            providerId = summary.providerId,
+                                            titleId = summary.id,
+                                            title = summary.title,
+                                            kind = summary.kind
+                                        )
+                                    }
+                                },
                                 onOpenRelatedTitle = { relProvider, relId ->
                                     LaterboxPlaybackBridge.activePlayer?.let { player ->
                                         moviePlayerViewModel.reportPlaybackExit(
@@ -339,6 +352,19 @@ class PlayerActivity : ComponentActivity() {
                                     },
                                     onSubtitleStyleChange = moviePlayerViewModel::updateSubtitleStyle,
                                     onToggleAmbientMode = moviePlayerViewModel::setAmbientModeEnabled,
+                                    onTogglePlaybackReaction = moviePlayerViewModel::togglePlaybackReaction,
+                                    onShareClick = {
+                                        val summary = playerState.summary
+                                        if (summary != null && !playerState.isGenericLocalVideo) {
+                                            com.laterbox.app.media.share.LaterboxShareHelper.shareMovieDetails(
+                                                context = this@PlayerActivity,
+                                                providerId = summary.providerId,
+                                                titleId = summary.id,
+                                                title = summary.title,
+                                                kind = summary.kind
+                                            )
+                                        }
+                                    },
                                     onOpenRelatedTitle = { relProvider, relId ->
                                         LaterboxPlaybackBridge.activePlayer?.let { player ->
                                             moviePlayerViewModel.reportPlaybackExit(

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -108,13 +109,14 @@ fun MoviesSettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(spacing.radiusSmall))
                         .clickable(
                             role = Role.Button,
                             onClickLabel = "Open viewing history",
                             onClick = onOpenViewingHistory
                         )
-                        .padding(vertical = 4.dp)
+                        .padding(vertical = 8.dp)
                         .testTag("movies_setting_viewing_history_row"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically

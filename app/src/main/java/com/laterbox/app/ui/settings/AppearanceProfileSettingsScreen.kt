@@ -65,37 +65,6 @@ fun AppearanceProfileSettingsScreen(
             SettingsCard {
                 Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
                     Text(
-                        text = "Theme",
-                        style = typography.uiMedium,
-                        color = colors.textPrimary
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-                    ) {
-                        ThemeOptionChip(
-                            label = "System",
-                            isSelected = preferences.themeMode == ThemeMode.SYSTEM,
-                            onClick = { onThemeModeChange(ThemeMode.SYSTEM) }
-                        )
-                        ThemeOptionChip(
-                            label = "Light",
-                            isSelected = preferences.themeMode == ThemeMode.LIGHT,
-                            onClick = { onThemeModeChange(ThemeMode.LIGHT) }
-                        )
-                        ThemeOptionChip(
-                            label = "Dark",
-                            isSelected = preferences.themeMode == ThemeMode.DARK,
-                            onClick = { onThemeModeChange(ThemeMode.DARK) }
-                        )
-                    }
-
-                    SettingsDivider()
-
-                    Text(
                         text = "Reader Font Size",
                         style = typography.uiMedium,
                         color = colors.textPrimary

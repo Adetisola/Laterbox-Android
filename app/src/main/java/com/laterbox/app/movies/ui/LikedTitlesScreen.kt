@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,7 +62,6 @@ fun LikedTitlesScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.backgroundPrimary)
-            .navigationBarsPadding()
             .testTag("liked_titles_screen")
     ) {
         Box(
@@ -100,13 +101,16 @@ fun LikedTitlesScreen(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Adaptive(minSize = 112.dp),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = spacing.base,
                         end = spacing.base,
                         top = topBarHeightDp + spacing.sm,
-                        bottom = spacing.xxl
+                        bottom = spacing.xxl + LaterboxTheme.bottomChromePadding +
+                            androidx.compose.foundation.layout.WindowInsets.navigationBars
+                                .asPaddingValues()
+                                .calculateBottomPadding()
                     ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)

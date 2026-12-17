@@ -37,7 +37,7 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.18)
+                    .maxSizePercent(0.22)
                     .build()
             }
             .diskCache {
@@ -47,6 +47,7 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                     .build()
             }
             .allowRgb565(true)
+            .allowHardware(true)
             .respectCacheHeaders(false)
             .crossfade(false)
             .build()

@@ -44,6 +44,17 @@ class MoviesPersonalizationUiTest {
             sourceBadge = DataSourceBadge.LIVE_INTERNET_ARCHIVE,
             isPlayableHint = true
         )
+        val surpriseTitle = MovieTitleSummary(
+            id = "99",
+            providerId = "ia",
+            kind = MediaKind.MOVIE,
+            title = "Solaris Drift",
+            releaseYear = 2023,
+            rating = 8.1,
+            genres = listOf("Drama"),
+            sourceBadge = DataSourceBadge.LIVE_INTERNET_ARCHIVE,
+            isPlayableHint = true
+        )
         val state = MoviesHomeUiState(
             isLoading = false,
             feed = MoviesHomeFeed(
@@ -58,9 +69,9 @@ class MoviesPersonalizationUiTest {
                 )
             ),
             surprisePick = SurprisePickResult(
-                pick = samplePick,
+                pick = surpriseTitle,
                 rationale = "Something different to explore",
-                signalTags = listOf("Sci-Fi")
+                signalTags = listOf("Drama")
             )
         )
 

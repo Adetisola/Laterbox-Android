@@ -59,8 +59,12 @@ fun CaptureShortcutsSettingsScreen(
     var showExcludedAppsDialog by remember { mutableStateOf(false) }
     val accessibilitySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val isAccessibilityEnabledInSystem = remember(preferences.accessibilityCaptureEnabled) {
-        AccessibilityServiceStateHelper.isAccessibilityServiceEnabled(context)
+    var isAccessibilityEnabledInSystem by remember {
+        mutableStateOf(AccessibilityServiceStateHelper.isAccessibilityServiceEnabled(context))
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(preferences.accessibilityCaptureEnabled) {
+        isAccessibilityEnabledInSystem = AccessibilityServiceStateHelper.isAccessibilityServiceEnabled(context)
+        onPauseOrDispose {}
     }
 
     Column(

@@ -45,7 +45,12 @@ fun LaterboxTheme(
                 onSurface = colors.textPrimary,
                 surfaceVariant = colors.surfaceSecondary,
                 onSurfaceVariant = colors.textSecondary,
-                outline = colors.borderSubtle
+                outline = colors.borderSubtle,
+                outlineVariant = colors.borderStrong,
+                error = colors.statusDanger,
+                onError = colors.onAccentPrimary,
+                errorContainer = colors.statusDangerContainer,
+                onErrorContainer = colors.textPrimary
             )
         } else {
             lightColorScheme(
@@ -59,9 +64,31 @@ fun LaterboxTheme(
                 onSurface = colors.textPrimary,
                 surfaceVariant = colors.surfaceSecondary,
                 onSurfaceVariant = colors.textSecondary,
-                outline = colors.borderSubtle
+                outline = colors.borderSubtle,
+                outlineVariant = colors.borderStrong,
+                error = colors.statusDanger,
+                onError = colors.onAccentPrimary,
+                errorContainer = colors.statusDangerContainer,
+                onErrorContainer = colors.textPrimary
             )
         }
+    }
+
+    val materialTypography = androidx.compose.runtime.remember(typography) {
+        androidx.compose.material3.Typography(
+            displayLarge = typography.editorialDisplay,
+            headlineLarge = typography.editorialTitle,
+            headlineMedium = typography.sheetTitle,
+            titleLarge = typography.titleLarge,
+            titleMedium = typography.cardTitle,
+            titleSmall = typography.uiMedium,
+            bodyLarge = typography.bodyPrimary,
+            bodyMedium = typography.bodySecondary,
+            bodySmall = typography.metaText,
+            labelLarge = typography.buttonLabel,
+            labelMedium = typography.uiLabel,
+            labelSmall = typography.caption
+        )
     }
 
     val view = LocalView.current
@@ -98,6 +125,7 @@ fun LaterboxTheme(
     ) {
         MaterialTheme(
             colorScheme = materialColors,
+            typography = materialTypography,
             content = content
         )
     }

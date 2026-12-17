@@ -60,5 +60,7 @@ object LaterboxIcons {
     @DrawableRes val Subtitles = R.drawable.ic_huge_subtitles
     @DrawableRes val Bookmark = R.drawable.ic_huge_bookmark
     @DrawableRes val ThumbsUp = R.drawable.ic_huge_thumbs_up
+    @DrawableRes val ThumbsUpFilled = R.drawable.ic_huge_thumbs_up_filled
     @DrawableRes val ThumbsDown = R.drawable.ic_huge_thumbs_down
+    @DrawableRes val ThumbsDownFilled = R.drawable.ic_huge_thumbs_down_filled
 }

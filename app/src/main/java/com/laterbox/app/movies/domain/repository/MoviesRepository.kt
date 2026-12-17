@@ -206,6 +206,22 @@ interface MoviesRepository {
         episodesBySeason: Map<Int, List<EpisodeItem>> = emptyMap()
     ): Pair<Int, Int>? = null
 
+    fun observePlaybackReaction(
+        providerId: String,
+        titleId: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ): Flow<com.laterbox.app.data.local.entity.TitleReaction?> = kotlinx.coroutines.flow.flowOf(null)
+
+    suspend fun setPlaybackReaction(
+        item: MovieTitleSummary,
+        reaction: com.laterbox.app.data.local.entity.TitleReaction?,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        positionMs: Long? = null,
+        durationMs: Long? = null
+    ) {}
+
     suspend fun markWatched(
         item: MovieTitleSummary,
         durationMs: Long = 0L,

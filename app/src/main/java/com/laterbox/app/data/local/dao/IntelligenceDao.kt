@@ -217,7 +217,7 @@ interface IntelligenceDao {
     @Query("DELETE FROM intelligence_signals")
     suspend fun clearAllSignals()
 
-    @Query("SELECT * FROM title_feedback ORDER BY updated_at_ms DESC")
+    @Query("SELECT * FROM title_feedback WHERE media_key NOT GLOB '*:s[0-9]*:e[0-9]*' ORDER BY updated_at_ms DESC")
     fun observeAllTitleFeedback(): Flow<List<TitleFeedbackEntity>>
 
     @Query(
@@ -248,6 +248,12 @@ interface IntelligenceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAllTitleFeedback(items: List<TitleFeedbackEntity>)
+
+    @Query("SELECT * FROM title_feedback WHERE media_key = :mediaKey OR composite_id = :compositeId ORDER BY updated_at_ms DESC LIMIT 1")
+    fun observeTitleFeedbackByMediaKey(mediaKey: String, compositeId: String): Flow<TitleFeedbackEntity?>
+
+    @Query("DELETE FROM title_feedback WHERE media_key = :mediaKey OR composite_id = :compositeId")
+    suspend fun deleteTitleFeedbackByMediaKey(mediaKey: String, compositeId: String)
 
     @Query("DELETE FROM title_feedback WHERE media_key = :mediaKey OR canonical_id = :mediaKey OR composite_id = :compositeId")
     suspend fun deleteTitleFeedback(mediaKey: String, compositeId: String)

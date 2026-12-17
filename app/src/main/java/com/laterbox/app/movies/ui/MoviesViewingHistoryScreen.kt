@@ -792,8 +792,10 @@ private fun ViewingHistoryRowCard(
             ) {
                 val thumbUrl = item.backdropUrl ?: item.posterUrl
                 if (!thumbUrl.isNullOrBlank()) {
+                    val thumbCtx = androidx.compose.ui.platform.LocalContext.current
+                    val thumbReq = remember(thumbUrl) { LaterboxImageRequests.backdropThumb(thumbCtx, thumbUrl) }
                     AsyncImage(
-                        model = LaterboxImageRequests.backdrop(androidx.compose.ui.platform.LocalContext.current, thumbUrl),
+                        model = thumbReq,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -982,8 +984,10 @@ private fun ViewingHistorySeriesCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (!series.artworkUrl.isNullOrBlank()) {
+                    val seriesCtx = androidx.compose.ui.platform.LocalContext.current
+                    val seriesReq = remember(series.artworkUrl) { LaterboxImageRequests.backdropThumb(seriesCtx, series.artworkUrl) }
                     AsyncImage(
-                        model = LaterboxImageRequests.backdrop(androidx.compose.ui.platform.LocalContext.current, series.artworkUrl),
+                        model = seriesReq,
                         contentDescription = series.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1133,8 +1137,10 @@ private fun ViewingHistorySeasonCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (!season.artworkUrl.isNullOrBlank()) {
+                    val seasonCtx = androidx.compose.ui.platform.LocalContext.current
+                    val seasonReq = remember(season.artworkUrl) { LaterboxImageRequests.backdropThumb(seasonCtx, season.artworkUrl) }
                     AsyncImage(
-                        model = LaterboxImageRequests.backdrop(androidx.compose.ui.platform.LocalContext.current, season.artworkUrl),
+                        model = seasonReq,
                         contentDescription = season.label,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -1266,8 +1272,10 @@ private fun RecentlyViewedRowCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (!item.posterUrl.isNullOrBlank()) {
+                    val itemCtx = androidx.compose.ui.platform.LocalContext.current
+                    val itemReq = remember(item.posterUrl) { LaterboxImageRequests.posterMicro(itemCtx, item.posterUrl) }
                     AsyncImage(
-                        model = LaterboxImageRequests.poster(androidx.compose.ui.platform.LocalContext.current, item.posterUrl),
+                        model = itemReq,
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

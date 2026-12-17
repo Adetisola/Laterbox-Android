@@ -208,18 +208,26 @@ fun MoviesWatchlistScreen(
                         if (selected) colors.accentPrimary else colors.borderSubtle
                     ),
                     modifier = Modifier
+                        .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .clickable { kindFilter = option }
+                        .clickable(
+                            role = androidx.compose.ui.semantics.Role.Tab,
+                            onClick = { kindFilter = option }
+                        )
                         .testTag(option.tag)
                 ) {
-                    Text(
-                        text = option.label,
-                        style = typography.caption.copy(
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = if (selected) colors.onAccentPrimary else colors.textSecondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    )
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = option.label,
+                            style = typography.uiLabel.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (selected) colors.onAccentPrimary else colors.textSecondary
+                        )
+                    }
                 }
             }
         }

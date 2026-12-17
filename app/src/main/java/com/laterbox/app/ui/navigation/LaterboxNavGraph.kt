@@ -2121,7 +2121,9 @@ fun LaterboxApp(
                                 titleReactions = watchlistUiState.titleReactions,
                                 onSetTitleReaction = watchlistVm::setTitleReaction,
                                 showHeader = true,
-                                onOpenViewingHistory = null
+                                onOpenViewingHistory = {
+                                    navController.navigate(LaterboxDestination.MoviesViewingHistory.route)
+                                }
                             )
                         }
 
@@ -2191,6 +2193,7 @@ fun LaterboxApp(
                                     toastController.showSuccess("Deleted collection")
                                 },
                                 scrollToCollectionsSignal = scrollToProfileCollections,
+                                scrollToTopSignal = scrollToTopByRoute.getValue(LaterboxDestination.Profile.route),
                                 onOpenPrivacyPolicy = {
                                     BrowserLauncher.openUrl(
                                         context,
@@ -3459,6 +3462,76 @@ fun LaterboxApp(
                 }
             }
         )
+        }
+
+        // Active Media Viewer Overlay
+        activeViewerAsset?.let { asset ->
+            when (asset.mediaType) {
+                com.laterbox.app.media.domain.model.MediaType.IMAGE -> {
+                    com.laterbox.app.media.ui.viewer.ImageViewer(
+                        asset = asset,
+                        onDismiss = { activeViewerAsset = null },
+                        onExport = {
+                            savedItemDetailViewModel.exportAsset(asset.id) { success ->
+                                if (success) {
+                                    toastController.showSuccess("Exported to gallery")
+                                } else {
+                                    toastController.showError("Failed to export")
+                                }
+                            }
+                        }
+                    )
+                }
+                com.laterbox.app.media.domain.model.MediaType.VIDEO -> {
+                    LaunchedEffect(asset.id) {
+                        context.startActivity(
+                            com.laterbox.app.movies.playback.PlayerActivity.createLocalVideoIntent(
+                                context = context,
+                                assetId = asset.id
+                            )
+                        )
+                        activeViewerAsset = null
+                    }
+                }
+                com.laterbox.app.media.domain.model.MediaType.AUDIO -> {
+                    val localPlaybackPrefs = remember(preferences) {
+                        com.laterbox.app.movies.ui.PlayerPlaybackPreferences(
+                            doubleTapSeekSeconds = preferences.moviesDoubleTapSeekSeconds,
+                            swipeToSeekEnabled = preferences.moviesSwipeToSeekEnabled,
+                            swipeSeekSensitivity = preferences.moviesSwipeSeekSensitivity,
+                            brightnessGestureEnabled = preferences.moviesBrightnessGestureEnabled,
+                            volumeGestureEnabled = preferences.moviesVolumeGestureEnabled,
+                            autoplayNextEpisode = preferences.moviesAutoplayNextEpisode,
+                            autoplayCountdownSeconds = preferences.moviesAutoplayCountdownSeconds,
+                            showSkipButtons = preferences.moviesShowSkipButtons,
+                            autoSkipIntro = preferences.moviesAutoSkipIntro,
+                            autoSkipCredits = preferences.moviesAutoSkipCredits,
+                            defaultQualityHeight = preferences.moviesDefaultQualityHeight,
+                            subtitleStyle = preferences.toSubtitleStyleConfig(),
+                            ambientModeEnabled = preferences.moviesAmbientModeEnabled
+                        )
+                    }
+                    com.laterbox.app.media.ui.viewer.MediaPlayerScreen(
+                        asset = asset,
+                        onDismiss = { activeViewerAsset = null },
+                        onExport = {
+                            savedItemDetailViewModel.exportAsset(asset.id) { success ->
+                                if (success) {
+                                    toastController.showSuccess("Exported to storage")
+                                } else {
+                                    toastController.showError("Failed to export")
+                                }
+                            }
+                        },
+                        playbackPreferences = localPlaybackPrefs,
+                        onSubtitleStyleChange = settingsViewModel::setSubtitleStyleConfig
+                    )
+                }
+                else -> {
+                    activeViewerAsset = null
+                }
+            }
+        }
     }
 
     // First-Launch Welcome (only genuinely new installs) & Settings Starter Guide Revisit
@@ -3480,76 +3553,6 @@ fun LaterboxApp(
                 )
             }
         )
-    }
-
-
-    // Active Media Viewer Overlay
-    activeViewerAsset?.let { asset ->
-        when (asset.mediaType) {
-            com.laterbox.app.media.domain.model.MediaType.IMAGE -> {
-                com.laterbox.app.media.ui.viewer.ImageViewer(
-                    asset = asset,
-                    onDismiss = { activeViewerAsset = null },
-                    onExport = {
-                        savedItemDetailViewModel.exportAsset(asset.id) { success ->
-                            if (success) {
-                                toastController.showSuccess("Exported to gallery")
-                            } else {
-                                toastController.showError("Failed to export")
-                            }
-                        }
-                    }
-                )
-            }
-            com.laterbox.app.media.domain.model.MediaType.VIDEO -> {
-                LaunchedEffect(asset.id) {
-                    context.startActivity(
-                        com.laterbox.app.movies.playback.PlayerActivity.createLocalVideoIntent(
-                            context = context,
-                            assetId = asset.id
-                        )
-                    )
-                    activeViewerAsset = null
-                }
-            }
-            com.laterbox.app.media.domain.model.MediaType.AUDIO -> {
-                val localPlaybackPrefs = remember(preferences) {
-                    com.laterbox.app.movies.ui.PlayerPlaybackPreferences(
-                        doubleTapSeekSeconds = preferences.moviesDoubleTapSeekSeconds,
-                        swipeToSeekEnabled = preferences.moviesSwipeToSeekEnabled,
-                        swipeSeekSensitivity = preferences.moviesSwipeSeekSensitivity,
-                        brightnessGestureEnabled = preferences.moviesBrightnessGestureEnabled,
-                        volumeGestureEnabled = preferences.moviesVolumeGestureEnabled,
-                        autoplayNextEpisode = preferences.moviesAutoplayNextEpisode,
-                        autoplayCountdownSeconds = preferences.moviesAutoplayCountdownSeconds,
-                        showSkipButtons = preferences.moviesShowSkipButtons,
-                        autoSkipIntro = preferences.moviesAutoSkipIntro,
-                        autoSkipCredits = preferences.moviesAutoSkipCredits,
-                        defaultQualityHeight = preferences.moviesDefaultQualityHeight,
-                        subtitleStyle = preferences.toSubtitleStyleConfig(),
-                        ambientModeEnabled = preferences.moviesAmbientModeEnabled
-                    )
-                }
-                com.laterbox.app.media.ui.viewer.MediaPlayerScreen(
-                    asset = asset,
-                    onDismiss = { activeViewerAsset = null },
-                    onExport = {
-                        savedItemDetailViewModel.exportAsset(asset.id) { success ->
-                            if (success) {
-                                toastController.showSuccess("Exported to storage")
-                            } else {
-                                toastController.showError("Failed to export")
-                            }
-                        }
-                    },
-                    playbackPreferences = localPlaybackPrefs,
-                    onSubtitleStyleChange = settingsViewModel::setSubtitleStyleConfig
-                )
-            }
-            else -> {
-                activeViewerAsset = null
-            }
-        }
     }
 
     val hasPendingFestiveOverlay = festiveState.shouldShowNewYearCelebration || festiveState.shouldShowChristmasModal
@@ -3609,7 +3612,6 @@ fun LaterboxApp(
                 },
             )
         }
-    }
     }
 
     adaptiveUpdatePrompt?.let { prompt ->

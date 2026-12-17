@@ -1756,141 +1756,6 @@ fun MovieDetailScreen(
                         }
                     }
 
-                    // Cast Rail
-                    if (details.cast.isNotEmpty()) {
-                        item(key = "detail_cast") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "Cast",
-                                    style = typography.titleLarge,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = details.cast,
-                                        key = { index, it -> "${index}_${it.personId ?: it.name}_${it.role ?: ""}" },
-                                        contentType = { _, _ -> "cast_member" }
-                                    ) { index, member ->
-                                        Column(
-                                            modifier = Modifier
-                                                .width(86.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable { onCastMemberClick(member) }
-                                                .padding(vertical = 4.dp)
-                                                .testTag("detail_cast_$index"),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(66.dp)
-                                                    .aspectRatio(1f)
-                                                    .clip(CircleShape)
-                                                    .background(colors.surfaceSecondary)
-                                                    .border(0.75.dp, colors.borderSubtle, CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (!member.imageUrl.isNullOrBlank()) {
-                                                    val castReq = remember(member.imageUrl) {
-                                                        LaterboxImageRequests.avatar(context, member.imageUrl)
-                                                    }
-                                                    AsyncImage(
-                                                        model = castReq,
-                                                        contentDescription = member.name,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        painter = painterResource(LaterboxIcons.User),
-                                                        contentDescription = null,
-                                                        tint = colors.textTertiary,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = member.name,
-                                                style = typography.uiLabel.copy(fontSize = 11.sp),
-                                                color = colors.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            member.role?.let { role ->
-                                                Text(
-                                                    text = role,
-                                                    style = typography.caption.copy(fontSize = 10.sp),
-                                                    color = colors.textSecondary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if (uiState.isRefreshingDetails) {
-                        item(key = "detail_cast_skeleton") {
-                            MovieDetailCastRailSkeleton()
-                        }
-                    }
-
-                    // Related Titles Rail (above Seasons & Episodes)
-                    if (displayRelated.isNotEmpty()) {
-                        item(key = "detail_related") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "More Like This",
-                                    style = typography.titleLarge,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = displayRelated,
-                                        key = { index, rel -> "rel_${index}_${rel.compositeId}" },
-                                        contentType = { _, _ -> "related_card" }
-                                    ) { _, rel ->
-                                        val relOffline = offlineLookup.availabilityForTitle(rel)
-                                        MoviePosterCard(
-                                            item = rel,
-                                            offlineAvailability = relOffline,
-                                            onAddToCollection = {
-                                                onLoadRelatedCollectionMembership(it)
-                                                collectionPickerTarget = it
-                                            },
-                                            onRemindMe = { reminderPickerTarget = it },
-                                            onHideTitle = onHideRelatedTitle,
-                                            onShareTitle = { shareSheetTarget = it },
-                                            titleReaction = uiState.titleReactions[rel.stableMediaKey]
-                                                ?: rel.canonicalId?.let { uiState.titleReactions[it] }
-                                                ?: uiState.titleReactions[rel.compositeId],
-                                            onSetTitleReaction = onSetRelatedTitleReaction,
-                                            isWatched = uiState.isTitleCompleted(rel),
-                                            onMarkWatched = onMarkRelatedWatched,
-                                            onMarkUnwatched = onMarkRelatedUnwatched,
-                                            onClick = { onOpenRelated(rel.providerId, rel.id) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else if (uiState.isRefreshingDetails) {
-                        item(key = "detail_related_skeleton") {
-                            MovieDetailPosterRailSkeleton(
-                                modifier = Modifier.testTag("detail_related_skeleton")
-                            )
-                        }
-                    }
-
                     // TV Series Seasons & Episodes
                     if (summary.kind.isEpisodic) {
                         if (details.seasons.isNotEmpty()) {
@@ -2181,6 +2046,142 @@ fun MovieDetailScreen(
                         }
                     }
 
+                    // Cast Rail
+                    if (details.cast.isNotEmpty()) {
+                        item(key = "detail_cast") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Cast",
+                                    style = typography.titleLarge,
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    itemsIndexed(
+                                        items = details.cast,
+                                        key = { index, it -> "${index}_${it.personId ?: it.name}_${it.role ?: ""}" },
+                                        contentType = { _, _ -> "cast_member" }
+                                    ) { index, member ->
+                                        Column(
+                                            modifier = Modifier
+                                                .width(86.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { onCastMemberClick(member) }
+                                                .padding(vertical = 4.dp)
+                                                .testTag("detail_cast_$index"),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(66.dp)
+                                                    .aspectRatio(1f)
+                                                    .clip(CircleShape)
+                                                    .background(colors.surfaceSecondary)
+                                                    .border(0.75.dp, colors.borderSubtle, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (!member.imageUrl.isNullOrBlank()) {
+                                                    val castReq = remember(member.imageUrl) {
+                                                        LaterboxImageRequests.avatar(context, member.imageUrl)
+                                                    }
+                                                    AsyncImage(
+                                                        model = castReq,
+                                                        contentDescription = member.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        painter = painterResource(LaterboxIcons.User),
+                                                        contentDescription = null,
+                                                        tint = colors.textTertiary,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = member.name,
+                                                style = typography.uiLabel.copy(fontSize = 11.sp),
+                                                color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            member.role?.let { role ->
+                                                Text(
+                                                    text = role,
+                                                    style = typography.caption.copy(fontSize = 10.sp),
+                                                    color = colors.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (uiState.isRefreshingDetails) {
+                        item(key = "detail_cast_skeleton") {
+                            MovieDetailCastRailSkeleton()
+                        }
+                    }
+
+                    // Related Titles Rail
+                    if (displayRelated.isNotEmpty()) {
+                        item(key = "detail_related") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "More Like This",
+                                    style = typography.titleLarge,
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    itemsIndexed(
+                                        items = displayRelated,
+                                        key = { index, rel -> "rel_${index}_${rel.compositeId}" },
+                                        contentType = { _, _ -> "related_card" }
+                                    ) { _, rel ->
+                                        val relOffline = offlineLookup.availabilityForTitle(rel)
+                                        MoviePosterCard(
+                                            item = rel,
+                                            offlineAvailability = relOffline,
+                                            onAddToCollection = {
+                                                onLoadRelatedCollectionMembership(it)
+                                                collectionPickerTarget = it
+                                            },
+                                            onRemindMe = { reminderPickerTarget = it },
+                                            onHideTitle = onHideRelatedTitle,
+                                            onShareTitle = { shareSheetTarget = it },
+                                            titleReaction = uiState.titleReactions[rel.stableMediaKey]
+                                                ?: rel.canonicalId?.let { uiState.titleReactions[it] }
+                                                ?: uiState.titleReactions[rel.compositeId],
+                                            onSetTitleReaction = onSetRelatedTitleReaction,
+                                            isWatched = uiState.isTitleCompleted(rel),
+                                            onMarkWatched = onMarkRelatedWatched,
+                                            onMarkUnwatched = onMarkRelatedUnwatched,
+                                            onClick = { onOpenRelated(rel.providerId, rel.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (uiState.isRefreshingDetails) {
+                        item(key = "detail_related_skeleton") {
+                            MovieDetailPosterRailSkeleton(
+                                modifier = Modifier.testTag("detail_related_skeleton")
+                            )
+                        }
+                    }
+
+
                 }
             }
         }
@@ -2296,7 +2297,7 @@ private fun EpisodeRowCard(
                     hasEpisodeStill -> {
                         val epContext = androidx.compose.ui.platform.LocalContext.current
                         val epStillReq = remember(episode.stillUrl) {
-                            LaterboxImageRequests.backdrop(epContext, episode.stillUrl)
+                            LaterboxImageRequests.backdropThumb(epContext, episode.stillUrl)
                         }
                         AsyncImage(
                             model = epStillReq,
@@ -2311,7 +2312,7 @@ private fun EpisodeRowCard(
                     hasSeriesFallback -> {
                         val epContext = androidx.compose.ui.platform.LocalContext.current
                         val epFallbackReq = remember(seriesPosterUrl) {
-                            LaterboxImageRequests.poster(epContext, seriesPosterUrl)
+                            LaterboxImageRequests.posterMicro(epContext, seriesPosterUrl)
                         }
                         AsyncImage(
                             model = epFallbackReq,

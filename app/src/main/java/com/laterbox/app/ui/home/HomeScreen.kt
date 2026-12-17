@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -378,6 +379,31 @@ fun HomeScreen(
                         }
                     }
 
+                    val hasOverdueReminder = uiState.upcomingReminders.any { it.isOverdue }
+
+                    // 3a. Promote Due & Upcoming Reminders ahead of Watchlist when any reminder is overdue
+                    if (hasOverdueReminder && uiState.upcomingReminders.isNotEmpty()) {
+                        item(key = "home_section_reminders_header", contentType = "section_header") {
+                            HomeSectionHeader(
+                                title = "Due & Upcoming",
+                                actionLabel = null,
+                                onActionClick = null
+                            )
+                        }
+                        items(
+                            items = uiState.upcomingReminders,
+                            key = { "rem_${it.stableKey}" },
+                            contentType = { "home_reminder_row" }
+                        ) { reminder ->
+                            HomeReminderRow(
+                                reminder = reminder,
+                                onClick = { onReminderClick(reminder) },
+                                onDismiss = { onDismissReminder(reminder) },
+                                modifier = Modifier.padding(horizontal = spacing.base)
+                            )
+                        }
+                    }
+
                     // 3. Your Watchlist (omitted if empty; no redundant "Browse Watch ->" link)
                     if (uiState.showWatchSection && uiState.watchPicks.isNotEmpty()) {
                         item(key = "home_section_watch_picks", contentType = "home_watch_picks_section") {
@@ -406,8 +432,8 @@ fun HomeScreen(
                         }
                     }
 
-                    // 4. Due & Upcoming Reminders
-                    if (uiState.upcomingReminders.isNotEmpty()) {
+                    // 4. Due & Upcoming Reminders (standard order when none are overdue)
+                    if (!hasOverdueReminder && uiState.upcomingReminders.isNotEmpty()) {
                         item(key = "home_section_reminders_header", contentType = "section_header") {
                             HomeSectionHeader(
                                 title = "Due & Upcoming",
@@ -542,12 +568,22 @@ fun HomeScreen(
                                 } else {
                                     typography.editorialDisplay.copy(fontSize = 22.sp, lineHeight = 26.sp)
                                 }
-                                com.laterbox.app.festive.FestiveRotatingHeaderLabel(
-                                    primaryText = greetingTitle,
-                                    primaryStyle = titleStyle,
-                                    includeChristmasGreeting = false,
-                                    primaryTestTag = "home_header_greeting",
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    com.laterbox.app.festive.FestiveRotatingHeaderLabel(
+                                        primaryText = greetingTitle,
+                                        primaryStyle = titleStyle,
+                                        includeChristmasGreeting = false,
+                                        primaryTestTag = "home_header_greeting",
+                                    )
+                                    Text(
+                                        text = greetingSubtitle,
+                                        style = typography.caption,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("home_header_subtitle")
+                                    )
+                                }
                             }
                         }
                     }
@@ -663,21 +699,21 @@ private fun HomeQuickSaveLinkBar(
             Surface(
                 onClick = onSubmit,
                 enabled = !isSaving,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = colors.accentPrimary,
-                contentColor = Color.White,
+                contentColor = colors.onAccentPrimary,
                 modifier = Modifier
-                    .height(36.dp)
+                    .heightIn(min = 44.dp)
                     .testTag("home_quick_save_submit")
             ) {
                 Box(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (isSaving) "Saving…" else "Save Link",
                         style = typography.uiMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                        color = Color.White,
+                        color = colors.onAccentPrimary,
                         maxLines = 1
                     )
                 }
@@ -832,7 +868,7 @@ private fun HomeWatchPickCard(
     val posterUrl = item.posterUrl?.takeIf { it.startsWith("http", true) }
     val posterRequest = remember(posterUrl, context) {
         posterUrl?.let {
-            com.laterbox.app.movies.ui.LaterboxImageRequests.poster(context, it)
+            com.laterbox.app.movies.ui.LaterboxImageRequests.posterCard(context, it)
         }
     }
 

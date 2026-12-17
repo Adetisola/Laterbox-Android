@@ -124,7 +124,7 @@ fun LaterboxCollectionGridCard(
             Box(modifier = Modifier.fillMaxSize()) {
                 if (hasArtwork) {
                     val request = remember(item.previewImageUrl) {
-                        LaterboxImageRequests.backdrop(context, item.previewImageUrl!!)
+                        LaterboxImageRequests.backdropThumb(context, item.previewImageUrl!!)
                     }
                     AsyncImage(
                         model = request,

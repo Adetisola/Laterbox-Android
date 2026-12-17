@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -144,8 +146,12 @@ fun DownloadedSeriesDetailScreen(
             Spacer(modifier = Modifier.width(spacing.sm))
 
             if (!seriesGroup.posterUrl.isNullOrBlank()) {
+                val headerContext = androidx.compose.ui.platform.LocalContext.current
+                val headerPosterReq = remember(seriesGroup.posterUrl) {
+                    com.laterbox.app.movies.ui.LaterboxImageRequests.posterMicro(headerContext, seriesGroup.posterUrl)
+                }
                 AsyncImage(
-                    model = seriesGroup.posterUrl,
+                    model = headerPosterReq,
                     contentDescription = seriesGroup.seriesTitle,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -244,11 +250,13 @@ fun DownloadedSeriesDetailScreen(
             }
         }
 
-        val bottomPadding = LaterboxTheme.bottomChromePadding + 24.dp
+        val navBarBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+            .asPaddingValues()
+            .calculateBottomPadding()
+        val bottomPadding = LaterboxTheme.bottomChromePadding + navBarBottom + 24.dp
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding()
                 .testTag("downloaded_series_episodes_list"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -299,9 +307,6 @@ fun DownloadedSeriesDetailScreen(
                         isNew = episodeKey in newEpisodeKeys
                     )
                 }
-            }
-            item(key = "bottom_spacer", contentType = "spacer") {
-                Spacer(modifier = Modifier.height(64.dp))
             }
         }
     }

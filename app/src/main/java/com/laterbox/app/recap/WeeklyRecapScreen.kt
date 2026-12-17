@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -122,19 +126,34 @@ fun WeeklyRecapScreen(
             }
         }
 
+        val navBarBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+            .asPaddingValues()
+            .calculateBottomPadding()
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.base, vertical = spacing.sm),
+                .padding(
+                    start = spacing.base,
+                    end = spacing.base,
+                    top = spacing.sm,
+                    bottom = spacing.xl + LaterboxTheme.bottomChromePadding + navBarBottom
+                ),
             verticalArrangement = Arrangement.spacedBy(spacing.md)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(spacing.xs)) {
                 FilterChip(
                     selected = weeksAgo == 0,
                     onClick = { weeksAgo = 0 },
-                    label = { Text("This Week") },
+                    label = {
+                        Text(
+                            text = "This Week",
+                            style = typography.uiLabel.copy(
+                                fontWeight = if (weeksAgo == 0) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        )
+                    },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = colors.accentContainer,
                         selectedLabelColor = colors.accentPrimary
@@ -143,7 +162,14 @@ fun WeeklyRecapScreen(
                 FilterChip(
                     selected = weeksAgo == 1,
                     onClick = { weeksAgo = 1 },
-                    label = { Text("Last Week") },
+                    label = {
+                        Text(
+                            text = "Last Week",
+                            style = typography.uiLabel.copy(
+                                fontWeight = if (weeksAgo == 1) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        )
+                    },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = colors.accentContainer,
                         selectedLabelColor = colors.accentPrimary
@@ -219,10 +245,14 @@ fun WeeklyRecapScreen(
                     val maxTotal = (data.dailyActivity.maxOfOrNull { it.total } ?: 0).coerceAtLeast(1)
                     val accentColor = colors.accentPrimary
                     val trackColor = colors.borderSubtle
+                    val chartDescription = remember(data.dailyActivity) {
+                        "7-day activity chart: " + data.dailyActivity.joinToString(", ") { "${it.dayLabel} ${it.total}" }
+                    }
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(92.dp)
+                            .semantics { contentDescription = chartDescription }
                     ) {
                         val barSlot = size.width / 7f
                         val barWidth = (barSlot * 0.44f).coerceAtMost(32.dp.toPx())

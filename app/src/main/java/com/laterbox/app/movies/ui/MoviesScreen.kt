@@ -501,15 +501,51 @@ fun MoviesScreen(
                                 )
                             }
 
-                            val hasCatalogueContent = visibleRecentlyAdded.isNotEmpty() ||
-                                visibleTopRated.isNotEmpty() ||
-                                visibleSections.isNotEmpty() ||
-                                visibleNewEpisodes.isNotEmpty() ||
-                                visibleDiscoveries.isNotEmpty() ||
-                                visiblePopularInInterests.isNotEmpty() ||
-                                (catalogueState.isPersonalizationActive && catalogueState.personalizedForYouRail.isNotEmpty()) ||
-                                catalogueState.becauseYouWatchedGroups.any { it.items.isNotEmpty() } ||
-                                catalogueState.surprisePick != null
+                            val dedupedFeed = remember(
+                                renderSlots,
+                                heroState.banners,
+                                continueWatchingState.items,
+                                uiState.watchlist,
+                                visibleNewEpisodes,
+                                catalogueState.personalizedForYouRail,
+                                catalogueState.becauseYouWatchedGroups,
+                                visibleDiscoveries,
+                                visiblePopularInInterests,
+                                catalogueState.surprisePick,
+                                visibleRecentlyAdded,
+                                visibleTopRated,
+                                visibleSections,
+                                recommendationsEnabled,
+                                catalogueState.isPersonalizationActive
+                            ) {
+                                com.laterbox.app.movies.domain.engine.WatchFeedDeduplicator.deduplicate(
+                                    renderSlots = renderSlots,
+                                    heroBanners = heroState.banners,
+                                    continueWatching = continueWatchingState.items,
+                                    watchlist = uiState.watchlist,
+                                    newEpisodes = visibleNewEpisodes,
+                                    personalizedForYou = catalogueState.personalizedForYouRail,
+                                    becauseYouWatchedGroups = catalogueState.becauseYouWatchedGroups,
+                                    recommendedDiscoveries = visibleDiscoveries,
+                                    popularInInterests = visiblePopularInInterests,
+                                    surprisePick = catalogueState.surprisePick,
+                                    recentlyAdded = visibleRecentlyAdded,
+                                    topRated = visibleTopRated,
+                                    discoverySections = visibleSections,
+                                    recommendationsEnabled = recommendationsEnabled,
+                                    isPersonalizationActive = catalogueState.isPersonalizationActive
+                                )
+                            }
+
+                            val hasCatalogueContent = dedupedFeed.recentlyAdded.isNotEmpty() ||
+                                dedupedFeed.topRated.isNotEmpty() ||
+                                dedupedFeed.discoverySections.isNotEmpty() ||
+                                dedupedFeed.newEpisodes.isNotEmpty() ||
+                                dedupedFeed.recommendedDiscoveries.isNotEmpty() ||
+                                dedupedFeed.popularInInterests.isNotEmpty() ||
+                                (catalogueState.isPersonalizationActive && dedupedFeed.personalizedForYou.isNotEmpty()) ||
+                                dedupedFeed.becauseYouWatchedGroups.any { it.items.isNotEmpty() } ||
+                                dedupedFeed.surprisePick != null
 
                             val toastController = com.laterbox.app.ui.components.LocalLaterboxToastController.current
                             LaunchedEffect(
@@ -820,6 +856,7 @@ fun MoviesScreen(
                                     }
 
                                     var catalogueFallbackEmitted = false
+                                    var bywRailEmitted = false
 
                                     // Server-driven allowlisted UI components & ordered rails
                                     renderSlots.forEach { slot ->
@@ -883,14 +920,14 @@ fun MoviesScreen(
                                             // the full tab and history remain preserved in Viewing History.
                                             "recently_viewed" -> Unit
 
-                                            "new_episodes" -> if (visibleNewEpisodes.isNotEmpty()) {
+                                            "new_episodes" -> if (dedupedFeed.newEpisodes.isNotEmpty()) {
                                                 item(key = "new_episodes_rail") {
                                                     Column(
                                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                                         modifier = Modifier.testTag("movies_home_new_episodes_rail")
                                                     ) {
                                                         SectionHeaderRow(
-                                                            title = "New Episodes For You",
+                                                            title = slot.customTitle.ifBlank { "New Episodes For You" },
                                                             subtitle = null,
                                                             onSeeAll = null
                                                         )
@@ -898,7 +935,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(visibleNewEpisodes.take(slot.maxItems), key = { "ne_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(dedupedFeed.newEpisodes, key = { "ne_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
                                                                     onRecordCardExposure(item.stableMediaKey)
                                                                 }
@@ -927,14 +964,14 @@ fun MoviesScreen(
                                                 }
                                             }
 
-                                            "picked_for_you" -> if (recommendationsEnabled && catalogueState.isPersonalizationActive && catalogueState.personalizedForYouRail.isNotEmpty()) {
+                                            "picked_for_you" -> if (recommendationsEnabled && catalogueState.isPersonalizationActive && dedupedFeed.personalizedForYou.isNotEmpty()) {
                                                 item(key = "personalized_for_you_rail") {
                                                     Column(
                                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                                         modifier = Modifier.testTag("movies_home_for_you_rail")
                                                     ) {
                                                         SectionHeaderRow(
-                                                            title = "Picked For You",
+                                                            title = slot.customTitle.ifBlank { "Picked For You" },
                                                             subtitle = null,
                                                             onSeeAll = null
                                                         )
@@ -943,7 +980,7 @@ fun MoviesScreen(
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
                                                             items(
-                                                                catalogueState.personalizedForYouRail.distinctBy { it.item.compositeId }.take(slot.maxItems),
+                                                                dedupedFeed.personalizedForYou,
                                                                 key = { "fy_${it.item.compositeId}" },
                                                                 contentType = { "movie_card" }
                                                             ) { rec ->
@@ -976,12 +1013,10 @@ fun MoviesScreen(
                                                 }
                                             }
 
-                                            "because_you_watched", "because_you_enjoyed" -> if (recommendationsEnabled) {
-                                                val distinctBywGroups = catalogueState.becauseYouWatchedGroups
-                                                    .filter { it.items.isNotEmpty() }
-                                                    .distinctBy { "${it.anchorKind.wireValue}:${it.anchorTitle.trim().lowercase()}" }
-                                                distinctBywGroups.forEachIndexed { idx, group ->
-                                                    val distinctGroupItems = group.items.distinctBy { it.compositeId }
+                                            "because_you_watched", "because_you_enjoyed" -> if (recommendationsEnabled && !bywRailEmitted) {
+                                                bywRailEmitted = true
+                                                dedupedFeed.becauseYouWatchedGroups.forEachIndexed { idx, group ->
+                                                    val distinctGroupItems = group.items
                                                     if (distinctGroupItems.isNotEmpty()) {
                                                         val groupKey = "byw_${group.anchorKind.wireValue}_${group.anchorTitle.trim().lowercase()}"
                                                         item(key = groupKey) {
@@ -998,7 +1033,7 @@ fun MoviesScreen(
                                                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                                 ) {
-                                                                    items(distinctGroupItems.take(slot.maxItems), key = { "${groupKey}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                                    items(distinctGroupItems, key = { "${groupKey}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                         androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
                                                                             onRecordCardExposure(item.stableMediaKey)
                                                                         }
@@ -1029,14 +1064,14 @@ fun MoviesScreen(
                                                 }
                                             }
 
-                                            "recommended_discoveries" -> if (recommendationsEnabled && visibleDiscoveries.isNotEmpty()) {
+                                            "recommended_discoveries" -> if (recommendationsEnabled && dedupedFeed.recommendedDiscoveries.isNotEmpty()) {
                                                 item(key = "recommended_discoveries_rail") {
                                                     Column(
                                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                                         modifier = Modifier.testTag("movies_home_discoveries_rail")
                                                     ) {
                                                         SectionHeaderRow(
-                                                            title = "Recommended Discoveries",
+                                                            title = slot.customTitle.ifBlank { "Discover Something New" },
                                                             subtitle = null,
                                                             onSeeAll = null
                                                         )
@@ -1044,7 +1079,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(visibleDiscoveries.take(slot.maxItems), key = { "disc_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(dedupedFeed.recommendedDiscoveries, key = { "disc_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
                                                                     onRecordCardExposure(item.stableMediaKey)
                                                                 }
@@ -1073,14 +1108,14 @@ fun MoviesScreen(
                                                 }
                                             }
 
-                                            "popular_in_your_interests" -> if (recommendationsEnabled && visiblePopularInInterests.isNotEmpty()) {
+                                            "popular_in_your_interests" -> if (recommendationsEnabled && dedupedFeed.popularInInterests.isNotEmpty()) {
                                                 item(key = "popular_in_interests_rail") {
                                                     Column(
                                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                                         modifier = Modifier.testTag("movies_home_popular_interests_rail")
                                                     ) {
                                                         SectionHeaderRow(
-                                                            title = "Popular in Your Interests",
+                                                            title = slot.customTitle.ifBlank { "Trending For Your Taste" },
                                                             subtitle = null,
                                                             onSeeAll = null
                                                         )
@@ -1088,7 +1123,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(visiblePopularInInterests.take(slot.maxItems), key = { "popint_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(dedupedFeed.popularInInterests, key = { "popint_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 androidx.compose.runtime.LaunchedEffect(item.stableMediaKey) {
                                                                     onRecordCardExposure(item.stableMediaKey)
                                                                 }
@@ -1118,7 +1153,7 @@ fun MoviesScreen(
                                             }
 
                                             "surprise_me" -> if (recommendationsEnabled) {
-                                                catalogueState.surprisePick?.let { surprise ->
+                                                dedupedFeed.surprisePick?.let { surprise ->
                                                     item(key = "surprise_me_card") {
                                                         Surface(
                                                             shape = RoundedCornerShape(16.dp),
@@ -1150,7 +1185,7 @@ fun MoviesScreen(
                                                                 ) {
                                                                     if (!surprise.pick.posterUrl.isNullOrBlank()) {
                                                                         val surprisePosterRequest = remember(surprise.pick.posterUrl) {
-                                                                            LaterboxImageRequests.poster(moviesContext, surprise.pick.posterUrl)
+                                                                            LaterboxImageRequests.posterMicro(moviesContext, surprise.pick.posterUrl)
                                                                         }
                                                                         AsyncImage(
                                                                             model = surprisePosterRequest,
@@ -1238,7 +1273,7 @@ fun MoviesScreen(
                                                 }
                                             }
 
-                                            "recently_added" -> if (visibleRecentlyAdded.isNotEmpty()) {
+                                            "recently_added" -> if (dedupedFeed.recentlyAdded.isNotEmpty()) {
                                                 item(key = "recently_added_rail") {
                                                     Column(
                                                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1253,7 +1288,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(visibleRecentlyAdded.distinctBy { it.compositeId }.take(slot.maxItems), key = { "ra_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(dedupedFeed.recentlyAdded, key = { "ra_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
@@ -1286,7 +1321,7 @@ fun MoviesScreen(
                                                 }
                                             }
 
-                                            "top_rated" -> if (visibleTopRated.isNotEmpty()) {
+                                            "top_rated" -> if (dedupedFeed.topRated.isNotEmpty()) {
                                                 item(key = "top_rated_rail") {
                                                     Column(
                                                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1301,7 +1336,7 @@ fun MoviesScreen(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(visibleTopRated.distinctBy { it.compositeId }.take(slot.maxItems), key = { "tr_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(dedupedFeed.topRated, key = { "tr_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
@@ -1335,8 +1370,8 @@ fun MoviesScreen(
                                             }
 
                                             "discovery_sections" -> {
-                                                if (visibleSections.isNotEmpty()) {
-                                                    items(visibleSections.distinctBy { (section, _) -> section.id }, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
+                                                if (dedupedFeed.discoverySections.isNotEmpty()) {
+                                                    items(dedupedFeed.discoverySections.distinctBy { (section, _) -> section.id }, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
                                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                                             val sectionTitleLower = section.title.lowercase(java.util.Locale.ROOT)
                                                             val sectionIdLower = section.id.lowercase(java.util.Locale.ROOT)
@@ -1386,7 +1421,7 @@ fun MoviesScreen(
                                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                             ) {
-                                                                items(sectionItems.distinctBy { it.compositeId }.take(slot.maxItems), key = { "${section.id}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                                items(sectionItems, key = { "${section.id}_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                     val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                     MoviePosterCard(
                                                                         item = item,
@@ -1595,10 +1630,10 @@ private fun FilterChipPill(
     val colors = LaterboxTheme.colors
     Surface(
         modifier = modifier
-            .heightIn(min = 38.dp)
-            .clip(RoundedCornerShape(19.dp))
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(19.dp),
+        shape = RoundedCornerShape(22.dp),
         color = if (selected) colors.accentPrimary else colors.surfacePrimary,
         border = BorderStroke(
             0.75.dp,

@@ -8,6 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -248,7 +254,7 @@ fun MoviePosterCard(
             if (!item.posterUrl.isNullOrBlank()) {
                 val posterContext = androidx.compose.ui.platform.LocalContext.current
                 val posterRequest = remember(item.posterUrl) {
-                    LaterboxImageRequests.poster(posterContext, item.posterUrl)
+                    LaterboxImageRequests.posterCard(posterContext, item.posterUrl)
                 }
                 AsyncImage(
                     model = posterRequest,
@@ -1783,6 +1789,15 @@ fun PosterViewerDialog(
     onDismiss: () -> Unit
 ) {
     val colors = LaterboxTheme.colors
+    val viewerContext = androidx.compose.ui.platform.LocalContext.current
+    val fullResolutionRequest = remember(imageUrl) {
+        LaterboxImageRequests.fullOriginal(viewerContext, imageUrl)
+    }
+    var zoomScale by remember(imageUrl) { mutableFloatStateOf(1f) }
+    var panOffset by remember(imageUrl) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var containerSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var isLoadingFullRes by remember(imageUrl) { mutableStateOf(imageUrl.isNotBlank()) }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1791,20 +1806,71 @@ fun PosterViewerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f))
-                .clickable(onClick = onDismiss)
+                .onSizeChanged { containerSize = it }
+                .pointerInput(imageUrl) {
+                    detectTapGestures(
+                        onTap = {
+                            if (zoomScale > 1.05f) {
+                                zoomScale = 1f
+                                panOffset = androidx.compose.ui.geometry.Offset.Zero
+                            } else {
+                                onDismiss()
+                            }
+                        },
+                        onDoubleTap = {
+                            if (zoomScale > 1.05f) {
+                                zoomScale = 1f
+                                panOffset = androidx.compose.ui.geometry.Offset.Zero
+                            } else {
+                                zoomScale = 2.5f
+                            }
+                        }
+                    )
+                }
+                .pointerInput(imageUrl) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                        zoomScale = nextScale
+                        panOffset = if (nextScale > 1.01f) {
+                            val maxPanX = ((containerSize.width.takeIf { it > 0 } ?: 1080) * (nextScale - 1f) / 2f)
+                            val maxPanY = ((containerSize.height.takeIf { it > 0 } ?: 1920) * (nextScale - 1f) / 2f)
+                            androidx.compose.ui.geometry.Offset(
+                                x = (panOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
+                                y = (panOffset.y + pan.y).coerceIn(-maxPanY, maxPanY)
+                            )
+                        } else {
+                            androidx.compose.ui.geometry.Offset.Zero
+                        }
+                    }
+                }
                 .testTag("detail_poster_viewer_dialog"),
             contentAlignment = Alignment.Center
         ) {
             AsyncImage(
-                model = imageUrl,
+                model = fullResolutionRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
+                onSuccess = { isLoadingFullRes = false },
+                onError = { isLoadingFullRes = false },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(24.dp)
                     .aspectRatio(2f / 3f)
+                    .graphicsLayer(
+                        scaleX = zoomScale,
+                        scaleY = zoomScale,
+                        translationX = panOffset.x,
+                        translationY = panOffset.y
+                    )
                     .clip(RoundedCornerShape(16.dp))
             )
+            if (isLoadingFullRes) {
+                CircularProgressIndicator(
+                    color = colors.accentPrimary,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
             Surface(
                 shape = CircleShape,
                 color = colors.surfaceElevated.copy(alpha = 0.85f),
@@ -2896,7 +2962,7 @@ fun MoviesSearchSuggestionsDropdown(
                                 if (!summary.posterUrl.isNullOrBlank()) {
                                     val thumbContext = androidx.compose.ui.platform.LocalContext.current
                                     val thumbRequest = remember(summary.posterUrl) {
-                                        LaterboxImageRequests.poster(thumbContext, summary.posterUrl)
+                                        LaterboxImageRequests.posterMicro(thumbContext, summary.posterUrl)
                                     }
                                     AsyncImage(
                                         model = thumbRequest,

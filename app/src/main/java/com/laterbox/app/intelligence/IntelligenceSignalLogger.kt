@@ -540,6 +540,85 @@ class IntelligenceSignalLogger(
         }
     }
 
+    suspend fun logPlaybackFeedback(
+        item: MovieTitleSummary,
+        reaction: TitleReaction?,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        positionMs: Long? = null,
+        durationMs: Long? = null
+    ) {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val ts = nowMs()
+                val isEpisodeScoped = seasonNumber != null && episodeNumber != null
+                // Always persist explicit user Like/Dislike even when intelligence logging is disabled
+                if (isEpisodeScoped) {
+                    userUnderstandingRepository.setEpisodeReaction(
+                        item = item,
+                        seasonNumber = seasonNumber!!,
+                        episodeNumber = episodeNumber!!,
+                        reaction = reaction,
+                        timestampMs = ts
+                    )
+                } else {
+                    userUnderstandingRepository.setTitleReaction(item, reaction, ts)
+                }
+                if (reaction == null || !isActive()) return@withContext
+
+                val facets = TopicExtractor.extractMediaFacets(item)
+                val signalType = when {
+                    isEpisodeScoped && reaction == TitleReaction.LIKE -> "EPISODE_LIKE"
+                    isEpisodeScoped && reaction == TitleReaction.DISLIKE -> "EPISODE_DISLIKE"
+                    reaction == TitleReaction.LIKE -> SIGNAL_TITLE_LIKE
+                    else -> SIGNAL_TITLE_DISLIKE
+                }
+                val strength = if (reaction == TitleReaction.LIKE) 1.0 else -1.0
+                val meta = org.json.JSONObject().apply {
+                    put("reactionScope", if (isEpisodeScoped) "episode" else "title")
+                    put("sourceSurface", "player")
+                    if (seasonNumber != null) put("seasonNumber", seasonNumber)
+                    if (episodeNumber != null) put("episodeNumber", episodeNumber)
+                    if (positionMs != null && positionMs >= 0L) put("positionMs", positionMs)
+                    if (durationMs != null && durationMs > 0L) put("durationMs", durationMs)
+                }
+                insertScopedSignal(
+                    IntelligenceSignalEntity(
+                        signalType = signalType,
+                        surfaceScope = "PLAYER",
+                        sourceSurface = "player",
+                        targetKey = item.stableMediaKey,
+                        topicsCsv = facets.joinToString(",") { it.facetKey },
+                        isMediaCue = true,
+                        strength = strength,
+                        metadataJson = meta.toString(),
+                        createdAtMs = ts
+                    )
+                )
+                if (reaction == TitleReaction.LIKE) {
+                    for (facet in facets) {
+                        val delta = if (facet.facetKey.startsWith("genre:")) 0.22 else 0.08
+                        userUnderstandingRepository.reinforceFacet(
+                            candidate = facet,
+                            delta = delta,
+                            provenance = if (isEpisodeScoped) "Liked episode of ${facet.displayLabel} series" else "Liked a ${facet.displayLabel} title",
+                            evidenceSummary = if (isEpisodeScoped) "Explicit episode like (S${seasonNumber}·E${episodeNumber})" else "Explicit title like (${facet.displayLabel})",
+                            facetType = TasteFacetType.ENDURING_INTEREST,
+                            timestampMs = ts,
+                            signalType = signalType,
+                            signalQuality = 0.42,
+                            isBehavioralEvidence = true
+                        )
+                    }
+                } else {
+                    for (facet in facets.filter { it.facetKey.startsWith("genre:") }) {
+                        userUnderstandingRepository.penalizeFacet(facet.facetKey, 0.03, ts)
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun logDetailOpened(item: MovieTitleSummary) {
         if (!isActive()) return
         runCatching {
