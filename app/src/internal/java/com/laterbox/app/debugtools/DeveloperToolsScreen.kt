@@ -74,7 +74,7 @@ fun DeveloperToolsScreen(
     val clearEnvironmentCaches: () -> Unit = {
         scope.launch {
             runCatching { appContainer.homepageCompositionSnapshotStore.clearAllSnapshots() }
-            runCatching { appContainer.remoteConfigManager.refreshNow() }
+            runCatching { appContainer.remoteConfigManager.onBackendEnvironmentChanged() }
         }
     }
 

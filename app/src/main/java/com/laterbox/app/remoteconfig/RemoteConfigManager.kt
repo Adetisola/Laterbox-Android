@@ -198,6 +198,26 @@ class RemoteConfigManager(
         }
     }
 
+    /**
+     * Called when the active backend origin changes (e.g. Staging <-> Production in Developer Tools).
+     * Immediately restarts the SSE push stream against the new backend and forces a fresh config sync.
+     */
+    fun onBackendEnvironmentChanged() {
+        isSseConnected = false
+        synchronized(pollLock) {
+            configStreamJob?.cancel()
+            configStreamJob = null
+        }
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { repository.loadFromCache() }
+            runCatching { repository.refreshIfNeeded(forceRefresh = true, bypassThrottle = true) }
+            pollRescheduleSignal.tryEmit(Unit)
+            if (isForegrounded && enableSseStream) {
+                ensureConfigStreamLoop()
+            }
+        }
+    }
+
     fun isFeatureEnabled(featureKey: String, defaultValue: Boolean = true): Boolean {
         return currentConfig.isFeatureEnabled(featureKey, defaultValue)
     }

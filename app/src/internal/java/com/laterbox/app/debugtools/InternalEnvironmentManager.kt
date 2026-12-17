@@ -156,11 +156,10 @@ class InternalEnvironmentManager(
             }
             val defaultStaging = normalizeUrl(BuildConfig.DEFAULT_STAGING_API_BASE_URL)
             result.onSuccess { (code, ok) ->
-                val nextState = when {
-                    ok -> StagingConfigState.REACHABLE
-                    target == defaultStaging -> StagingConfigState.NOT_CONFIGURED
-                    else -> StagingConfigState.UNREACHABLE
-                }
+            val nextState = when {
+                ok -> StagingConfigState.REACHABLE
+                else -> StagingConfigState.UNREACHABLE
+            }
                 _status.value = _status.value.copy(
                     stagingState = nextState,
                     lastProbeCode = code,
@@ -168,11 +167,7 @@ class InternalEnvironmentManager(
                     isProbing = false,
                 )
             }.onFailure { err ->
-                val nextState = if (target == defaultStaging) {
-                    StagingConfigState.NOT_CONFIGURED
-                } else {
-                    StagingConfigState.UNREACHABLE
-                }
+                val nextState = StagingConfigState.UNREACHABLE
                 _status.value = _status.value.copy(
                     stagingState = nextState,
                     lastProbeCode = null,
@@ -202,8 +197,11 @@ class InternalEnvironmentManager(
         }
 
         internal fun computeInitialStagingState(stagingUrl: String, defaultPlaceholderUrl: String): StagingConfigState {
-            if (stagingUrl.isBlank()) return StagingConfigState.NOT_CONFIGURED
-            if (stagingUrl == normalizeUrl(defaultPlaceholderUrl)) return StagingConfigState.NOT_CONFIGURED
+            val clean = stagingUrl.trim().lowercase()
+            if (clean.isBlank()) return StagingConfigState.NOT_CONFIGURED
+            if (clean.contains("example.com") || clean.contains("placeholder")) {
+                return StagingConfigState.NOT_CONFIGURED
+            }
             return StagingConfigState.READY
         }
     }
