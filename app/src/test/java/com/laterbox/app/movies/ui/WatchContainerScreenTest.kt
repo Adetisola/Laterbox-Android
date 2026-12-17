@@ -260,7 +260,7 @@ class WatchContainerScreenTest {
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         assertEquals(WatchTabSegment.DOWNLOADS, segment)
-        composeTestRule.onNodeWithTag("downloads_storage_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("downloads_empty_state").assertIsDisplayed()
         maybeSaveVisual("watch_downloads_a02s")
 
         // Switch to Watchlist via contextual bottom bar icon action

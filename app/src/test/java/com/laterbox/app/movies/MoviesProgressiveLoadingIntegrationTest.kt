@@ -271,8 +271,8 @@ class MoviesProgressiveLoadingIntegrationTest {
             assertEquals("Solaris Dawn", vm.heroCarouselState.value.banners.single().title)
             assertEquals("Night Courier", vm.uiState.value.feed?.sections?.single()?.items?.single()?.title)
             composeTestRule.onNodeWithTag("movies_home_list")
-                .performScrollToNode(androidx.compose.ui.test.hasText("Featured Films"))
-            composeTestRule.onNodeWithText("Featured Films").assertIsDisplayed()
+                .performScrollToNode(androidx.compose.ui.test.hasText("Night Courier"))
+            composeTestRule.onNodeWithText("Night Courier").assertIsDisplayed()
         } finally {
             server.shutdown()
             executor.shutdownNow()

@@ -570,7 +570,7 @@ class TvMazeSeriesProvider(
             releaseYear = year,
             rating = rating,
             durationMinutes = runtime,
-            posterUrl = mediumImg ?: originalImg,
+            posterUrl = originalImg ?: mediumImg,
             backdropUrl = null,
             genres = genres,
             summary = cleanSummary,

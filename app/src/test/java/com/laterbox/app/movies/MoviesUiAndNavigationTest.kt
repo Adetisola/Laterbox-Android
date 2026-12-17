@@ -172,7 +172,13 @@ class MoviesUiAndNavigationTest {
                         feed = MoviesHomeFeed(
                             featuredBanners = listOf(sampleMovie),
                             sections = listOf(
-                                BrowseSection("s1", "Playable Classic Cinema", "Public domain", SectionStyle.RAIL, listOf(sampleMovie))
+                                BrowseSection(
+                                    "s1",
+                                    "Playable Classic Cinema",
+                                    "Public domain",
+                                    SectionStyle.RAIL,
+                                    listOf(sampleMovie.copy(id = "classic_2", title = "Metropolis"))
+                                )
                             ),
                             genres = listOf("All", "Comedy"),
                             activeProviderNotice = "Development Sample Mode",
@@ -1488,7 +1494,7 @@ class MoviesUiAndNavigationTest {
                             pick = surpriseMovie,
                             rationale = "Classic wit matching your history"
                         ),
-                        recentlyAddedRail = listOf(sampleMovie),
+                        recentlyAddedRail = listOf(sampleMovie.copy(id = "ra_1", title = "Sunset Boulevard")),
                         availableLanguages = listOf("All", "English", "French")
                     ),
                     onRefresh = {},
