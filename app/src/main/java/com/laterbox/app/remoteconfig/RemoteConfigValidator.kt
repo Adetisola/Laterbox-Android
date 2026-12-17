@@ -124,9 +124,9 @@ object RemoteConfigValidator {
             allowLocalOfflineAccess = maintObj?.optBoolean("allowLocalOfflineAccess", true) ?: true,
             showBannerInNormalMode = maintObj?.optBoolean("showBannerInNormalMode", false) ?: false,
             bannerTone = RemoteBannerTone.fromWire(maintObj?.optString("bannerTone", "success")),
-            startsAt = maintObj?.optString("starts_at", "")?.trim()?.takeIf { it.isNotEmpty() },
-            endsAt = maintObj?.optString("ends_at", "")?.trim()?.takeIf { it.isNotEmpty() },
-            expiresAt = maintObj?.optString("expires_at", "")?.trim()?.takeIf { it.isNotEmpty() },
+            startsAt = maintObj.optNullableTimestamp("starts_at"),
+            endsAt = maintObj.optNullableTimestamp("ends_at"),
+            expiresAt = maintObj.optNullableTimestamp("expires_at"),
         )
 
         // Allowlist-filtered features; unknown keys ignored safely without failure
@@ -761,9 +761,9 @@ object RemoteConfigValidator {
             minVersionCode = minVersion,
             maxVersionCode = maxVersion,
             enabled = true,
-            startsAt = obj.optString("starts_at", "").trim().takeIf { it.isNotEmpty() },
-            endsAt = obj.optString("ends_at", "").trim().takeIf { it.isNotEmpty() },
-            expiresAt = obj.optString("expires_at", "").trim().takeIf { it.isNotEmpty() },
+            startsAt = obj.optNullableTimestamp("starts_at"),
+            endsAt = obj.optNullableTimestamp("ends_at"),
+            expiresAt = obj.optNullableTimestamp("expires_at"),
         )
     }
 
@@ -854,6 +854,13 @@ object RemoteConfigValidator {
             actionDestination = safeDest,
             slides = slides,
         )
+    }
+
+    private fun JSONObject?.optNullableTimestamp(key: String): String? {
+        if (this == null || !has(key) || isNull(key)) return null
+        return optString(key, "").trim().takeIf {
+            it.isNotEmpty() && !it.equals("null", ignoreCase = true)
+        }
     }
 
     private fun sanitizePlainText(raw: String, maxLen: Int): String {

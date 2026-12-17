@@ -143,11 +143,14 @@ internal fun isScheduleWindowActive(
     expiresAt: String?,
     nowEpochMs: Long = System.currentTimeMillis(),
 ): Boolean {
-    if (!startsAt.isNullOrBlank()) {
-        val startMs = parseScheduleEpochMs(startsAt) ?: return false
+    val cleanStart = startsAt?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    if (cleanStart != null) {
+        val startMs = parseScheduleEpochMs(cleanStart) ?: return false
         if (startMs > nowEpochMs) return false
     }
-    val endSource = endsAt?.takeIf { it.isNotBlank() } ?: expiresAt?.takeIf { it.isNotBlank() }
+    val cleanEnd = endsAt?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    val cleanExpires = expiresAt?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    val endSource = cleanEnd ?: cleanExpires
     if (endSource != null) {
         val endMs = parseScheduleEpochMs(endSource) ?: return false
         if (endMs < nowEpochMs) return false
