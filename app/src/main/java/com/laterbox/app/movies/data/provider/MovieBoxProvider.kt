@@ -1261,11 +1261,14 @@ class MovieBoxProvider(
                         }
                     }
                     // Never block stream availability or video start on slow subtitle endpoints;
-                    // take subtitles if already ready (or within 40ms), otherwise MoviePlayerViewModel
-                    // loads them asynchronously via getSubtitles().
+                    // take subtitles if ready within 40ms, otherwise cancel the child coroutine so
+                    // coroutineScope exits immediately (MoviePlayerViewModel loads subtitles async).
                     val subtitles = kotlinx.coroutines.withTimeoutOrNull(40L) {
                         nativeSubtitlesDeferred.await()
-                    }.orEmpty()
+                    } ?: run {
+                        nativeSubtitlesDeferred.cancel()
+                        emptyList()
+                    }
                     val resolvedTitle = titleCache[titleId]
                         ?: nativeOutcome.resolvedTitle?.takeIf { it.isNotBlank() }
                         ?: "Video"
@@ -1307,25 +1310,7 @@ class MovieBoxProvider(
             builder.addQueryParameter("detail_path", dp)
         }
 
-        val (body, fallbackSubtitlesDeferred) = kotlinx.coroutines.coroutineScope {
-            val streamDef = async { executeGet(builder.build()) }
-            val subsDef = async {
-                runCatching {
-                    fetchSubtitlesInternal(
-                        titleId = titleId,
-                        seasonNumber = seasonNumber,
-                        episodeNumber = episodeNumber,
-                        dubSubjectId = null
-                    ).getOrDefault(emptyList())
-                }.getOrDefault(emptyList())
-            }
-            val streamBody = streamDef.await()
-            val readySubs = kotlinx.coroutines.withTimeoutOrNull(15L) { subsDef.await() }
-            if (readySubs == null) {
-                subsDef.cancel()
-            }
-            streamBody to (readySubs ?: emptyList())
-        }
+        val body = executeGet(builder.build())
         val root = JSONObject(body)
         val streamsArray = root.optJSONArray("streams") ?: JSONArray()
 
@@ -1400,18 +1385,10 @@ class MovieBoxProvider(
                 sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
             )
         } else {
-            val subtitles = if (fallbackDubSubjectId.isNullOrBlank()) {
-                fallbackSubtitlesDeferred
-            } else {
-                kotlinx.coroutines.withTimeoutOrNull(40L) {
-                    fetchSubtitlesInternal(
-                        titleId = titleId,
-                        seasonNumber = seasonNumber,
-                        episodeNumber = episodeNumber,
-                        dubSubjectId = fallbackDubSubjectId
-                    ).getOrDefault(emptyList())
-                } ?: fallbackSubtitlesDeferred
-            }
+            // Preserve A6 invariant (never call /captions before /api/stream) and never block
+            // playback availability or player start on an extra serial /captions RTT;
+            // MoviePlayerViewModel fetches subtitles asynchronously via getSubtitles().
+            val subtitles = emptyList<SubtitleTrack>()
             val heading = if (se > 0 && ep > 0) "Season $se · Episode $ep" else null
             val cachedDetailMarkers = markerWindowCache[titleId]
             val introWindow = parseMarkerWindow(root, "intro") ?: cachedDetailMarkers?.first

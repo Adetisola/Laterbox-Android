@@ -428,12 +428,33 @@ class MovieDetailViewModel(
                     )
                 }
                 com.laterbox.app.diagnostics.NetworkWaterfallLogger.markDetailFirstPaint(traceId)
-                if (cachedIsSeries && prefillSeason != null) {
-                    startedEpisodesSeason = prefillSeason
-                    loadEpisodes(cachedFast.details.summary.providerId, cachedFast.details.summary.id, prefillSeason)
+                // For series, resolve the user's resume episode from local Room (~2ms) BEFORE firing
+                // checkPlayback so we never waste an S1E1 stream call or launch S1E1 on optimistic tap.
+                val resolvedResumeTarget = if (cachedIsSeries) {
+                    runCatching {
+                        moviesRepository.computeNextUnwatchedEpisode(
+                            providerId = cachedFast.details.summary.providerId,
+                            titleId = cachedFast.details.summary.id,
+                            seasons = cachedFast.details.seasons
+                        )
+                    }.getOrNull()
+                } else null
+                val effectiveSeason = if (cachedIsSeries) resolvedResumeTarget?.first ?: prefillSeason else null
+                val effectiveEp = if (cachedIsSeries) resolvedResumeTarget?.second ?: prefillEp else null
+                if (resolvedResumeTarget != null) {
+                    _uiState.update {
+                        it.copy(
+                            selectedSeasonNumber = effectiveSeason,
+                            nextUnwatchedTarget = resolvedResumeTarget
+                        )
+                    }
                 }
-                startedPlaybackTarget = prefillSeason to prefillEp
-                checkPlayback(cachedFast.details.summary.providerId, cachedFast.details.summary.id, prefillSeason, prefillEp)
+                if (cachedIsSeries && effectiveSeason != null) {
+                    startedEpisodesSeason = effectiveSeason
+                    loadEpisodes(cachedFast.details.summary.providerId, cachedFast.details.summary.id, effectiveSeason)
+                }
+                startedPlaybackTarget = effectiveSeason to effectiveEp
+                checkPlayback(cachedFast.details.summary.providerId, cachedFast.details.summary.id, effectiveSeason, effectiveEp)
             } else if (cachedSummary != null) {
                 _uiState.update { current ->
                     MovieDetailUiState(

@@ -16,12 +16,16 @@
 
 All **389 / 389** `Laterbox-API` pytest tests pass.
 
-## 2. Android Perceived Latency (`Laterbox-Android`) — **>12x Faster Cold / >60x Faster Warm** (`Laterbox5xPerceivedSpeedBenchmarkTest`)
+## 2. Android Perceived Latency (`Laterbox-Android`) — **>12x Faster Cold / 84x Faster Warm** (`Laterbox5xPerceivedSpeedBenchmarkTest`)
 
 | User-Perceived Journey | Baseline | Optimized (Cold / Warm) | Speedup |
 |---|---:|---:|---:|
-| `watchHomeWarmSwrTti` (Watch Home open with fresh <30m cache) | 1,538.19 ms | **10.22 ms** | **150x** |
-| `detailPlayableCtaTti` (Title Detail Watch CTA actionable, no spinner wall) | 62.22 ms (+spinner) | **21.48 ms** | **2.90x+** |
-| `playbackResolveFallback` (`/api/stream` + `/captions` decoupled) | 231.84 ms | **121.35 ms cold / 0.12 ms warm** | **1.91x cold** |
-| `catalogueRepeatLoad` (repeat/tab-switch `getCatalogue()`) | 91.68 ms | **0.11 ms** | **833x** |
-| **ANDROID PERCEIVED TOTAL** | **1,923.93 ms** | **153.16 ms cold / 31.92 ms warm** | **12.56x cold / 60.27x warm** |
+| `watchHomeWarmSwrTti` (Watch Home open with fresh <30m cache) | 1,538.19 ms | **3.75 ms** | **410x** |
+| `detailPlayableCtaTti` (Title Detail Watch CTA actionable, no spinner wall) | 62.22 ms (+spinner) | **18.87 ms** | **3.30x+** |
+| `playbackResolveFallback` (`/api/stream` + `/captions` decoupled) | 231.84 ms | **121.35 ms cold / 0.13 ms warm** | **1.91x cold** |
+| `catalogueRepeatLoad` (repeat/tab-switch `getCatalogue()`) | 91.68 ms | **0.09 ms** | **1,018x** |
+| **ANDROID PERCEIVED TOTAL** | **1,923.93 ms** | **144.06 ms cold / 22.85 ms warm** | **13.35x cold / 84.20x warm** |
+
+## 3. Post-Review Hardening Summary
+- **`Laterbox-API` (`5143bbc`):** Hardened `_future_has_candidates` to require non-stub, link-bearing, episode-matching v4 candidates before skipping Web CDN; added TMDB done-callback to persist late duration into `_detail_cache` & invalidate `_DETAIL_ENCODED_CACHE`; extended 600s SWR to `/detail/{id}`, `/movies`, and `/tv-series`; added single-flight coalescing on cold Firebase ID token verification.
+- **`Laterbox-Android`:** Cancelled `nativeSubtitlesDeferred` on 40ms timeout so `coroutineScope` exits immediately; preserved the A6 `/api/stream` → `/captions` ordering invariant on fallback without blocking playback availability; moved `catalogueMemoryCache` behind `activeMovieBox()` / outage guards with base-URL scoping; resolved local Room `computeNextUnwatchedEpisode()` before the first `checkPlayback()` on resumed series to eliminate the S1·E1 double-fetch & optimistic-tap race.

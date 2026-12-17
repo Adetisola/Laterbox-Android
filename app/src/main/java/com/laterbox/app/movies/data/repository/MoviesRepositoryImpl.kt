@@ -715,21 +715,6 @@ class MoviesRepositoryImpl(
         val effectiveCountry = country?.takeUnless { it.equals("All", ignoreCase = true) }
         val effectiveYear = year?.takeUnless { it.equals("All", ignoreCase = true) }
 
-        val catalogueCacheKey = buildString {
-            append(kind?.wireValue ?: "all").append('|')
-            append(page).append('|').append(pageSize).append('|')
-            append(effectiveGenre.orEmpty()).append('|')
-            append(sort.name).append('|')
-            append(effectiveCountry.orEmpty()).append('|')
-            append(effectiveYear.orEmpty())
-        }
-        val nowMs = nowMs()
-        catalogueMemoryCache[catalogueCacheKey]?.let { entry ->
-            if (entry.expiresAtMs > nowMs) {
-                return@withContext Result.success(entry.page)
-            }
-        }
-
         val mb = activeMovieBox()
         if (mb == null) {
             val disabledErr = MovieBoxApiException(
@@ -742,6 +727,24 @@ class MoviesRepositoryImpl(
                 recordPrimaryFallback("catalogue:${kind?.name?.lowercase(Locale.US) ?: "all"}", disabledErr, screenId = "catalogue")
             }
             return@withContext Result.failure(disabledErr)
+        }
+
+        val catalogueCacheKey = buildString {
+            append(mb.activeBaseUrl()).append('|')
+            append(kind?.wireValue ?: "all").append('|')
+            append(page).append('|').append(pageSize).append('|')
+            append(effectiveGenre.orEmpty()).append('|')
+            append(sort.name).append('|')
+            append(effectiveCountry.orEmpty()).append('|')
+            append(effectiveYear.orEmpty())
+        }
+        if (_movieBoxAvailability.value.status != MovieBoxAvailabilityStatus.UNAVAILABLE) {
+            val nowMs = nowMs()
+            catalogueMemoryCache[catalogueCacheKey]?.let { entry ->
+                if (entry.expiresAtMs > nowMs) {
+                    return@withContext Result.success(entry.page)
+                }
+            }
         }
 
         if (kind == MediaKind.SHORT_DRAMA &&
