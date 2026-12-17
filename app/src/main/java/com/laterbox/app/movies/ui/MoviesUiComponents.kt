@@ -169,6 +169,11 @@ fun MovieRatingBadge(
     }
 }
 
+private val POSTER_CARD_SHAPE = RoundedCornerShape(14.dp)
+private val POSTER_BOTTOM_GRADIENT = Brush.verticalGradient(
+    listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MoviePosterCard(
@@ -223,9 +228,9 @@ fun MoviePosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(POSTER_CARD_SHAPE)
                 .background(colors.surfaceSecondary)
-                .border(0.75.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                .border(0.75.dp, colors.borderSubtle, POSTER_CARD_SHAPE)
         ) {
             val posterBlurBitmap = rememberDecodedBlurHash(
                 blurHash = item.posterBlurHash,
@@ -271,11 +276,7 @@ fun MoviePosterCard(
                     .fillMaxWidth()
                     .height(44.dp)
                     .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
-                        )
-                    )
+                    .background(POSTER_BOTTOM_GRADIENT)
             )
 
             // Contextual menu (top-right)

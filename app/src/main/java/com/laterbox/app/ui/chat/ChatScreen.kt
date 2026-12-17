@@ -305,6 +305,11 @@ fun ChatScreen(
                         onQuickPromptClick = onQuickPromptClick
                     )
                 } else {
+                    val firstUserPromptIndex = remember(uiState.messages) {
+                        uiState.messages.indexOfFirst {
+                            it.role == ChatRole.USER.name && it.content.isNotBlank()
+                        }
+                    }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -316,7 +321,11 @@ fun ChatScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(spacing.md)
                     ) {
-                        itemsIndexed(uiState.messages, key = { _, msg -> msg.id }) { index, message ->
+                        itemsIndexed(
+                            items = uiState.messages,
+                            key = { _, msg -> msg.id },
+                            contentType = { _, msg -> msg.role }
+                        ) { index, message ->
                             val isActiveStreamingBubble =
                                 uiState.isStreaming && message.id == uiState.streamingAssistantMessageId
                             val displayedContent = if (isActiveStreamingBubble) {
@@ -324,11 +333,8 @@ fun ChatScreen(
                             } else {
                                 message.content
                             }
-                            val hasPrecedingUserPrompt = remember(uiState.messages, index) {
-                                uiState.messages.subList(0, index).any {
-                                    it.role == ChatRole.USER.name && it.content.isNotBlank()
-                                }
-                            }
+                            val hasPrecedingUserPrompt =
+                                firstUserPromptIndex in 0 until index
                             ChatMessageBubble(
                                 message = message,
                                 displayedContent = displayedContent,

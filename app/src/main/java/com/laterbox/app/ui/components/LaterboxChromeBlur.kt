@@ -86,8 +86,18 @@ object LaterboxChromeBlurTokens {
     val LightSpecularHighlight: Color = Color.White.copy(alpha = 0.72f)
 }
 
+private data class HazeStyleCacheKey(
+    val baseColorArgb: Long,
+    val isDark: Boolean,
+    val blurRadiusVal: Float,
+    val noiseFactor: Float
+)
+
+private val hazeStyleCache = java.util.concurrent.ConcurrentHashMap<HazeStyleCacheKey, HazeStyle>()
+
 /**
- * Builds the theme-calibrated [HazeStyle] for Laterbox frosted-glass chrome.
+ * Builds the theme-calibrated [HazeStyle] for Laterbox frosted-glass chrome, cached by key
+ * to avoid per-recomposition `HazeStyle` and `List` allocations on hot chrome bars.
  */
 internal fun buildLaterboxHazeStyle(
     baseColor: Color,
@@ -95,16 +105,19 @@ internal fun buildLaterboxHazeStyle(
     blurRadius: Dp = LaterboxChromeBlurTokens.BlurRadius,
     noiseFactor: Float = LaterboxChromeBlurTokens.NoiseFactor
 ): HazeStyle {
-    val tintBase = if (isDark) LaterboxChromeBlurTokens.DarkTintBase else LaterboxChromeBlurTokens.LightTintBase
-    val activeTintAlpha = if (isDark) LaterboxChromeBlurTokens.DarkActiveTintAlpha else LaterboxChromeBlurTokens.LightActiveTintAlpha
-    val fallbackAlpha = if (isDark) LaterboxChromeBlurTokens.DarkFallbackAlpha else LaterboxChromeBlurTokens.LightFallbackAlpha
-    return HazeStyle(
-        backgroundColor = baseColor,
-        tints = listOf(HazeTint(tintBase.copy(alpha = activeTintAlpha))),
-        blurRadius = blurRadius,
-        noiseFactor = noiseFactor,
-        fallbackTint = HazeTint(tintBase.copy(alpha = fallbackAlpha))
-    )
+    val key = HazeStyleCacheKey(baseColor.value.toLong(), isDark, blurRadius.value, noiseFactor)
+    return hazeStyleCache.getOrPut(key) {
+        val tintBase = if (isDark) LaterboxChromeBlurTokens.DarkTintBase else LaterboxChromeBlurTokens.LightTintBase
+        val activeTintAlpha = if (isDark) LaterboxChromeBlurTokens.DarkActiveTintAlpha else LaterboxChromeBlurTokens.LightActiveTintAlpha
+        val fallbackAlpha = if (isDark) LaterboxChromeBlurTokens.DarkFallbackAlpha else LaterboxChromeBlurTokens.LightFallbackAlpha
+        HazeStyle(
+            backgroundColor = baseColor,
+            tints = listOf(HazeTint(tintBase.copy(alpha = activeTintAlpha))),
+            blurRadius = blurRadius,
+            noiseFactor = noiseFactor,
+            fallbackTint = HazeTint(tintBase.copy(alpha = fallbackAlpha))
+        )
+    }
 }
 
 /**

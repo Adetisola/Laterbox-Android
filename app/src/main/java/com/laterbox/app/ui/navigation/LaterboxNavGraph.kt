@@ -1810,12 +1810,14 @@ fun LaterboxApp(
                                 }
                             }
                             val moviesUiState by moviesHomeViewModel.uiState.collectAsStateWithLifecycle()
-                            val savedWatchScrollAnchor by moviesHomeViewModel.savedScrollAnchor.collectAsStateWithLifecycle()
+                            // Read savedScrollAnchor.value inside the one-shot restore effect instead of
+                            // collecting it as Compose state so scrolling never recomposes the entire Movies route.
                             LaunchedEffect(
                                 moviesHomeListState,
                                 moviesUiState.feedSessionState.activeSnapshotOrNull() != null
                             ) {
                                 val activeSnapshot = moviesUiState.feedSessionState.activeSnapshotOrNull()
+                                val savedWatchScrollAnchor = moviesHomeViewModel.savedScrollAnchor.value
                                 if (activeSnapshot != null &&
                                     savedWatchScrollAnchor.processSessionId == activeSnapshot.processSessionId &&
                                     moviesHomeListState.firstVisibleItemIndex == 0 &&
@@ -1838,10 +1840,24 @@ fun LaterboxApp(
                             }
                             LaunchedEffect(moviesHomeListState, moviesHomeViewModel) {
                                 androidx.compose.runtime.snapshotFlow {
-                                    moviesHomeListState.firstVisibleItemIndex to moviesHomeListState.firstVisibleItemScrollOffset
-                                }.collect { (idx, offset) ->
-                                    if (moviesHomeViewModel.feedSessionState.value.activeSnapshotOrNull() != null) {
+                                    Triple(
+                                        moviesHomeListState.isScrollInProgress,
+                                        moviesHomeListState.firstVisibleItemIndex,
+                                        moviesHomeListState.firstVisibleItemScrollOffset
+                                    )
+                                }.collect { (scrolling, idx, offset) ->
+                                    if (!scrolling && moviesHomeViewModel.feedSessionState.value.activeSnapshotOrNull() != null) {
                                         moviesHomeViewModel.saveScrollAnchor(idx, offset)
+                                    }
+                                }
+                            }
+                            androidx.compose.runtime.DisposableEffect(moviesHomeListState, moviesHomeViewModel) {
+                                onDispose {
+                                    if (moviesHomeViewModel.feedSessionState.value.activeSnapshotOrNull() != null) {
+                                        moviesHomeViewModel.saveScrollAnchor(
+                                            moviesHomeListState.firstVisibleItemIndex,
+                                            moviesHomeListState.firstVisibleItemScrollOffset
+                                        )
                                     }
                                 }
                             }
