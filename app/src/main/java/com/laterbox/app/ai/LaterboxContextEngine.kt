@@ -133,7 +133,29 @@ class LaterboxContextEngine(
         }
         val recentlyViewedDef = async {
             try {
-                database.moviesDao().getRecentlyViewedSnapshot(8)
+                database.moviesDao().getRecentlyViewedSnapshot(20)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+        val trailerHistoryDef = async {
+            try {
+                database.moviesDao().observeTrailerHistory(10).first()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+        val recentSearchesDef = async {
+            try {
+                database.moviesDao().observeRecentSearches(10).first()
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+        val likedTitlesDef = async {
+            try {
+                database.intelligenceDao().getAllTitleFeedbackSnapshot()
+                    .filter { it.reaction.equals("LIKE", ignoreCase = true) }
             } catch (_: Throwable) {
                 emptyList()
             }
@@ -198,6 +220,9 @@ class LaterboxContextEngine(
         val watchlistItems = watchlistItemsDef.await()
         val viewingHistory = viewingHistoryDef.await()
         val recentlyViewed = recentlyViewedDef.await()
+        val trailerHistory = trailerHistoryDef.await()
+        val recentSearches = recentSearchesDef.await()
+        val likedTitles = likedTitlesDef.await()
         val activeMovieReminders = activeMovieRemindersDef.await()
         val seriesPrefs = seriesPrefsDef.await()
         val collectionMedia = collectionMediaDef.await()
@@ -257,9 +282,9 @@ class LaterboxContextEngine(
         val remoteExperienceIntelligence = rc?.isFeatureEnabled(RemoteCapabilities.KEY_EXPERIENCE_INTELLIGENCE) ?: true
 
         val activeProviderNames = buildList {
-            if (remoteProviderMoviebox) add("Live Streaming Catalogue")
-            if (remoteProviderInternetArchive) add("Internet Archive")
-            if (remoteProviderTvmaze) add("TV Series Guide")
+            if (remoteProviderMoviebox) add("Laterbox Catalogue")
+            if (remoteProviderInternetArchive) add("Classic Film Catalogue")
+            if (remoteProviderTvmaze) add("TV Episode Guide")
         }
         val moviesProvidersSummary = when {
             onlineServicesPaused -> "Paused during maintenance (offline library available)"
@@ -368,8 +393,18 @@ class LaterboxContextEngine(
         val rankedHistory = rankByKeywords(nonTrailerHistory, keywords, 8) { h ->
             "${h.title} ${h.kind} ${h.episodeLabel.orEmpty()}"
         }
-        val rankedRecentlyViewed = rankByKeywords(recentlyViewed, keywords, 5) { rv ->
+        val rankedRecentlyViewed = rankByKeywords(recentlyViewed, keywords, 8) { rv ->
             "${rv.title} ${rv.kind} ${rv.genresCsv}"
+        }
+        val rankedLikedTitles = rankByKeywords(likedTitles, keywords, 8) { lt ->
+            "${lt.title} ${lt.kind} ${lt.genresCsv}"
+        }
+        val collectionNameById = collectionsList.associate { it.id to it.name }
+        val rankedCollectionMedia = rankByKeywords(collectionMedia, keywords, 10) { cm ->
+            "${cm.title} ${cm.kind} ${collectionNameById[cm.collectionId].orEmpty()}"
+        }
+        val rankedTrailers = rankByKeywords(trailerHistory, keywords, 6) { tr ->
+            "${tr.title} ${tr.kind}"
         }
         val mutedSeriesCount = seriesPrefs.count { it.remindersMuted }
 
@@ -539,12 +574,48 @@ class LaterboxContextEngine(
             }
 
             if (rankedRecentlyViewed.isNotEmpty()) {
-                appendLine("\nMovies & TV Recently Viewed (max ${rankedRecentlyViewed.size}):")
+                appendLine("\nMovies & TV Recently Viewed / Opened Detail Pages (max ${rankedRecentlyViewed.size}):")
                 for (rv in rankedRecentlyViewed) {
                     append("- [providerId=${sanitize(rv.providerId, 30)} titleId=${sanitize(rv.titleId, 60)}] ")
                     append("title=\"${sanitize(rv.title, 70)}\" kind=${rv.kind}")
                     rv.releaseYear?.let { append(" year=$it") }
                     appendLine()
+                }
+            }
+
+            if (rankedLikedTitles.isNotEmpty()) {
+                appendLine("\nMovies & TV Liked Titles (max ${rankedLikedTitles.size}):")
+                for (lt in rankedLikedTitles) {
+                    append("- [providerId=${sanitize(lt.providerId, 30)} titleId=${sanitize(lt.titleId, 60)}] ")
+                    append("title=\"${sanitize(lt.title, 70)}\" kind=${lt.kind}")
+                    if (lt.genresCsv.isNotBlank()) append(" genres=\"${sanitize(lt.genresCsv, 60)}\"")
+                    appendLine()
+                }
+            }
+
+            if (rankedCollectionMedia.isNotEmpty()) {
+                appendLine("\nMovies & TV Items in Collections (max ${rankedCollectionMedia.size}):")
+                for (cm in rankedCollectionMedia) {
+                    val colName = collectionNameById[cm.collectionId]?.let { sanitize(it, 40) } ?: "Collection"
+                    append("- [providerId=${sanitize(cm.providerId, 30)} titleId=${sanitize(cm.titleId, 60)}] ")
+                    append("title=\"${sanitize(cm.title, 70)}\" kind=${cm.kind} collection=\"$colName\"")
+                    cm.releaseYear?.let { append(" year=$it") }
+                    appendLine()
+                }
+            }
+
+            if (rankedTrailers.isNotEmpty()) {
+                appendLine("\nMovies & TV Watched Trailers (max ${rankedTrailers.size}):")
+                for (tr in rankedTrailers) {
+                    append("- [providerId=${sanitize(tr.providerId, 30)} titleId=${sanitize(tr.titleId, 60)}] ")
+                    appendLine("title=\"${sanitize(tr.title, 70)}\" kind=${tr.kind}")
+                }
+            }
+
+            if (recentSearches.isNotEmpty()) {
+                val cleanSearches = recentSearches.map { sanitize(it, 50) }.filter { it.isNotBlank() }.distinct().take(8)
+                if (cleanSearches.isNotEmpty()) {
+                    appendLine("\nRecent Movies & TV Searches: ${cleanSearches.joinToString(", ")}")
                 }
             }
 

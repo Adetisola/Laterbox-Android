@@ -57,6 +57,7 @@ import com.laterbox.app.ui.theme.InterFamily
 import com.laterbox.app.ui.theme.JetBrainsMonoFamily
 import com.laterbox.app.ui.theme.LaterboxColors
 import com.laterbox.app.ui.theme.LaterboxTheme
+import com.laterbox.app.ui.theme.NewsreaderFamily
 import com.laterbox.app.ui.util.BrowserLauncher
 import kotlinx.coroutines.delay
 import org.commonmark.ext.autolink.AutolinkExtension
@@ -103,6 +104,8 @@ private val COMMONMARK_PARSER: Parser = Parser.builder()
     .build()
 
 private val TRIPLE_BACKTICK_REGEX = Regex("```")
+private val DOUBLE_ASTERISK_REGEX = Regex("(?<!\\\\)\\*\\*")
+private val INLINE_BACKTICK_REGEX = Regex("(?<!`)`(?!`)")
 
 internal fun normalizeStreamingMarkdown(markdown: String, isStreaming: Boolean): String {
     if (!isStreaming || markdown.isEmpty()) return markdown
@@ -111,6 +114,18 @@ internal fun normalizeStreamingMarkdown(markdown: String, isStreaming: Boolean):
     val fenceCount = TRIPLE_BACKTICK_REGEX.findAll(normalized).count()
     if (fenceCount % 2 == 1) {
         normalized += "\n```"
+        return normalized
+    }
+    // Close dangling inline backtick or bold delimiters on the last line while streaming
+    val lastLine = normalized.substringAfterLast('\n')
+    val inlineTicks = INLINE_BACKTICK_REGEX.findAll(lastLine).count()
+    if (inlineTicks % 2 == 1) {
+        normalized += "`"
+    } else {
+        val boldCount = DOUBLE_ASTERISK_REGEX.findAll(lastLine).count()
+        if (boldCount % 2 == 1) {
+            normalized += "**"
+        }
     }
     return normalized
 }
@@ -225,10 +240,10 @@ fun MarkdownText(
     val typography = LaterboxTheme.typography
     val context = LocalContext.current
     val palette = rememberMarkdownPalette(colors = colors, isUserMessage = isUserMessage)
-    val baseBodyStyle = remember(typography, palette.textPrimary) {
+    val baseBodyStyle = remember(typography, palette.textPrimary, isUserMessage) {
         typography.bodyPrimary.copy(
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
+            fontSize = if (isUserMessage) 14.sp else 14.5.sp,
+            lineHeight = if (isUserMessage) 20.sp else 21.5.sp,
             color = palette.textPrimary
         )
     }
@@ -259,7 +274,7 @@ fun MarkdownText(
         } else {
             Column(
                 modifier = modifier,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isUserMessage) 8.dp else 10.dp)
             ) {
                 RenderBlockNodes(
                     nodes = topLevelNodes,
@@ -678,21 +693,25 @@ private fun headingStyleForLevel(
 ): TextStyle {
     return when (level) {
         1 -> baseBodyStyle.copy(
-            fontSize = 19.sp,
-            lineHeight = 25.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.2).sp
+            fontFamily = NewsreaderFamily,
+            fontSize = 20.sp,
+            lineHeight = 26.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.25).sp
         )
         2 -> baseBodyStyle.copy(
-            fontSize = 17.sp,
-            lineHeight = 23.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.15).sp
+            fontFamily = NewsreaderFamily,
+            fontSize = 18.sp,
+            lineHeight = 24.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.2).sp
         )
         3 -> baseBodyStyle.copy(
-            fontSize = 15.5.sp,
-            lineHeight = 21.sp,
-            fontWeight = FontWeight.SemiBold
+            fontFamily = NewsreaderFamily,
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.1).sp
         )
         4 -> baseBodyStyle.copy(
             fontSize = 14.5.sp,

@@ -38,10 +38,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +98,7 @@ import com.laterbox.app.ui.components.LaterboxPrimaryButton
 import com.laterbox.app.ui.components.LaterboxShapeTokens
 import com.laterbox.app.ui.components.MarkdownText
 import com.laterbox.app.ui.components.laterboxBackdropSource
+import com.laterbox.app.ui.components.laterboxFrostedChrome
 import com.laterbox.app.ui.theme.LaterboxTheme
 
 @Composable
@@ -139,6 +144,7 @@ fun ChatScreen(
     onClearAttachedContext: () -> Unit = {},
     onSelectConversation: (String) -> Unit = {},
     onConversationSearchQueryChange: (String) -> Unit = {},
+    onRenameConversationById: ((String, String) -> Unit)? = null,
     onDeleteConversationById: ((String) -> Unit)? = null,
     onAttachTitle: (AttachedTitleReference) -> Unit = {},
     onRemoveAttachedTitle: (String) -> Unit = {},
@@ -153,10 +159,11 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     var showContextTransparencyDialog by remember { mutableStateOf(false) }
     var showHistoryPanel by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf(false) }
+    var pendingRenameTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var pendingDeleteTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val chatHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
+    var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
@@ -178,12 +185,13 @@ fun ChatScreen(
         }
     }
 
-    if (showRenameDialog && uiState.activeConversationId != null) {
-        var draftTitle by remember(uiState.activeConversationId, uiState.activeConversationTitle) {
-            mutableStateOf(uiState.activeConversationTitle)
+    val renameTarget = pendingRenameTarget
+    if (renameTarget != null) {
+        var draftTitle by remember(renameTarget.first, renameTarget.second) {
+            mutableStateOf(renameTarget.second)
         }
         AlertDialog(
-            onDismissRequest = { showRenameDialog = false },
+            onDismissRequest = { pendingRenameTarget = null },
             containerColor = colors.surfaceElevated,
             title = {
                 Text(
@@ -207,10 +215,15 @@ fun ChatScreen(
                 TextButton(
                     enabled = draftTitle.trim().isNotEmpty(),
                     onClick = {
+                        val targetId = renameTarget.first
                         val trimmed = draftTitle.trim()
-                        showRenameDialog = false
+                        pendingRenameTarget = null
                         if (trimmed.isNotEmpty()) {
-                            onRenameConversation(trimmed)
+                            if (onRenameConversationById != null) {
+                                onRenameConversationById(targetId, trimmed)
+                            } else if (targetId == uiState.activeConversationId) {
+                                onRenameConversation(trimmed)
+                            }
                         }
                     }
                 ) {
@@ -218,7 +231,7 @@ fun ChatScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRenameDialog = false }) {
+                TextButton(onClick = { pendingRenameTarget = null }) {
                     Text("Cancel", color = colors.textSecondary)
                 }
             }
@@ -263,177 +276,235 @@ fun ChatScreen(
             .background(colors.backgroundPrimary)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Editorial Chat Header: Back button (when navigated to), thread title (tappable to rename), New Chat + History
-            if (onBackClick != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(horizontal = spacing.sm, vertical = spacing.xs)
-                        .testTag("chat_header"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.ArrowLeft,
-                        contentDescription = "Back",
-                        onClick = onBackClick,
-                        modifier = Modifier.testTag("chat_back_button")
-                    )
-                    Spacer(modifier = Modifier.width(spacing.xs))
-                    val headerTitle = uiState.activeConversationTitle
-                        .takeIf { uiState.activeConversationId != null && it.isNotBlank() && it != "New conversation" }
-                        ?: "Laterbox Assistant"
-                    Text(
-                        text = headerTitle,
-                        style = typography.editorialTitle.copy(fontSize = 18.sp, lineHeight = 24.sp),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(LaterboxShapeTokens.Chip)
-                            .clickable(enabled = uiState.activeConversationId != null) {
-                                showRenameDialog = true
-                            }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                    )
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Chat,
-                        contentDescription = "New chat",
-                        onClick = onNewChatClick,
-                        modifier = Modifier.testTag("chat_new_chat_button")
-                    )
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Menu,
-                        contentDescription = "Conversation history",
-                        selected = showHistoryPanel,
-                        onClick = { showHistoryPanel = !showHistoryPanel },
-                        modifier = Modifier.testTag("chat_history_panel_button")
-                    )
-                }
-            } else {
-                com.laterbox.app.ui.components.LaterboxBrandedTopBar(
-                    translucent = true,
-                    hazeState = chatHazeState,
-                    modifier = Modifier.testTag("chat_header")
-                ) {
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Chat,
-                        contentDescription = "New chat",
-                        onClick = onNewChatClick,
-                        modifier = Modifier.testTag("chat_new_chat_button")
-                    )
-                    LaterboxIconButton(
-                        iconRes = LaterboxIcons.Menu,
-                        contentDescription = "Conversation history",
-                        selected = showHistoryPanel,
-                        onClick = { showHistoryPanel = !showHistoryPanel },
-                        modifier = Modifier.testTag("chat_history_panel_button")
-                    )
-                }
+            val topBarHeightDp = with(density) {
+                if (topBarHeightPx > 0) topBarHeightPx.toDp() else 60.dp
             }
+            val hasStatusBanners = !uiState.assistantEnabled ||
+                uiState.manifestOutOfSync ||
+                uiState.statusNotice != null ||
+                (!uiState.aiDisclosureAccepted && uiState.assistantEnabled)
 
-            if (!uiState.assistantEnabled) {
-                LaterboxBanner(
-                    text = "Laterbox Assistant is currently disabled in Settings.",
-                    isWarning = true,
-                    actionText = "Settings",
-                    onActionClick = onOpenAiSettings,
-                    modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
-                )
-            }
-
-            if (uiState.manifestOutOfSync) {
-                LaterboxBanner(
-                    text = "Assistant features updated; review Settings if needed.",
-                    isWarning = true,
-                    actionText = "Settings",
-                    onActionClick = onOpenAiSettings,
-                    modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
-                )
-            }
-
-            uiState.statusNotice?.let { notice ->
-                LaterboxBanner(
-                    text = notice,
-                    actionText = "Dismiss",
-                    onActionClick = onDismissNotice,
-                    modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
-                )
-            }
-
-            if (!uiState.aiDisclosureAccepted && uiState.assistantEnabled) {
-                AiDisclosureConsentCard(
-                    onAccept = onAcceptAiDisclosure,
-                    onOpenSettings = onOpenAiSettings,
-                    modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
-                )
-            }
-
-            // Messages or Starter Prompts
+            // Frosted backdrop content area: messages scroll directly behind the translucent header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .laterboxBackdropSource(chatHazeState)
             ) {
-                if (uiState.messages.isEmpty()) {
-                    ChatEmptyStarter(
-                        assistantEnabled = uiState.assistantEnabled,
-                        aiDisclosureAccepted = uiState.aiDisclosureAccepted,
-                        attachedContext = uiState.attachedContext,
-                        newChatRotationSeed = uiState.newChatRotationSeed,
-                        onQuickPromptClick = onQuickPromptClick
-                    )
-                } else {
-                    val firstUserPromptIndex = remember(uiState.messages) {
-                        uiState.messages.indexOfFirst {
-                            it.role == ChatRole.USER.name && it.content.isNotBlank()
-                        }
-                    }
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = spacing.base,
-                            end = spacing.base,
-                            top = spacing.sm,
-                            bottom = 16.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(spacing.md)
-                    ) {
-                        itemsIndexed(
-                            items = uiState.messages,
-                            key = { _, msg -> msg.id },
-                            contentType = { _, msg -> msg.role }
-                        ) { index, message ->
-                            val isActiveStreamingBubble =
-                                uiState.isStreaming && message.id == uiState.streamingAssistantMessageId
-                            val displayedContent = if (isActiveStreamingBubble) {
-                                uiState.streamingPartialText
-                            } else {
-                                message.content
-                            }
-                            val hasPrecedingUserPrompt =
-                                firstUserPromptIndex in 0 until index
-                            ChatMessageBubble(
-                                message = message,
-                                displayedContent = displayedContent,
-                                isStreamingThis = isActiveStreamingBubble,
-                                isAnyStreaming = uiState.isStreaming,
-                                hasPrecedingUserPrompt = hasPrecedingUserPrompt,
-                                onRetry = { onRetryMessage(message.id) },
-                                onActionClick = onActionClick,
-                                onTrackedActionClick = onTrackedActionClick,
-                                onMarkdownLinkClick = onMarkdownLinkClick,
-                                onMessageCopied = onMessageCopied,
-                                isTtsLoading = ttsLoadingMessageId == message.id,
-                                isTtsPlaying = ttsPlayingMessageId == message.id,
-                                onReadAloudClick = onReadAloudClick,
-                                sources = uiState.messageSourcesById[message.id].orEmpty(),
-                                userAttachments = uiState.messageAttachmentsById[message.id]
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .laterboxBackdropSource(chatHazeState)
+                ) {
+                    if (hasStatusBanners) {
+                        Spacer(modifier = Modifier.height(topBarHeightDp))
+                        if (!uiState.assistantEnabled) {
+                            LaterboxBanner(
+                                text = "Laterbox Assistant is currently disabled in Settings.",
+                                isWarning = true,
+                                actionText = "Settings",
+                                onActionClick = onOpenAiSettings,
+                                modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
                             )
                         }
+
+                        if (uiState.manifestOutOfSync) {
+                            LaterboxBanner(
+                                text = "Assistant features updated; review Settings if needed.",
+                                isWarning = true,
+                                actionText = "Settings",
+                                onActionClick = onOpenAiSettings,
+                                modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
+                            )
+                        }
+
+                        uiState.statusNotice?.let { notice ->
+                            LaterboxBanner(
+                                text = notice,
+                                actionText = "Dismiss",
+                                onActionClick = onDismissNotice,
+                                modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
+                            )
+                        }
+
+                        if (!uiState.aiDisclosureAccepted && uiState.assistantEnabled) {
+                            AiDisclosureConsentCard(
+                                onAccept = onAcceptAiDisclosure,
+                                onOpenSettings = onOpenAiSettings,
+                                modifier = Modifier.padding(horizontal = spacing.base, vertical = spacing.xs)
+                            )
+                        }
+                    }
+
+                    // Messages or Starter Prompts
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        if (uiState.messages.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = if (hasStatusBanners) 0.dp else topBarHeightDp)
+                            ) {
+                                ChatEmptyStarter(
+                                    assistantEnabled = uiState.assistantEnabled,
+                                    aiDisclosureAccepted = uiState.aiDisclosureAccepted,
+                                    attachedContext = uiState.attachedContext,
+                                    newChatRotationSeed = uiState.newChatRotationSeed,
+                                    onQuickPromptClick = onQuickPromptClick
+                                )
+                            }
+                        } else {
+                            val firstUserPromptIndex = remember(uiState.messages) {
+                                uiState.messages.indexOfFirst {
+                                    it.role == ChatRole.USER.name && it.content.isNotBlank()
+                                }
+                            }
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = spacing.base,
+                                    end = spacing.base,
+                                    top = if (hasStatusBanners) spacing.sm else topBarHeightDp + spacing.sm,
+                                    bottom = 16.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(spacing.md)
+                            ) {
+                                itemsIndexed(
+                                    items = uiState.messages,
+                                    key = { _, msg -> msg.id },
+                                    contentType = { _, msg -> msg.role }
+                                ) { index, message ->
+                                    val isActiveStreamingBubble =
+                                        uiState.isStreaming && message.id == uiState.streamingAssistantMessageId
+                                    val displayedContent = if (isActiveStreamingBubble) {
+                                        uiState.streamingPartialText
+                                    } else {
+                                        message.content
+                                    }
+                                    val hasPrecedingUserPrompt =
+                                        firstUserPromptIndex in 0 until index
+                                    ChatMessageBubble(
+                                        message = message,
+                                        displayedContent = displayedContent,
+                                        isStreamingThis = isActiveStreamingBubble,
+                                        isAnyStreaming = uiState.isStreaming,
+                                        hasPrecedingUserPrompt = hasPrecedingUserPrompt,
+                                        onRetry = { onRetryMessage(message.id) },
+                                        onActionClick = onActionClick,
+                                        onTrackedActionClick = onTrackedActionClick,
+                                        onMarkdownLinkClick = onMarkdownLinkClick,
+                                        onMessageCopied = onMessageCopied,
+                                        isTtsLoading = ttsLoadingMessageId == message.id,
+                                        isTtsPlaying = ttsPlayingMessageId == message.id,
+                                        onReadAloudClick = onReadAloudClick,
+                                        sources = uiState.messageSourcesById[message.id].orEmpty(),
+                                        userAttachments = uiState.messageAttachmentsById[message.id]
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Flush Frosted Editorial Header matching Home / Inbox / Watch backdrop chrome
+                if (onBackClick != null) {
+                    val festiveState = com.laterbox.app.festive.LocalFestiveExperienceState.current
+                    val festiveSurfaceActive = com.laterbox.app.festive.LocalFestiveSurfaceActive.current
+                    val showHeaderFrost = festiveSurfaceActive && festiveState.isFrostedHeaderEnabled
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .laterboxFrostedChrome(
+                                hazeState = chatHazeState,
+                                baseColor = colors.surfacePrimary,
+                                isDark = colors.isDark
+                            )
+                            .let { mod ->
+                                with(com.laterbox.app.festive.FestiveHeaderFrostHelper) {
+                                    mod.applyFrost(showHeaderFrost, colors.isDark)
+                                }
+                            }
+                            .onSizeChanged { topBarHeightPx = it.height }
+                            .testTag("chat_header")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = spacing.base, vertical = spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+                        ) {
+                            LaterboxIconButton(
+                                iconRes = LaterboxIcons.ArrowLeft,
+                                contentDescription = "Back",
+                                onClick = onBackClick,
+                                modifier = Modifier.testTag("chat_back_button")
+                            )
+                            val headerTitle = uiState.activeConversationTitle
+                                .takeIf { uiState.activeConversationId != null && it.isNotBlank() && it != "New conversation" }
+                                ?: "Laterbox Assistant"
+                            Text(
+                                text = headerTitle,
+                                style = typography.editorialTitle.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(LaterboxShapeTokens.Chip)
+                                    .clickable(enabled = uiState.activeConversationId != null) {
+                                        val activeId = uiState.activeConversationId
+                                        if (activeId != null) {
+                                            pendingRenameTarget = activeId to uiState.activeConversationTitle
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                            )
+                            LaterboxIconButton(
+                                iconRes = LaterboxIcons.Chat,
+                                contentDescription = "New chat",
+                                onClick = onNewChatClick,
+                                modifier = Modifier.testTag("chat_new_chat_button")
+                            )
+                            LaterboxIconButton(
+                                iconRes = LaterboxIcons.Menu,
+                                contentDescription = "Conversation history",
+                                selected = showHistoryPanel,
+                                onClick = { showHistoryPanel = !showHistoryPanel },
+                                modifier = Modifier.testTag("chat_history_panel_button")
+                            )
+                        }
+                        HorizontalDivider(
+                            thickness = spacing.hairline,
+                            color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.55f else 0.72f)
+                        )
+                    }
+                } else {
+                    com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+                        translucent = true,
+                        hazeState = chatHazeState,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .onSizeChanged { topBarHeightPx = it.height }
+                            .testTag("chat_header")
+                    ) {
+                        LaterboxIconButton(
+                            iconRes = LaterboxIcons.Chat,
+                            contentDescription = "New chat",
+                            onClick = onNewChatClick,
+                            modifier = Modifier.testTag("chat_new_chat_button")
+                        )
+                        LaterboxIconButton(
+                            iconRes = LaterboxIcons.Menu,
+                            contentDescription = "Conversation history",
+                            selected = showHistoryPanel,
+                            onClick = { showHistoryPanel = !showHistoryPanel },
+                            modifier = Modifier.testTag("chat_history_panel_button")
+                        )
                     }
                 }
             }
@@ -684,12 +755,10 @@ fun ChatScreen(
                     showHistoryPanel = false
                     onNewChatClick()
                 },
-                onRenameActive = if (uiState.activeConversationId != null) {
-                    {
-                        showHistoryPanel = false
-                        showRenameDialog = true
-                    }
-                } else null,
+                onRenameConversation = { id, currentTitle ->
+                    showHistoryPanel = false
+                    pendingRenameTarget = id to currentTitle
+                },
                 onDeleteConversation = { id ->
                     val targetTitle = uiState.conversationSearchResults.firstOrNull { it.id == id }?.title
                         ?: uiState.activeConversationTitle.ifBlank { "this conversation" }
@@ -998,7 +1067,7 @@ private fun ChatHistorySidePanel(
     onSearchQueryChange: (String) -> Unit,
     onSelectConversation: (String) -> Unit,
     onNewChat: () -> Unit,
-    onRenameActive: (() -> Unit)?,
+    onRenameConversation: (id: String, currentTitle: String) -> Unit,
     onDeleteConversation: (String) -> Unit,
     onOpenAssistantInfo: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -1175,18 +1244,49 @@ private fun ChatHistorySidePanel(
                                         )
                                     }
                                 }
-                                if (isActive && onRenameActive != null) {
+                                var menuExpanded by remember(conv.id) { mutableStateOf(false) }
+                                Box {
                                     LaterboxIconButton(
                                         iconRes = LaterboxIcons.MoreVertical,
-                                        contentDescription = "Rename conversation",
-                                        onClick = onRenameActive
+                                        contentDescription = "Conversation options",
+                                        onClick = { menuExpanded = true },
+                                        modifier = Modifier.testTag("chat_history_more_${conv.id}")
                                     )
+                                    DropdownMenu(
+                                        expanded = menuExpanded,
+                                        onDismissRequest = { menuExpanded = false },
+                                        containerColor = colors.surfaceElevated
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Rename",
+                                                    style = typography.uiMedium,
+                                                    color = colors.textPrimary
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onRenameConversation(conv.id, conv.title)
+                                            },
+                                            modifier = Modifier.testTag("chat_history_rename_${conv.id}")
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Delete",
+                                                    style = typography.uiMedium,
+                                                    color = colors.statusDanger
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onDeleteConversation(conv.id)
+                                            },
+                                            modifier = Modifier.testTag("chat_history_delete_${conv.id}")
+                                        )
+                                    }
                                 }
-                                LaterboxIconButton(
-                                    iconRes = LaterboxIcons.Delete,
-                                    contentDescription = "Delete conversation",
-                                    onClick = { onDeleteConversation(conv.id) }
-                                )
                             }
                         }
                     }
@@ -1298,7 +1398,8 @@ internal fun ChatMessageBubble(
     val toastController = com.laterbox.app.ui.components.LocalLaterboxToastController.current
     val isUser = message.role == ChatRole.USER.name
     val visibleBubbleContent = remember(displayedContent, isUser) {
-        if (isUser) stripTransportMetadataForDisplay(displayedContent) else displayedContent
+        if (isUser) stripTransportMetadataForDisplay(displayedContent)
+        else sanitizeAssistantProseForDisplay(displayedContent)
     }
 
     val trackedActions = remember(message.actionsJson) {
@@ -1319,7 +1420,7 @@ internal fun ChatMessageBubble(
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier.widthIn(max = if (isUser) 312.dp else 348.dp),
             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
         ) {
             if (isUser && userAttachments != null && !userAttachments.isEmpty) {
@@ -1337,8 +1438,11 @@ internal fun ChatMessageBubble(
                 border = if (isUser) null else BorderStroke(spacing.hairline, colors.borderSubtle)
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(
+                        horizontal = if (isUser) 14.dp else 15.dp,
+                        vertical = if (isUser) 10.dp else 12.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (isStreamingThis && visibleBubbleContent.isBlank()) {
                         Row(
@@ -1363,6 +1467,15 @@ internal fun ChatMessageBubble(
                             isStreaming = isStreamingThis,
                             selectable = !isStreamingThis,
                             onLinkClick = onMarkdownLinkClick
+                        )
+                    } else if (!isUser && sources.isEmpty() &&
+                        message.status != ChatMessageStatus.FAILED.name &&
+                        message.status != ChatMessageStatus.CANCELLED.name
+                    ) {
+                        Text(
+                            text = "Couldn't generate a reply. Tap Retry to try again.",
+                            style = typography.bodySecondary.copy(fontSize = 13.sp),
+                            color = colors.textSecondary
                         )
                     }
 
@@ -1630,4 +1743,29 @@ internal fun ChatMessageBubble(
             }
         }
     }
+}
+
+private val LEAKED_BRACKET_ID_REGEX = Regex(
+    """\s*\[(?:providerId|titleId|linkId|taskId|assetId|collectionId)\s*=[^\]]*]""",
+    RegexOption.IGNORE_CASE
+)
+private val LEAKED_PAREN_ID_REGEX = Regex(
+    """\s*\((?:(?:providerId|titleId|linkId|taskId|assetId|collectionId)\s*[:=][^)]*)\)""",
+    RegexOption.IGNORE_CASE
+)
+private val LEAKED_INLINE_ID_REGEX = Regex(
+    """\b(?:providerId|titleId|linkId|taskId|assetId|collectionId)\s*[:=]\s*['"]?[A-Za-z0-9_:\-]+['"]?""",
+    RegexOption.IGNORE_CASE
+)
+private val LEAKED_PROVIDER_BRAND_REGEX = Regex("""\b(?:MovieBox|TVMaze|TVmaze|TMDB)\b""")
+private val MULTI_SPACE_REGEX = Regex("""[ \t]{2,}""")
+
+internal fun sanitizeAssistantProseForDisplay(raw: String): String {
+    if (raw.isEmpty()) return raw
+    return raw
+        .replace(LEAKED_BRACKET_ID_REGEX, "")
+        .replace(LEAKED_PAREN_ID_REGEX, "")
+        .replace(LEAKED_INLINE_ID_REGEX, "")
+        .replace(LEAKED_PROVIDER_BRAND_REGEX, "Laterbox")
+        .replace(MULTI_SPACE_REGEX, " ")
 }

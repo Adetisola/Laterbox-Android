@@ -1367,6 +1367,7 @@ fun LaterboxApp(
                                 onNewChatClick = { chatViewModel.startNewChat() },
                                 onSelectConversation = chatViewModel::selectConversation,
                                 onConversationSearchQueryChange = chatViewModel::onConversationSearchQueryChange,
+                                onRenameConversationById = chatViewModel::renameConversation,
                                 onDeleteConversationById = chatViewModel::deleteConversation,
                                 onAttachTitle = chatViewModel::attachTitleReference,
                                 onRemoveAttachedTitle = chatViewModel::removeAttachedTitle,

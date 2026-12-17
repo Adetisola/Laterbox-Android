@@ -340,7 +340,7 @@ class LaterboxContextEngineTest {
 
             assertTrue(built.contextBlock.contains("Maintenance notice: Online streaming is paused for upgrades."))
             assertTrue(built.contextBlock.contains("Online services: Paused (maintenance)"))
-            assertTrue(built.contextBlock.contains("MovieBox=off, Internet Archive=on, TVMaze=off"))
+            assertTrue(built.contextBlock.contains("Streaming Catalogue=off, Classic Film Catalogue=on, TV Episode Guide=off"))
             assertTrue(built.contextBlock.contains("Evaluated Capability States (Manifest v3):"))
             assertTrue(built.contextBlock.contains("movies.discovery_and_library): DISABLED"))
             assertTrue(built.contextBlock.contains("downloads.media_extraction): CONDITIONALLY_AVAILABLE"))

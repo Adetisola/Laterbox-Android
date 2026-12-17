@@ -1830,27 +1830,22 @@ class ChatViewModel(
                     )
                 }
 
-                if (!receivedTerminal && accumulated.isNotEmpty()) {
+                if (!receivedTerminal) {
                     receivedTerminal = true
-                    val parsed = AssistantActionHandler.parseModelResponse(accumulated.toString())
-                    val cleanReply = GeminiClient.redactSecrets(parsed.displayText)
-                    val trackedActions = AssistantActionHandler.toTrackedActions(parsed.actions)
+                    val partial = GeminiClient.redactSecrets(accumulated.toString()).trim()
                     withContext(NonCancellable) {
                         chatRepository.updateAssistantMessage(
                             messageId = placeholder.id,
                             conversationId = conversationId,
-                            content = cleanReply,
-                            status = ChatMessageStatus.COMPLETE,
-                            actionsJson = AssistantActionHandler.toTrackedJsonList(trackedActions)
+                            content = partial,
+                            status = ChatMessageStatus.FAILED,
+                            errorMessage = if (partial.isEmpty()) {
+                                "No response was received. Tap Retry to try again."
+                            } else {
+                                "Response was interrupted before finishing. Tap Retry to try again."
+                            }
                         )
                     }
-                    launchContextualTitleGeneration(conversationId, latestPrompt, cleanReply)
-                    processMessageActionsAfterCompletion(
-                        conversationId = conversationId,
-                        messageId = placeholder.id,
-                        trackedActions = trackedActions,
-                        prefs = prefs
-                    )
                 }
             } catch (ce: CancellationException) {
                 if (!receivedTerminal) {

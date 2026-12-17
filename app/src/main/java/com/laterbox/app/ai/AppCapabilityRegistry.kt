@@ -95,7 +95,7 @@ data class CapabilitySnapshot(
     val assistantEnabled: Boolean = true,
     val smartRemindersEnabled: Boolean = true,
     val quietHoursSummary: String = "Enabled (22:00–08:00)",
-    val moviesProvidersSummary: String = "Live Streaming Catalogue, Internet Archive, TV Series Guide",
+    val moviesProvidersSummary: String = "Laterbox Catalogue, Classic Film Catalogue, TV Episode Guide",
     val moviesWatchlistCount: Int = 0,
     val moviesInProgressCount: Int = 0,
     val moviesCompletedCount: Int = 0,
@@ -351,9 +351,9 @@ object AppCapabilityRegistry {
     fun evaluateCapabilities(snapshot: CapabilitySnapshot): List<ResolvedCapabilityItem> {
         val clientVer = snapshot.clientVersionCode
         val providerStates = listOf(
-            "MovieBox" to snapshot.providerMovieboxEnabled,
-            "Internet Archive" to snapshot.providerInternetArchiveEnabled,
-            "TVMaze" to snapshot.providerTvmazeEnabled
+            "Streaming Catalogue" to snapshot.providerMovieboxEnabled,
+            "Classic Film Catalogue" to snapshot.providerInternetArchiveEnabled,
+            "TV Episode Guide" to snapshot.providerTvmazeEnabled
         )
         val enabledProviders = providerStates.filter { it.second }.map { it.first }
         val disabledProviders = providerStates.filterNot { it.second }.map { it.first }
@@ -589,10 +589,10 @@ object AppCapabilityRegistry {
         appendLine("- AI Assistant: ${if (snapshot.assistantEnabled) "Enabled" else "Disabled"}")
         appendLine("- Smart Reminders: ${if (snapshot.smartRemindersEnabled) "Enabled" else "Disabled"} (Quiet Hours: ${snapshot.quietHoursSummary})")
         appendLine(
-            "- Active catalogue providers: " +
-                "MovieBox=${if (snapshot.providerMovieboxEnabled) "on" else "off"}, " +
-                "Internet Archive=${if (snapshot.providerInternetArchiveEnabled) "on" else "off"}, " +
-                "TVMaze=${if (snapshot.providerTvmazeEnabled) "on" else "off"}"
+            "- Active Laterbox catalogue services: " +
+                "Streaming Catalogue=${if (snapshot.providerMovieboxEnabled) "on" else "off"}, " +
+                "Classic Film Catalogue=${if (snapshot.providerInternetArchiveEnabled) "on" else "off"}, " +
+                "TV Episode Guide=${if (snapshot.providerTvmazeEnabled) "on" else "off"}"
         )
         appendLine(
             "- Movies & TV Personal Library (${snapshot.moviesProvidersSummary}): " +

@@ -100,8 +100,8 @@ class AppCapabilityRegistryTest {
         val partialEval = AppCapabilityRegistry.evaluateCapabilities(partialProviderSnapshot).associateBy { it.id }
         val discovery = partialEval["movies.discovery_and_library"]!!
         assertEquals(CapabilityAvailability.CONDITIONALLY_AVAILABLE, discovery.status)
-        assertTrue(discovery.reason.orEmpty().contains("Disabled: MovieBox"))
-        assertTrue(discovery.reason.orEmpty().contains("Internet Archive, TVMaze"))
+        assertTrue(discovery.reason.orEmpty().contains("Disabled: Streaming Catalogue"))
+        assertTrue(discovery.reason.orEmpty().contains("Classic Film Catalogue, TV Episode Guide"))
 
         val allProvidersOffSnapshot = CapabilitySnapshot(
             clientVersionCode = 84,
