@@ -177,7 +177,7 @@ class ReminderComposerPreviewTest {
         }
 
         composeTestRule.onNodeWithText(
-            "Enable sparkle Assistant access across Home, Inbox, Watch, Collections, articles, and titles"
+            "Enable conversational Assistant access from the dock bar, articles, movies & shows, collections, and transcripts"
         ).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("floating Message bar", substring = true).assertDoesNotExist()
         maybeSaveVisual("reminders_ai_settings_a02s")
