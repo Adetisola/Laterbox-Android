@@ -191,6 +191,7 @@ class LaterboxClientHeadersInterceptor(
     private val channel: String = "public",
     private val packageName: String = "com.laterbox.app",
     private val backendOperationAllowedProvider: () -> Boolean = { true },
+    private val onServerConfigRevisionObserved: ((Int) -> Unit)? = null,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -233,6 +234,10 @@ class LaterboxClientHeadersInterceptor(
         } else if (response.isSuccessful) {
             versionGate?.onSupportedBackendResponse(original.url.encodedPath)
         }
+        val observedRev = response.header(HEADER_CONFIG_REV)?.trim()?.toIntOrNull()
+        if (observedRev != null && observedRev >= 0 && !original.url.encodedPath.startsWith("/config/v1/")) {
+            onServerConfigRevisionObserved?.invoke(observedRev)
+        }
         return response
     }
 
@@ -242,6 +247,7 @@ class LaterboxClientHeadersInterceptor(
         const val HEADER_VERSION_NAME = "X-Laterbox-Version-Name"
         const val HEADER_CHANNEL = "X-Laterbox-Channel"
         const val HEADER_PACKAGE = "X-Laterbox-Package"
+        const val HEADER_CONFIG_REV = "X-Laterbox-Config-Rev"
         const val CLIENT_ANDROID = "android"
 
         fun isLaterboxBackendUrl(requestUrl: HttpUrl, backendBaseUrl: String): Boolean {

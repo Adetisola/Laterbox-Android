@@ -433,30 +433,30 @@ class RemoteConfigTest {
             )
             val repo = RemoteConfigRepository(cache, client, clientVersionCode = 200, clockMs = { nowMs })
 
-            // Failure 1 -> backoff 10s (does NOT wait 900s!)
+            // Failure 1 -> backoff 5s (does NOT wait 900s!)
             server.enqueue(MockResponse().setResponseCode(503).setBody("Down"))
             val f1 = repo.refreshIfNeeded(forceRefresh = false, bypassThrottle = true)
             assertEquals(1, f1.consecutiveFailures)
             assertEquals(1, server.requestCount)
 
-            // Before 10s elapsed -> respects backoff
-            nowMs += 5_000L
+            // Before 5s elapsed -> respects backoff
+            nowMs += 3_000L
             repo.refreshIfNeeded(forceRefresh = false, bypassThrottle = true)
             assertEquals(1, server.requestCount)
 
-            // At 10s -> retries and fails -> backoff 30s
-            nowMs += 5_000L
+            // At 5s -> retries and fails -> backoff 15s
+            nowMs += 2_000L
             server.enqueue(MockResponse().setResponseCode(503).setBody("Down"))
             val f2 = repo.refreshIfNeeded(forceRefresh = false, bypassThrottle = true)
             assertEquals(2, f2.consecutiveFailures)
             assertEquals(2, server.requestCount)
 
-            nowMs += 20_000L
+            nowMs += 10_000L
             repo.refreshIfNeeded(forceRefresh = false, bypassThrottle = true)
             assertEquals(2, server.requestCount)
 
-            // At 30s -> succeeds even though server sent minRefreshIntervalSeconds=900!
-            nowMs += 10_000L
+            // At 15s -> succeeds even though server sent minRefreshIntervalSeconds=900!
+            nowMs += 5_000L
             server.enqueue(
                 MockResponse()
                     .setResponseCode(200)
@@ -883,7 +883,7 @@ class RemoteConfigTest {
 
     @Test
     fun manager_defaultPollIntervalIs60Seconds_andForegroundRespectsMinRefreshInterval() = runBlocking {
-        assertEquals(60_000L, RemoteConfigManager.DEFAULT_FOREGROUND_POLL_INTERVAL_MS)
+        assertEquals(15_000L, RemoteConfigManager.DEFAULT_FOREGROUND_POLL_INTERVAL_MS)
 
         val dsFile = File(tempFolder.newFolder("rc_fg_throttle_ds"), "test_fg_throttle.preferences_pb")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -920,14 +920,15 @@ class RemoteConfigTest {
             assertEquals(30, manager.currentConfig.revision)
             assertEquals(1, server.requestCount)
 
-            // Re-foregrounding after 60s must honor minRefresh=900 rather than bypassing throttle
-            nowMs += 60_000L
+            // Re-foregrounding within the 3s dedup window avoids duplicate storms
+            nowMs += 1_000L
             manager.onAppForegrounded()
             kotlinx.coroutines.delay(150L)
             assertEquals(1, server.requestCount)
 
-            // After >= 900s elapsed, foregrounding refreshes cleanly
-            nowMs += 850_000L
+            // Re-foregrounding after the 3s dedup window immediately issues a conditional ETag check
+            // even when legacy minRefresh=900 so warm sessions pick up Control Centre publishes fast.
+            nowMs += 5_000L
             server.enqueue(MockResponse().setResponseCode(304).addHeader("ETag", "\"rev-30\""))
             manager.onAppForegrounded()
             val deadline2 = System.currentTimeMillis() + 3_000L

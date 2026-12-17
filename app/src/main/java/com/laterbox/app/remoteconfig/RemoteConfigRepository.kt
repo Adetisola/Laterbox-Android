@@ -264,6 +264,16 @@ class RemoteConfigRepository(
         }
     }
 
+    suspend fun streamConfigUpdates(
+        lastKnownRevision: Int?,
+        onConnected: () -> Unit = {},
+        onRevisionEvent: suspend (Int) -> Unit,
+    ): Boolean = client.streamConfigUpdates(
+        lastKnownRevision = lastKnownRevision,
+        onConnected = onConnected,
+        onRevisionEvent = onRevisionEvent,
+    )
+
     suspend fun dismissAnnouncement(id: String) {
         val activeItem = _state.value.activeConfig.announcements.firstOrNull { it.id == id }
         cache.dismissAnnouncement(activeItem?.dismissalKey() ?: id)
@@ -274,11 +284,11 @@ class RemoteConfigRepository(
     }
 
     companion object {
-        private const val MIN_POLL_INTERVAL_SECONDS = 60
+        private const val MIN_POLL_INTERVAL_SECONDS = 15
         private const val MAX_POLL_INTERVAL_SECONDS = 86_400
-        private const val MIN_BYPASS_DEDUP_MS = 5_000L
-        private const val STALE_SERVER_RETRY_MS = 30_000L
+        private const val MIN_BYPASS_DEDUP_MS = 3_000L
+        private const val STALE_SERVER_RETRY_MS = 15_000L
         private const val QUOTA_BACKOFF_MS = 300_000L
-        private val FAILURE_BACKOFF_MS = longArrayOf(10_000L, 30_000L, 60_000L, 300_000L, 900_000L)
+        private val FAILURE_BACKOFF_MS = longArrayOf(5_000L, 15_000L, 30_000L, 120_000L, 300_000L)
     }
 }

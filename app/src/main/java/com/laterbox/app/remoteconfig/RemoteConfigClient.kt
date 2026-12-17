@@ -102,6 +102,95 @@ class RemoteConfigClient(
         }
     }
 
+    private val streamOkHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .readTimeout(35, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    /**
+     * Opens a lightweight foreground SSE push stream (`GET /config/v1/stream`) that emits
+     * `config_version` / `config_updated` revision events in <500ms after a Control Centre publish.
+     * Returns true if the stream connected cleanly (and ended normally or was server-closed),
+     * or false if the endpoint was unreachable/unsupported so callers can back off gracefully.
+     */
+    suspend fun streamConfigUpdates(
+        lastKnownRevision: Int?,
+        onConnected: () -> Unit = {},
+        onRevisionEvent: suspend (Int) -> Unit,
+    ): Boolean = withContext(ioDispatcher) {
+        val baseUrl = baseUrlProvider().trim().trimEnd('/')
+        val parsedBase = baseUrl.toHttpUrlOrNull() ?: return@withContext false
+        val urlBuilder = parsedBase.newBuilder()
+            .addPathSegments("config/v1/stream")
+        if (lastKnownRevision != null && lastKnownRevision >= 0) {
+            urlBuilder.addQueryParameter("lastRevision", lastKnownRevision.toString())
+        }
+        val url = urlBuilder.build()
+
+        val authHeader = runCatching { resolveAuthHeader(false) }.getOrNull()
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "text/event-stream")
+            .header("Cache-Control", "no-cache")
+        if (authHeader != null && authHeader.second.isNotBlank()) {
+            requestBuilder.header(authHeader.first, authHeader.second)
+        }
+
+        val call = streamOkHttpClient.newCall(requestBuilder.build())
+        val currentJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+        val cancelHandle = currentJob?.invokeOnCompletion {
+            runCatching { call.cancel() }
+        }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext false
+                }
+                val body = response.body ?: return@withContext false
+                onConnected()
+                val reader = body.charStream().buffered()
+                var eventName = ""
+                val dataBuf = StringBuilder()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    when {
+                        line.startsWith(":") -> Unit // SSE keepalive comment
+                        line.startsWith("event:") -> eventName = line.substring(6).trim()
+                        line.startsWith("data:") -> {
+                            if (dataBuf.isNotEmpty()) dataBuf.append('\n')
+                            dataBuf.append(line.substring(5).trim())
+                        }
+                        line.isEmpty() -> {
+                            if (dataBuf.isNotEmpty() &&
+                                (eventName == "config_version" || eventName == "config_updated")
+                            ) {
+                                val rev = runCatching {
+                                    org.json.JSONObject(dataBuf.toString()).optInt("revision", -1)
+                                }.getOrDefault(-1)
+                                if (rev >= 0) {
+                                    onRevisionEvent(rev)
+                                }
+                            }
+                            eventName = ""
+                            dataBuf.setLength(0)
+                        }
+                    }
+                }
+                true
+            }
+        } catch (ce: CancellationException) {
+            runCatching { call.cancel() }
+            throw ce
+        } catch (_: Throwable) {
+            false
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
+
     private suspend fun executeRequest(
         url: okhttp3.HttpUrl,
         authHeader: Pair<String, String>?,

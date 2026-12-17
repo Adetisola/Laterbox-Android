@@ -112,10 +112,10 @@ class RemoteConfigPropagationAndIsolationTest {
             val repo = RemoteConfigRepository(cache, client, clientVersionCode = 98, clockMs = { nowMs })
             val manager = RemoteConfigManager(repository = repo, applicationScope = scope, clockMs = { nowMs })
 
-            // Default before any fetch: 60s
-            assertEquals(60_000L, manager.computeNextPollDelayMs(nowEpochMs = nowMs))
+            // Default before any fetch: 15s (fast foreground fallback cap)
+            assertEquals(15_000L, manager.computeNextPollDelayMs(nowEpochMs = nowMs))
 
-            // Server configures minRefreshIntervalSeconds = 120
+            // Server configures minRefreshIntervalSeconds = 120 -> effective poll capped at 15s when SSE disconnected
             serverA.enqueue(
                 MockResponse()
                     .setResponseCode(200)
@@ -126,17 +126,17 @@ class RemoteConfigPropagationAndIsolationTest {
             )
             repo.refreshIfNeeded(forceRefresh = false)
             assertEquals(120_000L, manager.state.value.effectivePollIntervalMs)
-            assertEquals(120_000L, manager.computeNextPollDelayMs(nowEpochMs = nowMs))
+            assertEquals(15_000L, manager.computeNextPollDelayMs(nowEpochMs = nowMs))
 
-            // After 30s elapsed, remaining delay is 90s
-            assertEquals(90_000L, manager.computeNextPollDelayMs(nowEpochMs = nowMs + 30_000L))
+            // After 5s elapsed, remaining delay is 10s
+            assertEquals(10_000L, manager.computeNextPollDelayMs(nowEpochMs = nowMs + 5_000L))
 
-            // Transient failure schedules shorter retry wakeup (10s)
+            // Transient failure schedules shorter retry wakeup (5s)
             nowMs += 130_000L
             serverA.enqueue(MockResponse().setResponseCode(503))
             repo.refreshIfNeeded(forceRefresh = false)
             assertEquals(1, manager.state.value.consecutiveFailures)
-            assertEquals(10_000L, manager.computeNextPollDelayMs(nowEpochMs = nowMs))
+            assertEquals(5_000L, manager.computeNextPollDelayMs(nowEpochMs = nowMs))
         } finally {
             scope.cancel()
         }
@@ -174,15 +174,15 @@ class RemoteConfigPropagationAndIsolationTest {
             assertEquals("stale", afterStale200.lastServerCacheStatus)
             assertEquals(90, afterStale200.lastServerCacheAgeSec)
             assertEquals(0L, afterStale200.lastSuccessfulFetchEpochMs)
-            assertEquals(nowMs + 30_000L, afterStale200.nextRetryAtEpochMs)
+            assertEquals(nowMs + 15_000L, afterStale200.nextRetryAtEpochMs)
 
             // 2. Calling again at +10s is bounded (no request storm)
             nowMs += 10_000L
             repo.refreshIfNeeded(forceRefresh = false)
             assertEquals(1, serverA.requestCount)
 
-            // 3. At +31s (before 300s minRefresh!), retry fires; if server returns stale 304, retry is rescheduled again
-            nowMs += 21_000L
+            // 3. At +16s (before 300s minRefresh!), retry fires; if server returns stale 304, retry is rescheduled again
+            nowMs += 6_000L
             serverA.enqueue(
                 MockResponse()
                     .setResponseCode(304)
@@ -194,10 +194,10 @@ class RemoteConfigPropagationAndIsolationTest {
             assertEquals(2, serverA.requestCount)
             assertEquals("stale", afterStale304.lastServerCacheStatus)
             assertEquals(0L, afterStale304.lastSuccessfulFetchEpochMs)
-            assertEquals(nowMs + 30_000L, afterStale304.nextRetryAtEpochMs)
+            assertEquals(nowMs + 15_000L, afterStale304.nextRetryAtEpochMs)
 
-            // 4. At +31s more, server recovers with fresh 200 -> confirmed!
-            nowMs += 31_000L
+            // 4. At +16s more, server recovers with fresh 200 -> confirmed!
+            nowMs += 16_000L
             serverA.enqueue(
                 MockResponse()
                     .setResponseCode(200)
@@ -325,5 +325,59 @@ class RemoteConfigPropagationAndIsolationTest {
         assertNull(
             RemoteConfigLayoutHelper.resolveAdaptiveUpdatePrompt(disabledPolicy, 89, dismissedInSession = false),
         )
+    }
+
+    @Test
+    fun observedServerRevisionHeader_andSseStreamPush_propagateNewRevisionImmediately() = runBlocking {
+        val dsFile = File(tempFolder.newFolder("rc_fast_push"), "fast_push.preferences_pb")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val nowMs = 1_795_600_000_000L
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) { dsFile }
+            val cache = RemoteConfigCache(dataStore) { serverA.url("/").toString().trimEnd('/') }
+            val client = RemoteConfigClient(
+                okHttpClient = OkHttpClient(),
+                baseUrlProvider = { serverA.url("/").toString().trimEnd('/') },
+                appCheckTokenProvider = { "token" },
+                clientVersionCode = 98,
+                clientVersionName = "1.0.98",
+                clockMs = { nowMs },
+            )
+            val repo = RemoteConfigRepository(cache, client, clientVersionCode = 98, clockMs = { nowMs })
+            val manager = RemoteConfigManager(
+                repository = repo,
+                applicationScope = scope,
+                clockMs = { nowMs },
+                enableSseStream = false,
+            )
+
+            // Initial fetch gets rev 50 with legacy minRefresh=900
+            serverA.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("ETag", "\"rev-50\"")
+                    .setBody(payloadJson(revision = 50, minRefresh = 900, festiveEnabled = false))
+            )
+            repo.refreshIfNeeded(forceRefresh = false)
+            assertEquals(50, manager.currentConfig.revision)
+            assertFalse(manager.currentConfig.festiveExperience.enabled)
+
+            // Piggybacked X-Laterbox-Config-Rev: 51 immediately bypasses 900s and fetches rev 51!
+            serverA.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("ETag", "\"rev-51\"")
+                    .setBody(payloadJson(revision = 51, minRefresh = 900, festiveEnabled = true))
+            )
+            manager.onObservedServerRevision(51)
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (manager.currentConfig.revision != 51 && System.currentTimeMillis() < deadline) {
+                kotlinx.coroutines.delay(25L)
+            }
+            assertEquals(51, manager.currentConfig.revision)
+            assertTrue(manager.currentConfig.festiveExperience.enabled)
+        } finally {
+            scope.cancel()
+        }
     }
 }

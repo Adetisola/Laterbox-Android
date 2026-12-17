@@ -191,6 +191,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             channel = com.laterbox.app.BuildConfig.APP_CHANNEL,
             packageName = com.laterbox.app.BuildConfig.APPLICATION_ID,
             backendOperationAllowedProvider = { internalDebugTools.isBackendOperationAllowed() },
+            onServerConfigRevisionObserved = { rev -> remoteConfigManager.onObservedServerRevision(rev) },
         )
     }
 

@@ -99,7 +99,7 @@ enum class RemoteUiSurface(val wireValue: String) {
 }
 
 data class RemoteGeneralPolicy(
-    val minRefreshIntervalSeconds: Int = 60,
+    val minRefreshIntervalSeconds: Int = 15,
     val staleCacheMaxAgeSeconds: Int = 604800,
 )
 

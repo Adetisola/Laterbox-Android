@@ -19,6 +19,7 @@ class RemoteConfigManager(
     private val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val foregroundPollIntervalMs: Long = DEFAULT_FOREGROUND_POLL_INTERVAL_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val enableSseStream: Boolean = (foregroundPollIntervalMs == DEFAULT_FOREGROUND_POLL_INTERVAL_MS),
 ) {
     val state: StateFlow<RemoteConfigState> = repository.state
 
@@ -34,8 +35,11 @@ class RemoteConfigManager(
 
     @Volatile
     private var isForegrounded: Boolean = false
+    @Volatile
+    private var isSseConnected: Boolean = false
     private val pollLock = Any()
     private var foregroundPollingJob: Job? = null
+    private var configStreamJob: Job? = null
     private val pollRescheduleSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     fun initializeNonBlocking(startupNetworkDelayMs: Long = DEFAULT_STARTUP_NETWORK_DELAY_MS) {
@@ -44,7 +48,9 @@ class RemoteConfigManager(
             if (startupNetworkDelayMs > 0L) {
                 delay(startupNetworkDelayMs)
             }
-            runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = false) }
+            // Bypass the long minRefreshIntervalSeconds throttle on cold start so a conditional
+            // ETag 304 check runs immediately (deduped at 3s) and picks up Control Centre changes in ~200ms.
+            runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = true) }
             pollRescheduleSignal.tryEmit(Unit)
         }
     }
@@ -52,17 +58,40 @@ class RemoteConfigManager(
     fun onAppForegrounded() {
         isForegrounded = true
         ensureForegroundPollingLoop()
+        if (enableSseStream) {
+            ensureConfigStreamLoop()
+        }
         applicationScope.launch(Dispatchers.IO) {
-            runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = false) }
+            // Immediately check with conditional ETag 304 on warm foreground resume (3s dedup).
+            runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = true) }
             pollRescheduleSignal.tryEmit(Unit)
         }
     }
 
     fun onAppBackgrounded() {
         isForegrounded = false
+        isSseConnected = false
         synchronized(pollLock) {
             foregroundPollingJob?.cancel()
             foregroundPollingJob = null
+            configStreamJob?.cancel()
+            configStreamJob = null
+        }
+    }
+
+    /**
+     * Called from [LaterboxClientHeadersInterceptor] whenever any backend API response carries
+     * `X-Laterbox-Config-Rev`. Triggers an immediate refresh if the server has a newer revision.
+     */
+    fun onObservedServerRevision(serverRevision: Int) {
+        if (serverRevision <= 0) return
+        val localRevision = currentConfig.revision
+        if (serverRevision == localRevision) return
+        applicationScope.launch(Dispatchers.IO) {
+            if (currentConfig.revision != serverRevision) {
+                runCatching { repository.refreshIfNeeded(forceRefresh = true, bypassThrottle = true) }
+                pollRescheduleSignal.tryEmit(Unit)
+            }
         }
     }
 
@@ -74,19 +103,69 @@ class RemoteConfigManager(
             return foregroundPollIntervalMs.coerceAtLeast(10L)
         }
         val configuredIntervalMs = currentState.activeConfig.general.minRefreshIntervalSeconds
-            .coerceIn(60, 86_400) * 1000L
+            .coerceIn(15, 86_400) * 1000L
+        // When SSE is connected, relax polling to a 60s safety net; when SSE is disconnected,
+        // cap active foreground fallback polling at 15s even if a legacy published config says 900s.
+        val effectiveIntervalMs = if (isSseConnected) {
+            configuredIntervalMs.coerceAtMost(SSE_CONNECTED_SAFETY_POLL_MS)
+        } else {
+            configuredIntervalMs.coerceAtMost(MAX_FOREGROUND_FALLBACK_POLL_MS)
+        }
         if (currentState.nextRetryAtEpochMs > nowEpochMs) {
             return (currentState.nextRetryAtEpochMs - nowEpochMs)
-                .coerceIn(MIN_DYNAMIC_POLL_DELAY_MS, configuredIntervalMs)
+                .coerceIn(MIN_DYNAMIC_POLL_DELAY_MS, effectiveIntervalMs)
         }
         val lastSuccess = currentState.lastSuccessfulFetchEpochMs
         if (lastSuccess > 0L && nowEpochMs >= lastSuccess) {
-            val remaining = configuredIntervalMs - (nowEpochMs - lastSuccess)
-            if (remaining in MIN_DYNAMIC_POLL_DELAY_MS..configuredIntervalMs) {
+            val remaining = effectiveIntervalMs - (nowEpochMs - lastSuccess)
+            if (remaining in MIN_DYNAMIC_POLL_DELAY_MS..effectiveIntervalMs) {
                 return remaining
             }
         }
-        return configuredIntervalMs
+        return effectiveIntervalMs
+    }
+
+    private fun ensureConfigStreamLoop() {
+        synchronized(pollLock) {
+            if (configStreamJob?.isActive == true) {
+                return
+            }
+            configStreamJob = applicationScope.launch(Dispatchers.IO) {
+                var consecutiveStreamFailures = 0
+                while (isActive && isForegrounded) {
+                    val lastRev = currentConfig.revision.takeIf { it > 0 }
+                    val connectedCleanly = runCatching {
+                        repository.streamConfigUpdates(
+                            lastKnownRevision = lastRev,
+                            onConnected = {
+                                isSseConnected = true
+                                consecutiveStreamFailures = 0
+                                pollRescheduleSignal.tryEmit(Unit)
+                            },
+                            onRevisionEvent = { serverRev ->
+                                if (serverRev != currentConfig.revision) {
+                                    runCatching {
+                                        repository.refreshIfNeeded(forceRefresh = true, bypassThrottle = true)
+                                    }
+                                    pollRescheduleSignal.tryEmit(Unit)
+                                }
+                            },
+                        )
+                    }.getOrDefault(false)
+                    isSseConnected = false
+                    pollRescheduleSignal.tryEmit(Unit)
+                    if (!isActive || !isForegrounded) break
+                    val reconnectDelayMs = if (connectedCleanly) {
+                        SSE_NORMAL_RECONNECT_DELAY_MS
+                    } else {
+                        val idx = consecutiveStreamFailures.coerceAtMost(SSE_RETRY_BACKOFF_MS.lastIndex)
+                        consecutiveStreamFailures++
+                        SSE_RETRY_BACKOFF_MS[idx]
+                    }
+                    delay(reconnectDelayMs)
+                }
+            }
+        }
     }
 
     private fun ensureForegroundPollingLoop() {
@@ -103,7 +182,11 @@ class RemoteConfigManager(
                     } ?: false
                     if (!isActive || !isForegrounded) break
                     if (wokeByReschedule) continue
-                    runCatching { repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = false) }
+                    // Use bypassThrottle = true when SSE is disconnected so fallback 15s polling
+                    // works even when a legacy published config advertises 900s.
+                    runCatching {
+                        repository.refreshIfNeeded(forceRefresh = false, bypassThrottle = !isSseConnected)
+                    }
                 }
             }
         }
@@ -130,8 +213,12 @@ class RemoteConfigManager(
     }
 
     companion object {
-        const val DEFAULT_STARTUP_NETWORK_DELAY_MS = 150L
-        const val DEFAULT_FOREGROUND_POLL_INTERVAL_MS = 60_000L
+        const val DEFAULT_STARTUP_NETWORK_DELAY_MS = 0L
+        const val DEFAULT_FOREGROUND_POLL_INTERVAL_MS = 15_000L
+        private const val MAX_FOREGROUND_FALLBACK_POLL_MS = 15_000L
+        private const val SSE_CONNECTED_SAFETY_POLL_MS = 60_000L
+        private const val SSE_NORMAL_RECONNECT_DELAY_MS = 1_500L
+        private val SSE_RETRY_BACKOFF_MS = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L)
         private const val MIN_DYNAMIC_POLL_DELAY_MS = 1_000L
     }
 }
