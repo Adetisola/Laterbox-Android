@@ -39,8 +39,21 @@ class BaselineProfileGenerator {
             pressHome()
             startActivityAndWait()
             dismissOnboardingIfPresent()
+            scrollHomeIfVisible()
             navigateAndScrollMovies(targetPackage)
             openDetailFromSearchIfAvailable()
+        }
+    }
+
+    private fun MacrobenchmarkScope.scrollHomeIfVisible() {
+        val homeList = device.wait(Until.findObject(By.res("home_feed_list")), 2_000L)
+            ?: device.findObject(By.scrollable(true))
+        if (homeList != null) {
+            homeList.setGestureMargin(device.displayWidth / 8)
+            homeList.fling(Direction.DOWN)
+            device.waitForIdle()
+            homeList.fling(Direction.UP)
+            device.waitForIdle()
         }
     }
 

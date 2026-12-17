@@ -1,0 +1,43 @@
+# Laterbox Android ART Baseline Profile (Hot Startup, Watch Home, Library & Scroll Paths)
+# Compiled into dexopt/baseline.prof by AGP / androidx.profileinstaller for release & benchmark APKs.
+
+# Cold Startup & Application / DI
+HSPLcom/laterbox/app/LaterboxApplication;->**(**)**
+HSPLcom/laterbox/app/MainActivity;->**(**)**
+HSPLcom/laterbox/app/di/DefaultAppContainer;->**(**)**
+HSPLcom/laterbox/app/diagnostics/SplashTimingLogger;->**(**)**
+HSPLcom/laterbox/app/ai/AppCapabilityRegistry;->**(**)**
+HSPLcom/laterbox/app/auth/LaterboxBackendAuthProvider;->**(**)**
+HSPLcom/laterbox/app/network/ResilientDns;->**(**)**
+HSPLcom/laterbox/app/network/LaterboxConnectivityObserver;->**(**)**
+HSPLcom/laterbox/app/remoteconfig/RemoteConfigManager;->**(**)**
+
+# DataStore & Room Persistence Hot Paths
+HSPLcom/laterbox/app/data/preferences/UserPreferencesRepository;->**(**)**
+HSPLcom/laterbox/app/data/preferences/UserPreferences;->**(**)**
+HSPLcom/laterbox/app/data/local/LaterboxDatabase;->**(**)**
+HSPLcom/laterbox/app/movies/data/local/MoviesCacheJsonCodec;->**(**)**
+HSPLcom/laterbox/app/movies/data/resolver/MediaResolver;->**(**)**
+HSPLcom/laterbox/app/movies/domain/engine/WatchCompletionEligibilityResolver;->**(**)**
+HSPLcom/laterbox/app/intelligence/UserUnderstandingRepository;->**(**)**
+HSPLcom/laterbox/app/media/data/db/entity/DownloadTaskEntity;->**(**)**
+
+# Watch Home, Catalogue, Detail & Networking
+HSPLcom/laterbox/app/movies/data/provider/MovieBoxProvider;->**(**)**
+HSPLcom/laterbox/app/movies/data/repository/MoviesRepositoryImpl;->**(**)**
+HSPLcom/laterbox/app/movies/ui/MoviesHomeViewModel;->**(**)**
+HSPLcom/laterbox/app/movies/ui/MoviesScreenKt;->**(**)**
+HSPLcom/laterbox/app/movies/ui/MoviesUiComponentsKt;->**(**)**
+HSPLcom/laterbox/app/movies/ui/HeroImageAspectCache;->**(**)**
+HSPLcom/laterbox/app/movies/ui/MovieDetailScreenKt;->**(**)**
+HSPLcom/laterbox/app/movies/ui/MoviesCatalogueViewModel;->**(**)**
+HSPLcom/laterbox/app/movies/ui/MoviesCatalogueScreenKt;->**(**)**
+
+# Core Compose Shell, Theme, Chrome Blur, Home & Chat
+HSPLcom/laterbox/app/ui/theme/ThemeKt;->**(**)**
+HSPLcom/laterbox/app/ui/navigation/LaterboxNavGraphKt;->**(**)**
+HSPLcom/laterbox/app/ui/components/LaterboxChromeBlurKt;->**(**)**
+HSPLcom/laterbox/app/ui/home/HomeViewModel;->**(**)**
+HSPLcom/laterbox/app/ui/home/HomeScreenKt;->**(**)**
+HSPLcom/laterbox/app/ui/inbox/InboxViewModel;->**(**)**
+HSPLcom/laterbox/app/ui/chat/ChatScreenKt;->**(**)**

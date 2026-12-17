@@ -21,6 +21,7 @@ android {
         minSdk = 28
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        missingDimensionStrategy("channel", "public")
     }
 
     targetProjectPath = ":app"
