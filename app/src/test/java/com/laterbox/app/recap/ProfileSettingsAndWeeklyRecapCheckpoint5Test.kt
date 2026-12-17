@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.core.content.FileProvider
@@ -108,7 +109,10 @@ class ProfileSettingsAndWeeklyRecapCheckpoint5Test {
         composeRule.onNodeWithText("Account & Cloud Sync").assertDoesNotExist()
         composeRule.onNodeWithText("Create Account").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("settings_category_weekly_recap").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("settings_category_weekly_recap")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         assertTrue(openedWeeklyRecap)
     }
 

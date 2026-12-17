@@ -110,7 +110,7 @@ class BottomNavScrollToTopTest {
             )
         }
         val sections = (1..8).map { s ->
-            BrowseSection("sec_$s", "Section $s", null, SectionStyle.RAIL, movies.take(4))
+            BrowseSection("sec_$s", "Section $s", null, SectionStyle.RAIL, movies.drop((s - 1) * 2).take(2))
         }
 
         val sampleDownloadAssets = (1..25).map { idx ->
