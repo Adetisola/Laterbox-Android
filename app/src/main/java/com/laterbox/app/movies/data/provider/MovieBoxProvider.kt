@@ -1385,10 +1385,17 @@ class MovieBoxProvider(
                 sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
             )
         } else {
-            // Preserve A6 invariant (never call /captions before /api/stream) and never block
-            // playback availability or player start on an extra serial /captions RTT;
-            // MoviePlayerViewModel fetches subtitles asynchronously via getSubtitles().
-            val subtitles = emptyList<SubtitleTrack>()
+            // Preserve A6 invariant (captions sequentially after /api/stream with dub_subject_id),
+            // while bounding foreground wait so slow caption endpoints never stall playback start
+            // (MoviePlayerViewModel loads subtitles asynchronously if this times out).
+            val subtitles = kotlinx.coroutines.withTimeoutOrNull(180L) {
+                fetchSubtitlesInternal(
+                    titleId = titleId,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    dubSubjectId = fallbackDubSubjectId
+                ).getOrDefault(emptyList())
+            }.orEmpty()
             val heading = if (se > 0 && ep > 0) "Season $se · Episode $ep" else null
             val cachedDetailMarkers = markerWindowCache[titleId]
             val introWindow = parseMarkerWindow(root, "intro") ?: cachedDetailMarkers?.first
