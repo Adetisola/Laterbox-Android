@@ -1,6 +1,7 @@
 package com.laterbox.app.data.repository
 
 import com.laterbox.app.data.local.dao.ChatDao
+import com.laterbox.app.data.local.entity.AssistantMemoryEntity
 import com.laterbox.app.data.local.entity.ChatActionPermissionEntity
 import com.laterbox.app.data.local.entity.ChatConversationEntity
 import com.laterbox.app.data.local.entity.ChatMessageEntity
@@ -69,7 +70,11 @@ class ChatRepository(
      * Persists a user message immediately BEFORE any remote Gemini call runs,
      * creating the conversation row first if needed.
      */
-    suspend fun addUserMessage(conversationId: String, text: String): ChatMessageEntity {
+    suspend fun addUserMessage(
+        conversationId: String,
+        text: String,
+        attachmentsJson: String? = null
+    ): ChatMessageEntity {
         val trimmed = text.trim()
         val now = System.currentTimeMillis()
         val existingConv = chatDao.getConversationById(conversationId)
@@ -108,7 +113,8 @@ class ChatRepository(
             actionsJson = null,
             status = ChatMessageStatus.COMPLETE.name,
             errorMessage = null,
-            createdAt = now
+            createdAt = now,
+            attachmentsJson = attachmentsJson
         )
         chatDao.upsertMessage(message)
         return message
@@ -135,9 +141,10 @@ class ChatRepository(
         content: String,
         status: ChatMessageStatus,
         actionsJson: String? = null,
-        errorMessage: String? = null
+        errorMessage: String? = null,
+        sourcesJson: String? = null
     ) {
-        val snapshot = chatDao.getMessagesSnapshot(conversationId).firstOrNull { it.id == messageId }
+        val existing = chatDao.getMessageById(messageId)
         val now = System.currentTimeMillis()
         val entity = ChatMessageEntity(
             id = messageId,
@@ -147,7 +154,9 @@ class ChatRepository(
             actionsJson = actionsJson,
             status = status.name,
             errorMessage = errorMessage,
-            createdAt = snapshot?.createdAt ?: now
+            createdAt = existing?.createdAt ?: now,
+            attachmentsJson = existing?.attachmentsJson,
+            sourcesJson = sourcesJson ?: existing?.sourcesJson
         )
         chatDao.upsertMessage(entity)
 
@@ -219,6 +228,52 @@ class ChatRepository(
     suspend fun getGrantedActionTypes(conversationId: String): List<String> =
         chatDao.getGrantedActionTypes(conversationId)
 
+    suspend fun getAllGrantedActionTypes(): List<String> =
+        chatDao.getAllGrantedActionTypes()
+
+    suspend fun clearAllActionPermissions() {
+        chatDao.clearAllActionPermissions()
+    }
+
+    suspend fun updatePinnedContext(conversationId: String, pinnedContextJson: String?) {
+        chatDao.updatePinnedContext(conversationId, pinnedContextJson)
+    }
+
+    suspend fun updateRollingSummary(conversationId: String, summary: String?, summarizedCount: Int) {
+        chatDao.updateRollingSummary(conversationId, summary, summarizedCount)
+    }
+
+    fun observeAssistantMemories(limit: Int = 20): Flow<List<AssistantMemoryEntity>> =
+        chatDao.observeAssistantMemories(limit)
+
+    suspend fun getAssistantMemoriesSnapshot(limit: Int = 15): List<AssistantMemoryEntity> =
+        chatDao.getAssistantMemoriesSnapshot(limit)
+
+    suspend fun addAssistantMemory(note: String): AssistantMemoryEntity? {
+        val cleaned = note.trim().replace(Regex("\\s+"), " ").take(200).trim()
+        if (cleaned.isEmpty()) return null
+        val existing = chatDao.getAssistantMemoriesSnapshot(limit = 30)
+            .firstOrNull { it.note.equals(cleaned, ignoreCase = true) }
+        val now = System.currentTimeMillis()
+        val entity = existing?.copy(note = cleaned, updatedAt = now)
+            ?: AssistantMemoryEntity(
+                id = UUID.randomUUID().toString(),
+                note = cleaned,
+                createdAt = now,
+                updatedAt = now
+            )
+        chatDao.upsertAssistantMemory(entity)
+        return entity
+    }
+
+    suspend fun deleteAssistantMemory(id: String) {
+        chatDao.deleteAssistantMemoryById(id)
+    }
+
+    suspend fun clearAllAssistantMemories() {
+        chatDao.clearAllAssistantMemories()
+    }
+
     suspend fun updateMessageActionStatus(
         conversationId: String,
         messageId: String,
@@ -226,7 +281,7 @@ class ChatRepository(
         status: com.laterbox.app.ai.ChatActionStatus,
         statusDetail: String? = null
     ) {
-        val msg = chatDao.getMessagesSnapshot(conversationId).firstOrNull { it.id == messageId } ?: return
+        val msg = chatDao.getMessageById(messageId) ?: return
         val updatedJson = com.laterbox.app.ai.AssistantActionHandler.updateTrackedActionStatus(
             actionsJson = msg.actionsJson,
             actionId = actionId,

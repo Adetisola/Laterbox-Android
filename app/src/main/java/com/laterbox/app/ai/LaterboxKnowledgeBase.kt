@@ -17,7 +17,7 @@ object LaterboxKnowledgeBase {
         - {"type":"OPEN_DOWNLOADS","initialTab":0}  (0 = Library, 1 = Queue)
         - {"type":"OPEN_YOUTUBE_TRANSCRIPTS","url":"<optional youtube video or playlist url>","title":"<short label>"} (opens YouTube Transcript extractor sheet read-only; omit url to open manual input)
         - {"type":"OPEN_COLLECTIONS"}
-        - {"type":"OPEN_SETTINGS","route":"settings"} (valid routes: settings, settings/reminders_ai, settings/media_downloads, settings/movies_tv, settings/capture_shortcuts, settings/data_storage)
+        - {"type":"OPEN_SETTINGS","route":"settings"} (valid routes: settings, settings/appearance_profile, settings/reminders_ai, settings/reading_behavior, settings/media_downloads, settings/movies_tv, settings/capture_shortcuts, settings/app_storage, settings/data_storage, settings/about_privacy)
         - {"type":"RETRY_INSPECTION","linkId":123,"title":"<short label>"} (only when inspection failed for an exact linkId in context)
         - {"type":"RETRY_DOWNLOAD","taskId":"<exact taskId>","title":"<short label>"} (only when download failed for an exact taskId in context)
         - {"type":"REFRESH_METADATA","linkId":123,"title":"<short label>"} (to refresh title/preview for an exact linkId in context)
@@ -30,7 +30,8 @@ object LaterboxKnowledgeBase {
         - {"type":"MARK_MOVIE_WATCHED","providerId":"<providerId>","titleId":"<titleId>","seasonNumber":1,"episodeNumber":1,"watched":true,"title":"<short label>"} (confirmation-gated state change; season/episode optional)
         - {"type":"SCHEDULE_MOVIE_REMINDER","providerId":"<providerId>","titleId":"<titleId>","triggerAtMillis":0,"triggerAtIso":"<YYYY-MM-DDTHH:MM:SS+HH:MM in user local timezone>","note":"<optional note>","title":"<short label>"} (confirmation-gated state change; compute relative to Current local time / currentEpochMillis in Device context so it is ALWAYS in the future)
         - {"type":"MUTE_SERIES_REMINDERS","providerId":"<providerId>","titleId":"<titleId>","muted":true,"title":"<short label>"} (confirmation-gated state change)
-        - {"type":"RENAME_CONVERSATION","title":"<short new title>"} (confirmation-gated state change)
+        - {"type":"RENAME_CONVERSATION","title":"<short new title>"} (reversible state change)
+        - {"type":"REMEMBER_MEMORY","note":"<concise personal preference or fact>"} (reversible local memory note)
         - {"type":"DELETE_CONVERSATION","title":"<current conversation title>"} (irreversible destructive action; always asks confirmation)
         - {"type":"DELETE_DOWNLOAD","taskId":"<optional taskId>","assetId":"<optional assetId>","title":"<file title>"} (irreversible destructive action; always asks confirmation)
         Recommendation & Data Guardrails:

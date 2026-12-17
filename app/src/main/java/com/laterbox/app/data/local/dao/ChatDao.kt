@@ -3,6 +3,7 @@ package com.laterbox.app.data.local.dao
 import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Upsert
+import com.laterbox.app.data.local.entity.AssistantMemoryEntity
 import com.laterbox.app.data.local.entity.ChatActionPermissionEntity
 import com.laterbox.app.data.local.entity.ChatConversationEntity
 import com.laterbox.app.data.local.entity.ChatMessageEntity
@@ -52,6 +53,33 @@ interface ChatDao {
 
     @Query("SELECT * FROM chat_messages WHERE conversation_id = :conversationId ORDER BY created_at ASC, rowid ASC")
     suspend fun getMessagesSnapshot(conversationId: String): List<ChatMessageEntity>
+
+    @Query("SELECT * FROM chat_messages WHERE id = :id LIMIT 1")
+    suspend fun getMessageById(id: String): ChatMessageEntity?
+
+    @Query("UPDATE chat_conversations SET pinned_context_json = :pinnedContextJson WHERE id = :id")
+    suspend fun updatePinnedContext(id: String, pinnedContextJson: String?)
+
+    @Query("UPDATE chat_conversations SET rolling_summary = :summary, summarized_message_count = :summarizedCount WHERE id = :id")
+    suspend fun updateRollingSummary(id: String, summary: String?, summarizedCount: Int)
+
+    @Query("SELECT DISTINCT action_type FROM chat_action_permissions ORDER BY action_type ASC")
+    suspend fun getAllGrantedActionTypes(): List<String>
+
+    @Query("SELECT * FROM assistant_memories ORDER BY updated_at DESC LIMIT :limit")
+    fun observeAssistantMemories(limit: Int = 20): Flow<List<AssistantMemoryEntity>>
+
+    @Query("SELECT * FROM assistant_memories ORDER BY updated_at DESC LIMIT :limit")
+    suspend fun getAssistantMemoriesSnapshot(limit: Int = 15): List<AssistantMemoryEntity>
+
+    @Upsert
+    suspend fun upsertAssistantMemory(memory: AssistantMemoryEntity)
+
+    @Query("DELETE FROM assistant_memories WHERE id = :id")
+    suspend fun deleteAssistantMemoryById(id: String)
+
+    @Query("DELETE FROM assistant_memories")
+    suspend fun clearAllAssistantMemories()
 
     @Upsert
     suspend fun upsertMessage(message: ChatMessageEntity)

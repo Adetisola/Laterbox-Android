@@ -24,5 +24,11 @@ data class ChatConversationEntity(
     @ColumnInfo(name = "is_pinned")
     val isPinned: Boolean = false,
     @ColumnInfo(name = "is_title_manual", defaultValue = "0")
-    val isTitleManual: Boolean = false
+    val isTitleManual: Boolean = false,
+    @ColumnInfo(name = "pinned_context_json")
+    val pinnedContextJson: String? = null,
+    @ColumnInfo(name = "rolling_summary")
+    val rollingSummary: String? = null,
+    @ColumnInfo(name = "summarized_message_count", defaultValue = "0")
+    val summarizedMessageCount: Int = 0
 )

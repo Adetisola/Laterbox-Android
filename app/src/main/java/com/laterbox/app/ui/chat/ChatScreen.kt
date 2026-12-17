@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -153,14 +155,26 @@ fun ChatScreen(
     var showHistoryPanel by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var pendingDeleteTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val chatHazeState = com.laterbox.app.ui.components.rememberLaterboxHazeState()
 
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
     val itemCount = uiState.messages.size
-    LaunchedEffect(itemCount, uiState.streamingPartialText.length, isImeVisible, uiState.pendingMutatingAction != null) {
+    val isNearBottom by remember(itemCount) {
+        androidx.compose.runtime.derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            itemCount == 0 || lastVisible >= (itemCount - 2).coerceAtLeast(0)
+        }
+    }
+    LaunchedEffect(itemCount, isImeVisible, uiState.pendingMutatingAction != null) {
         if (itemCount > 0) {
             listState.animateScrollToItem((itemCount - 1).coerceAtLeast(0))
+        }
+    }
+    LaunchedEffect(uiState.streamingPartialText.length) {
+        if (itemCount > 0 && isNearBottom && uiState.streamingPartialText.isNotEmpty()) {
+            listState.scrollToItem((itemCount - 1).coerceAtLeast(0))
         }
     }
 
@@ -211,7 +225,25 @@ fun ChatScreen(
         )
     }
 
-    if (showDeleteConfirmDialog && uiState.activeConversationId != null) {
+    val deleteTarget = pendingDeleteTarget
+    if (deleteTarget != null) {
+        com.laterbox.app.ui.components.LaterboxConfirmDialog(
+            title = "Delete conversation?",
+            message = "\"${deleteTarget.second}\" will be permanently removed from this device.",
+            confirmText = "Delete",
+            onConfirm = {
+                val idToDelete = deleteTarget.first
+                pendingDeleteTarget = null
+                if (onDeleteConversationById != null) {
+                    onDeleteConversationById(idToDelete)
+                } else if (idToDelete == uiState.activeConversationId) {
+                    onDeleteConversation()
+                }
+            },
+            onDismiss = { pendingDeleteTarget = null },
+            isDestructive = true
+        )
+    } else if (showDeleteConfirmDialog && uiState.activeConversationId != null) {
         com.laterbox.app.ui.components.LaterboxConfirmDialog(
             title = "Delete conversation?",
             message = "\"${uiState.activeConversationTitle}\" will be permanently removed from this device.",
@@ -231,25 +263,74 @@ fun ChatScreen(
             .background(colors.backgroundPrimary)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Shared Frosted Branded Header: Left = Laterbox logo, Right = New Chat + Conversation History
-            com.laterbox.app.ui.components.LaterboxBrandedTopBar(
-                translucent = true,
-                hazeState = chatHazeState,
-                modifier = Modifier.testTag("chat_header")
-            ) {
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.Chat,
-                    contentDescription = "New chat",
-                    onClick = onNewChatClick,
-                    modifier = Modifier.testTag("chat_new_chat_button")
-                )
-                LaterboxIconButton(
-                    iconRes = LaterboxIcons.Menu,
-                    contentDescription = "Conversation history",
-                    selected = showHistoryPanel,
-                    onClick = { showHistoryPanel = !showHistoryPanel },
-                    modifier = Modifier.testTag("chat_history_panel_button")
-                )
+            // Editorial Chat Header: Back button (when navigated to), thread title (tappable to rename), New Chat + History
+            if (onBackClick != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(horizontal = spacing.sm, vertical = spacing.xs)
+                        .testTag("chat_header"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.ArrowLeft,
+                        contentDescription = "Back",
+                        onClick = onBackClick,
+                        modifier = Modifier.testTag("chat_back_button")
+                    )
+                    Spacer(modifier = Modifier.width(spacing.xs))
+                    val headerTitle = uiState.activeConversationTitle
+                        .takeIf { uiState.activeConversationId != null && it.isNotBlank() && it != "New conversation" }
+                        ?: "Laterbox Assistant"
+                    Text(
+                        text = headerTitle,
+                        style = typography.editorialTitle.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(LaterboxShapeTokens.Chip)
+                            .clickable(enabled = uiState.activeConversationId != null) {
+                                showRenameDialog = true
+                            }
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                    )
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Chat,
+                        contentDescription = "New chat",
+                        onClick = onNewChatClick,
+                        modifier = Modifier.testTag("chat_new_chat_button")
+                    )
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Menu,
+                        contentDescription = "Conversation history",
+                        selected = showHistoryPanel,
+                        onClick = { showHistoryPanel = !showHistoryPanel },
+                        modifier = Modifier.testTag("chat_history_panel_button")
+                    )
+                }
+            } else {
+                com.laterbox.app.ui.components.LaterboxBrandedTopBar(
+                    translucent = true,
+                    hazeState = chatHazeState,
+                    modifier = Modifier.testTag("chat_header")
+                ) {
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Chat,
+                        contentDescription = "New chat",
+                        onClick = onNewChatClick,
+                        modifier = Modifier.testTag("chat_new_chat_button")
+                    )
+                    LaterboxIconButton(
+                        iconRes = LaterboxIcons.Menu,
+                        contentDescription = "Conversation history",
+                        selected = showHistoryPanel,
+                        onClick = { showHistoryPanel = !showHistoryPanel },
+                        modifier = Modifier.testTag("chat_history_panel_button")
+                    )
+                }
             }
 
             if (!uiState.assistantEnabled) {
@@ -610,12 +691,9 @@ fun ChatScreen(
                     }
                 } else null,
                 onDeleteConversation = { id ->
-                    if (onDeleteConversationById != null) {
-                        onDeleteConversationById(id)
-                    } else if (id == uiState.activeConversationId) {
-                        showHistoryPanel = false
-                        showDeleteConfirmDialog = true
-                    }
+                    val targetTitle = uiState.conversationSearchResults.firstOrNull { it.id == id }?.title
+                        ?: uiState.activeConversationTitle.ifBlank { "this conversation" }
+                    pendingDeleteTarget = id to targetTitle
                 },
                 onOpenAssistantInfo = {
                     showHistoryPanel = false
@@ -648,22 +726,22 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(spacing.xs)
                     ) {
                         Text(
-                            text = "• Sent only when you press Send: Prompts go through Laterbox's secured backend to Google Gemini only when you interact.",
+                            text = "• Sent only when you press Send: Prompts go through Laterbox's secured backend only when you interact.",
                             style = typography.bodySecondary.copy(fontSize = 13.sp),
                             color = colors.textSecondary
                         )
                         Text(
-                            text = "• Bounded library context: Up to 10 relevant saved links, active collections, and capability readiness summaries (never private file paths or full downloaded videos).",
+                            text = "• Bounded library context: Relevant saved links, pinned items, saved memories, and active collections (never private file paths or full downloaded videos).",
                             style = typography.bodySecondary.copy(fontSize = 13.sp),
                             color = colors.textSecondary
                         )
                         Text(
-                            text = "• Live web answers: When you ask about outside news or release dates, verified Google Search grounding may be consulted.",
+                            text = "• Live web answers: When you ask about outside news or release dates, verified web sources may be consulted.",
                             style = typography.bodySecondary.copy(fontSize = 13.sp),
                             color = colors.textSecondary
                         )
                         Text(
-                            text = "• Action control: Mutating actions obey per-category permissions you can revoke in Settings, and destructive deletes always confirm.",
+                            text = "• Action control: Read-only navigation runs automatically, reversible changes are easy to review in Settings, and destructive deletes always confirm.",
                             style = typography.bodySecondary.copy(fontSize = 13.sp),
                             color = colors.textPrimary
                         )
@@ -825,6 +903,11 @@ private fun ChatEmptyStarter(
                 "Suggest a collection or reminder",
                 "Pull out key insights"
             )
+            com.laterbox.app.ai.AssistantContextKind.TRANSCRIPT -> listOf(
+                "Pull the 3 main takeaways",
+                "Explain the key points simply",
+                "What topics are covered here?"
+            )
             null -> selectStarterPromptsForSeed(newChatRotationSeed)
         }
     }
@@ -854,7 +937,7 @@ private fun ChatEmptyStarter(
             Spacer(modifier = Modifier.height(spacing.xxs))
             Text(
                 text = attachedContext.title,
-                style = typography.titleLarge,
+                style = typography.editorialTitle,
                 color = colors.textPrimary,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -864,7 +947,7 @@ private fun ChatEmptyStarter(
                 Spacer(modifier = Modifier.height(spacing.xxs))
                 Text(
                     text = sub,
-                    style = typography.metaText,
+                    style = typography.labelMedium,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -874,13 +957,13 @@ private fun ChatEmptyStarter(
         } else {
             Text(
                 text = "Ask Laterbox anything",
-                style = typography.titleLarge,
+                style = typography.editorialTitle,
                 color = colors.textPrimary,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(spacing.xs))
             Text(
-                text = "Search your saved library, explore movies & shows, extract transcripts, or manage downloads.",
+                text = "Catch up on your saves, discuss movies & shows, study transcripts, or brainstorm ideas.",
                 style = typography.bodySecondary,
                 color = colors.textSecondary,
                 textAlign = TextAlign.Center
@@ -894,7 +977,7 @@ private fun ChatEmptyStarter(
                 .testTag("chat_starter_prompts"),
             horizontalArrangement = Arrangement.spacedBy(spacing.xs, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(spacing.xs),
-            maxLines = 2
+            maxLines = 3
         ) {
             starterPrompts.forEach { prompt ->
                 StarterChip(
@@ -947,7 +1030,7 @@ private fun ChatHistorySidePanel(
             ) {
                 Text(
                     text = "History",
-                    style = typography.titleLarge,
+                    style = typography.editorialTitle,
                     color = colors.textPrimary
                 )
                 Row(
@@ -1170,17 +1253,20 @@ private fun StarterChip(
 
     Box(
         modifier = Modifier
+            .defaultMinSize(minHeight = 40.dp)
             .clip(LaterboxShapeTokens.Chip)
             .background(colors.surfacePrimary)
             .border(spacing.hairline, colors.borderSubtle, LaterboxShapeTokens.Chip)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = typography.metaText.copy(fontSize = 13.sp),
+            style = typography.labelMedium,
             color = if (enabled) colors.textPrimary else colors.textTertiary,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1239,6 +1325,7 @@ internal fun ChatMessageBubble(
             if (isUser && userAttachments != null && !userAttachments.isEmpty) {
                 UserMessageAttachmentsRow(attachments = userAttachments)
             }
+            val userBubbleColor = if (colors.isDark) Color(0xFF9E4424) else colors.accentPrimary
             Surface(
                 shape = RoundedCornerShape(
                     topStart = 18.dp,
@@ -1246,7 +1333,7 @@ internal fun ChatMessageBubble(
                     bottomStart = if (isUser) 18.dp else 4.dp,
                     bottomEnd = if (isUser) 4.dp else 18.dp
                 ),
-                color = if (isUser) colors.accentPrimary else colors.surfacePrimary,
+                color = if (isUser) userBubbleColor else colors.surfacePrimary,
                 border = if (isUser) null else BorderStroke(spacing.hairline, colors.borderSubtle)
             ) {
                 Column(
@@ -1298,7 +1385,11 @@ internal fun ChatMessageBubble(
 
                     if (message.status == ChatMessageStatus.CANCELLED.name) {
                         Text(
-                            text = "Stopped",
+                            text = if (visibleBubbleContent.isBlank()) {
+                                message.errorMessage ?: "Stopped before response started."
+                            } else {
+                                "Stopped"
+                            },
                             style = typography.metaText.copy(fontSize = 11.sp),
                             color = colors.textTertiary
                         )

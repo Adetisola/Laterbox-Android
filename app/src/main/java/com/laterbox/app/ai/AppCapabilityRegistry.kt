@@ -539,10 +539,10 @@ object AppCapabilityRegistry {
             section = LaterboxSection.SETTINGS,
             summary = "Appearance, Reminders & AI, Capture & Shortcuts, Reading & Behaviour, Media & Downloads, Movies & TV player config, Data & Storage backup/restore, and About & Privacy.",
             capabilities = listOf(
-                "Configure Gemini API key, Smart Reminders schedules, Movies & TV player and subtitles, SAF export directory, and JSON backup/restore."
+                "Configure Laterbox Assistant, personal context, action permissions, saved memories, Smart Reminders schedules, Movies & TV player and subtitles, SAF export directory, and JSON backup/restore."
             ),
             constraints = listOf(
-                "AI Assistant runs remotely via Google AI Studio / Gemini; no local on-device LLM is present. Never claim private files or API keys are accessible."
+                "Laterbox Assistant runs remotely via the Laterbox backend; no local on-device LLM is present. Never claim private files or credentials are accessible."
             )
         )
     )

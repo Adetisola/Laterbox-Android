@@ -14,6 +14,7 @@ import com.laterbox.app.data.local.dao.IntelligenceDao
 import com.laterbox.app.data.local.dao.NotificationHistoryDao
 import com.laterbox.app.data.local.dao.SavedLinkDao
 import com.laterbox.app.data.local.entity.ActivityEventEntity
+import com.laterbox.app.data.local.entity.AssistantMemoryEntity
 import com.laterbox.app.data.local.entity.CachedRecommendationEntity
 import com.laterbox.app.data.local.entity.ChatConversationEntity
 import com.laterbox.app.data.local.entity.ChatMessageEntity
@@ -68,6 +69,7 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
         MediaInspectionEntity::class,
         ChatConversationEntity::class,
         ChatMessageEntity::class,
+        AssistantMemoryEntity::class,
         ActivityEventEntity::class,
         com.laterbox.app.data.local.entity.ChatActionPermissionEntity::class,
         MovieCacheEntryEntity::class,
@@ -97,7 +99,7 @@ import com.laterbox.app.movies.data.local.entity.MovieWatchlistEntity
         com.laterbox.app.media.data.db.entity.DownloadedEpisodeReadStateEntity::class,
         com.laterbox.app.media.data.db.entity.DownloadedSeriesViewStateEntity::class
     ],
-    version = 28,
+    version = 29,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -1484,6 +1486,47 @@ abstract class LaterboxDatabase : RoomDatabase() {
             }
         }
 
+        private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
+            db.query("PRAGMA table_info(`$table`)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0 && cursor.getString(nameIdx) == column) return true
+                }
+            }
+            return false
+        }
+
+        val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!hasColumn(db, "chat_conversations", "pinned_context_json")) {
+                    db.execSQL("ALTER TABLE `chat_conversations` ADD COLUMN `pinned_context_json` TEXT DEFAULT NULL")
+                }
+                if (!hasColumn(db, "chat_conversations", "rolling_summary")) {
+                    db.execSQL("ALTER TABLE `chat_conversations` ADD COLUMN `rolling_summary` TEXT DEFAULT NULL")
+                }
+                if (!hasColumn(db, "chat_conversations", "summarized_message_count")) {
+                    db.execSQL("ALTER TABLE `chat_conversations` ADD COLUMN `summarized_message_count` INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!hasColumn(db, "chat_messages", "attachments_json")) {
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `attachments_json` TEXT DEFAULT NULL")
+                }
+                if (!hasColumn(db, "chat_messages", "sources_json")) {
+                    db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `sources_json` TEXT DEFAULT NULL")
+                }
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `assistant_memories` (" +
+                        "`id` TEXT NOT NULL, " +
+                        "`note` TEXT NOT NULL, " +
+                        "`created_at` INTEGER NOT NULL, " +
+                        "`updated_at` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_assistant_memories_updated_at` ON `assistant_memories` (`updated_at`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: LaterboxDatabase? = null
 
@@ -1521,7 +1564,8 @@ abstract class LaterboxDatabase : RoomDatabase() {
                         MIGRATION_24_25,
                         MIGRATION_25_26,
                         MIGRATION_26_27,
-                        MIGRATION_27_28
+                        MIGRATION_27_28,
+                        MIGRATION_28_29
                     )
                     .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                     .build()

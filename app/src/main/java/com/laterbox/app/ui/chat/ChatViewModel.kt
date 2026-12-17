@@ -69,37 +69,72 @@ private class AndroidMediaPlayerTtsAudioPlayer(
 ) : AssistantTtsAudioPlayer {
     private var mediaPlayer: MediaPlayer? = null
     private var tempFile: File? = null
+    private var focusRequest: android.media.AudioFocusRequest? = null
+    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     override fun play(wavBytes: ByteArray, onCompletion: () -> Unit, onError: () -> Unit) {
         stop()
-        try {
-            val file = File(context.cacheDir, "laterbox_tts_play.wav")
-            file.writeBytes(wavBytes)
-            tempFile = file
-            val player = MediaPlayer().apply {
-                setAudioAttributes(
+        ioExecutor.execute {
+            try {
+                val file = File(context.cacheDir, "laterbox_tts_play.wav")
+                file.writeBytes(wavBytes)
+                tempFile = file
+                requestAudioFocus()
+                val player = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .build()
+                    )
+                    setDataSource(file.absolutePath)
+                    setOnPreparedListener { mp ->
+                        runCatching { mp.start() }.onFailure {
+                            stop()
+                            onError()
+                        }
+                    }
+                    setOnCompletionListener {
+                        stop()
+                        onCompletion()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        stop()
+                        onError()
+                        true
+                    }
+                    prepareAsync()
+                }
+                mediaPlayer = player
+            } catch (_: Throwable) {
+                stop()
+                onError()
+            }
+        }
+    }
+
+    private fun requestAudioFocus() {
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(
                     AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
-                setDataSource(file.absolutePath)
-                setOnCompletionListener {
-                    stop()
-                    onCompletion()
-                }
-                setOnErrorListener { _, _, _ ->
-                    stop()
-                    onError()
-                    true
-                }
-                prepare()
-                start()
-            }
-            mediaPlayer = player
-        } catch (_: Throwable) {
-            stop()
-            onError()
+                .build()
+            focusRequest = req
+            am.requestAudioFocus(req)
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        runCatching {
+            val req = focusRequest ?: return
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            am.abandonAudioFocusRequest(req)
+            focusRequest = null
         }
     }
 
@@ -107,12 +142,14 @@ private class AndroidMediaPlayerTtsAudioPlayer(
         runCatching { mediaPlayer?.stop() }
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
+        abandonAudioFocus()
         runCatching { tempFile?.delete() }
         tempFile = null
     }
 
     override fun release() {
         stop()
+        runCatching { ioExecutor.shutdown() }
     }
 }
 
@@ -200,6 +237,9 @@ class ChatViewModel(
                 action: ChatAction
             ): Boolean {
                 if (action.isIrreversibleDestructive) return false
+                // Read-only navigation/playback actions and reversible personal memory notes auto-execute without approval fatigue
+                if (action.category == com.laterbox.app.ai.ActionCategory.READ_ONLY) return true
+                if (action is ChatAction.RememberMemory) return true
                 if (conversationId == null) return false
                 if (chatRepository.isActionAlwaysAllowed(conversationId, action.permissionCategory.key)) {
                     return true
@@ -291,7 +331,10 @@ class ChatViewModel(
     private val _ttsErrorEvents = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val ttsErrorEvents: SharedFlow<String> = _ttsErrorEvents.asSharedFlow()
 
-    private val ttsSessionCache = mutableMapOf<String, ByteArray>()
+    private val ttsSessionCache: MutableMap<String, ByteArray> =
+        object : LinkedHashMap<String, ByteArray>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 8
+        }
     private var ttsJob: Job? = null
     private val activeTtsPlayer: AssistantTtsAudioPlayer? by lazy {
         ttsAudioPlayer ?: applicationContext?.let { AndroidMediaPlayerTtsAudioPlayer(it) }
@@ -695,7 +738,11 @@ class ChatViewModel(
                 if (_activeConversationId.value != targetConvId) {
                     selectConversation(targetConvId)
                 }
-            } else if (_activeConversationId.value == null) {
+            } else if (
+                _activeConversationId.value == null &&
+                _attachedContext.value == null &&
+                _attachedTitles.value.isEmpty()
+            ) {
                 startNewChat()
             }
             return
@@ -776,6 +823,20 @@ class ChatViewModel(
             _attachedTitles.value = emptyList()
             _attachedContext.value = null
             _dismissedMentionQuery.value = null
+            viewModelScope.launch {
+                val conv = chatRepository.getConversation(conversationId)
+                if (_activeConversationId.value == conversationId) {
+                    _attachedContext.value = com.laterbox.app.ai.AssistantContextPayload.fromJson(conv?.pinnedContextJson)
+                }
+            }
+        }
+    }
+
+    fun unpinContext() {
+        _attachedContext.value = null
+        val convId = _activeConversationId.value ?: return
+        viewModelScope.launch {
+            chatRepository.updatePinnedContext(convId, null)
         }
     }
 
@@ -1228,6 +1289,7 @@ class ChatViewModel(
             action.taskId.isNullOrBlank() && action.assetId.isNullOrBlank() -> "that download reference is incomplete."
             else -> null
         }
+        is ChatAction.RememberMemory -> if (action.note.isBlank()) "nothing to remember." else null
         else -> validateReadOnlyActionTarget(action)
     }
 
@@ -1492,6 +1554,12 @@ class ChatViewModel(
                     )
                 }
             }
+            is ChatAction.RememberMemory -> {
+                val saved = chatRepository.addAssistantMemory(action.note)
+                actionSucceeded = saved != null
+                if (saved != null) "Remembered: \"${saved.note}\"."
+                else "Couldn't save that memory note."
+            }
             is ChatAction.DeleteDownload -> {
                 if (!action.assetId.isNullOrBlank()) {
                     mediaRepository.deleteAsset(action.assetId)
@@ -1607,9 +1675,22 @@ class ChatViewModel(
             var receivedTerminal = false
 
             try {
+                val activePinned = _attachedContext.value
+                if (activePinned != null) {
+                    runCatching { chatRepository.updatePinnedContext(conversationId, activePinned.toJson()) }
+                }
+                val convRecord = runCatching { chatRepository.getConversation(conversationId) }.getOrNull()
+                val effectivePinned = activePinned
+                    ?: com.laterbox.app.ai.AssistantContextPayload.fromJson(convRecord?.pinnedContextJson)
+                val rollingSummary = convRecord?.rollingSummary
+
                 val (builtContext, snapshot, prefs) = coroutineScope {
                     val ctxDeferred = async {
-                        laterboxContextEngine.buildContextForPrompt(latestPrompt)
+                        laterboxContextEngine.buildContextForPrompt(
+                            prompt = latestPrompt,
+                            pinnedContext = effectivePinned,
+                            rollingSummary = rollingSummary
+                        )
                     }
                     val snapDeferred = async {
                         chatRepository.getMessagesSnapshot(conversationId)
@@ -1620,6 +1701,9 @@ class ChatViewModel(
                     }
                     Triple(ctxDeferred.await(), snapDeferred.await(), prefsDeferred.await())
                 }
+                val grantedCategories = runCatching {
+                    chatRepository.getGrantedActionTypes(conversationId).toSet()
+                }.getOrDefault(emptySet()) + setOf("NAVIGATION_DISCOVERY", "PLAYBACK_CONTROL")
                 val baseTurns = buildTurnsFromSnapshot(snapshot)
                 // Ensure the latest user turn carries the full transportPrompt (attached media
                 // providerId/titleId, @-mentioned link references, and AssistantContextPayload)
@@ -1640,7 +1724,7 @@ class ChatViewModel(
                         capabilitySnapshot = builtContext.capabilitySnapshot,
                         runtimeContextBlock = builtContext.contextBlock,
                         actionSpecBlock = com.laterbox.app.ai.LaterboxKnowledgeBase.ALLOWED_ACTION_SPEC,
-                        grantedCategories = emptySet(),
+                        grantedCategories = grantedCategories,
                         enableWebSearch = true,
                         recentActionResults = recentActionReceipts
                     ).collect { event ->
@@ -1704,6 +1788,7 @@ class ChatViewModel(
                                     actionsJson = AssistantActionHandler.toTrackedJsonList(trackedActions)
                                 )
                                 launchContextualTitleGeneration(conversationId, latestPrompt, cleanReply)
+                                maybeRefreshRollingSummary(conversationId)
                                 processMessageActionsAfterCompletion(
                                     conversationId = conversationId,
                                     messageId = placeholder.id,
@@ -1803,6 +1888,47 @@ class ChatViewModel(
         }
     }
 
+    private fun maybeRefreshRollingSummary(conversationId: String) {
+        val client = backendAiClient ?: return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val conv = chatRepository.getConversation(conversationId) ?: return@launch
+                val allMsgs = chatRepository.getMessagesSnapshot(conversationId)
+                    .filter { it.content.isNotBlank() && it.status == ChatMessageStatus.COMPLETE.name }
+                // Compress older turns once we accumulate 10+ unsummarized turns beyond the live 10-turn window
+                val olderCount = (allMsgs.size - 10).coerceAtLeast(0)
+                if (olderCount <= 0 || olderCount - conv.summarizedMessageCount < 6) return@launch
+                val toSummarize = allMsgs.subList(conv.summarizedMessageCount.coerceAtMost(olderCount), olderCount)
+                if (toSummarize.isEmpty()) return@launch
+                val turns = toSummarize.map { msg ->
+                    GeminiTurn(
+                        role = if (msg.role == ChatRole.ASSISTANT.name) GeminiRole.MODEL else GeminiRole.USER,
+                        text = msg.content.take(600)
+                    )
+                }
+                val summary = client.summarizeConversation(
+                    conversationId = conversationId,
+                    existingSummary = conv.rollingSummary.orEmpty(),
+                    turns = turns
+                ) ?: buildLocalExtractiveSummary(conv.rollingSummary.orEmpty(), toSummarize)
+                if (summary.isNotBlank()) {
+                    chatRepository.updateRollingSummary(conversationId, summary.take(1400), olderCount)
+                }
+            }
+        }
+    }
+
+    private fun buildLocalExtractiveSummary(
+        existing: String,
+        messages: List<ChatMessageEntity>
+    ): String = buildString {
+        if (existing.isNotBlank()) appendLine(existing.take(500))
+        messages.takeLast(6).forEach { msg ->
+            val speaker = if (msg.role == ChatRole.ASSISTANT.name) "Assistant" else "User"
+            appendLine("$speaker: ${msg.content.replace(Regex("\\s+"), " ").take(140)}")
+        }
+    }.trim()
+
     private suspend fun processMessageActionsAfterCompletion(
         conversationId: String,
         messageId: String,
@@ -1863,17 +1989,23 @@ class ChatViewModel(
     }
 
     private fun buildTurnsFromSnapshot(messages: List<ChatMessageEntity>): List<GeminiTurn> {
-        val recent = messages.takeLast(12)
-        return recent.mapNotNull { entity ->
+        val merged = mutableListOf<GeminiTurn>()
+        for (entity in messages.takeLast(20)) {
             val role = when (entity.role) {
                 ChatRole.USER.name -> GeminiRole.USER
                 ChatRole.ASSISTANT.name -> GeminiRole.MODEL
                 else -> null
-            } ?: return@mapNotNull null
+            } ?: continue
             val cleanText = entity.content.trim()
-            if (cleanText.isEmpty()) return@mapNotNull null
-            GeminiTurn(role = role, text = cleanText)
+            if (cleanText.isEmpty()) continue
+            val last = merged.lastOrNull()
+            if (last != null && last.role == role) {
+                merged[merged.lastIndex] = last.copy(text = "${last.text}\n$cleanText")
+            } else {
+                merged.add(GeminiTurn(role = role, text = cleanText))
+            }
         }
+        return merged.takeLast(12)
     }
 
     private data class Quad(

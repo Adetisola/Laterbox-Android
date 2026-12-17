@@ -396,7 +396,7 @@ fun AssistantDockLip(
 
     Box(
         modifier = modifier
-            .size(width = 58.dp, height = 24.dp)
+            .size(width = 72.dp, height = 36.dp)
             .pointerInput(isExpanded) {
                 detectVerticalDragGestures(
                     onDragStart = { dragAccumulator = 0f },

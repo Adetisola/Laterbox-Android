@@ -446,16 +446,11 @@ class AssistantActionPermissionsTest {
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { streamVm.pendingUiActionDispatch.collect {} }
 
             streamVm.sendMessage("Open Severance and add it to my watchlist")
-            awaitCondition(this, timeoutMs = 5_000L) {
-                streamVm.uiState.value.pendingMutatingAction is ChatAction.OpenMovieDetail
-            }
-            assertEquals(null, streamVm.pendingUiActionDispatch.value)
+            // 1. Read-only navigation action (OpenMovieDetail) auto-executes immediately without approval fatigue
+            awaitCondition(this, timeoutMs = 5_000L) { streamVm.pendingUiActionDispatch.value != null }
             assertTrue(moviesRepo.observeWatchlist().first().isEmpty())
             assertTrue(streamVm.uiState.value.manifestOutOfSync)
 
-            // 1. User approves navigation action inline -> dispatches ONCE -> UI reports outcome
-            streamVm.confirmMutatingAction()
-            awaitCondition(this, timeoutMs = 5_000L) { streamVm.pendingUiActionDispatch.value != null }
             val dispatch = streamVm.pendingUiActionDispatch.value!!
             assertTrue(dispatch.action is ChatAction.OpenMovieDetail)
             streamVm.reportUiActionOutcome(

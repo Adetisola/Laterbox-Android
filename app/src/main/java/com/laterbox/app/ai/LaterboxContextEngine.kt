@@ -38,14 +38,29 @@ class LaterboxContextEngine(
     private val eiClient: com.laterbox.app.intelligence.LaterboxEiClient? = null
 ) {
 
-    suspend fun buildContextForPrompt(prompt: String): BuiltAssistantContext = withContext(Dispatchers.IO) {
+    suspend fun buildContextForPrompt(
+        prompt: String,
+        pinnedContext: AssistantContextPayload? = null,
+        rollingSummary: String? = null
+    ): BuiltAssistantContext = withContext(Dispatchers.IO) {
         val prefs = userPreferencesRepository.userPreferencesFlow.first()
         val keywords = extractKeywords(prompt)
         val lowerPrompt = prompt.lowercase()
+        val asksAboutArchive = lowerPrompt.contains("archive") || lowerPrompt.contains("archived") || lowerPrompt.contains("old link")
+        val asksAboutHealth = lowerPrompt.contains("health") || lowerPrompt.contains("diagnostic") ||
+            lowerPrompt.contains("broken") || lowerPrompt.contains("not working") ||
+            lowerPrompt.contains("error") || lowerPrompt.contains("bug") || lowerPrompt.contains("troubleshoot")
 
         val linkDao = database.savedLinkDao()
         val inboxCountDef = async { try { linkDao.getInboxCount() } catch (_: Throwable) { 0 } }
         val archivedCountDef = async { try { linkDao.getArchivedCount() } catch (_: Throwable) { 0 } }
+        val archivedLinksDef = async {
+            if (!asksAboutArchive) emptyList()
+            else try { linkDao.getArchivedLinks().first().take(15) } catch (_: Throwable) { emptyList() }
+        }
+        val memoriesDef = async {
+            try { database.chatDao().getAssistantMemoriesSnapshot(limit = 15) } catch (_: Throwable) { emptyList() }
+        }
         val candidateLinksDef = async {
             try {
                 val recent = linkDao.getRecentInboxLinksSnapshot(limit = 20)
@@ -81,11 +96,11 @@ class LaterboxContextEngine(
                 0
             }
         }
-        val storedDocumentCountDef = async {
+        val storedDocumentAssetsDef = async {
             try {
-                database.downloadedAssetDao().filterAssets(MediaType.DOCUMENT.name, "").first().size
+                database.downloadedAssetDao().filterAssets(MediaType.DOCUMENT.name, "").first()
             } catch (_: Throwable) {
-                0
+                emptyList()
             }
         }
         val offlineMovieAssetsDef = async {
@@ -159,7 +174,8 @@ class LaterboxContextEngine(
             }
         }
         val healthReportDef = async {
-            try {
+            if (!asksAboutHealth) null
+            else try {
                 appHealthChecker?.runCheck()
             } catch (_: Throwable) {
                 null
@@ -168,12 +184,15 @@ class LaterboxContextEngine(
 
         val inboxCount = inboxCountDef.await()
         val archivedCount = archivedCountDef.await()
+        val archivedLinks = archivedLinksDef.await()
+        val savedMemories = memoriesDef.await()
         val candidateLinks = candidateLinksDef.await()
         val rankedLinks = rankRelevantLinks(candidateLinks, keywords, maxItems = 10)
         val inspections = inspectionsDef.await()
         val downloadTasks = downloadTasksDef.await()
         val downloadedAssetCount = downloadedAssetCountDef.await()
-        val storedDocumentCount = storedDocumentCountDef.await()
+        val storedDocumentAssets = storedDocumentAssetsDef.await()
+        val storedDocumentCount = storedDocumentAssets.size
         val offlineMovieAssets = offlineMovieAssetsDef.await()
         val collectionsList = collectionsListDef.await()
         val watchlistItems = watchlistItemsDef.await()
@@ -297,6 +316,7 @@ class LaterboxContextEngine(
             }
             selected.ifEmpty { evaluatedCapabilities.take(3) }
         }
+        var tasteSourceLabel = "On-Device Taste Profile"
         val optInTasteSummary = if (
             prefs.assistantPersonalContextEnabled &&
             remoteExperienceIntelligence
@@ -317,7 +337,19 @@ class LaterboxContextEngine(
                 }.getOrNull()
             } else null
             if (cloudContext != null && cloudContext.permitted && cloudContext.summaryBlock.isNotBlank()) {
-                cloudContext.summaryBlock
+                tasteSourceLabel = "Cloud Taste Profile"
+                buildString {
+                    append(cloudContext.summaryBlock.trim())
+                    if (cloudContext.explicitLikes.isNotEmpty()) {
+                        append(" Likes: ${cloudContext.explicitLikes.take(5).joinToString(", ")}.")
+                    }
+                    if (cloudContext.explicitDislikes.isNotEmpty()) {
+                        append(" Dislikes: ${cloudContext.explicitDislikes.take(5).joinToString(", ")}.")
+                    }
+                    if (cloudContext.interests.isNotEmpty()) {
+                        append(" Interests: ${cloudContext.interests.take(5).joinToString(", ")}.")
+                    }
+                }
             } else {
                 localSummary
             }
@@ -351,7 +383,26 @@ class LaterboxContextEngine(
                 appendLine("User name: ${sanitize(prefs.userName, 40)}")
             }
             if (optInTasteSummary.isNotBlank()) {
-                appendLine("On-Device Taste Profile: ${sanitize(optInTasteSummary, 240)}")
+                appendLine("$tasteSourceLabel: ${sanitize(optInTasteSummary, 600)}")
+            }
+            if (savedMemories.isNotEmpty()) {
+                appendLine("Saved Personal Memories (user-editable):")
+                for (mem in savedMemories.take(15)) {
+                    appendLine("- ${sanitize(mem.note, 180)}")
+                }
+            }
+            if (pinnedContext != null) {
+                val cleanPinned = pinnedContext.sanitized()
+                appendLine("\nPinned Thread Context (active focal item for this conversation):")
+                appendLine("- kind=${cleanPinned.kind.displayLabel} title=\"${sanitize(cleanPinned.title, 120)}\" targetId=${sanitize(cleanPinned.targetId, 80)}")
+                cleanPinned.subtitle?.let { appendLine("  subtitle=\"${sanitize(it, 100)}\"") }
+                cleanPinned.providerId?.let { appendLine("  providerId=$it mediaKind=${cleanPinned.mediaKind ?: "unknown"}") }
+                cleanPinned.url?.let { appendLine("  url=${sanitize(it, 240)}") }
+                cleanPinned.excerpt?.let { appendLine("  excerpt=\"${sanitize(it, 2400)}\"") }
+            }
+            if (!rollingSummary.isNullOrBlank()) {
+                appendLine("\nRolling Conversation Summary (earlier turns in this thread):")
+                appendLine(sanitize(rollingSummary, 1400))
             }
             appendLine(
                 "Library summary: $inboxCount inbox links, $archivedCount archived links, " +
@@ -413,9 +464,12 @@ class LaterboxContextEngine(
                     val visibleCols = item.collections
                         .filter { col -> collectionMatchesPrompt(col.name, keywords, explicitlyRequestsCollections) }
                         .joinToString(", ") { sanitize(it.name, 50) }
+                    val linkDateFmt = java.text.SimpleDateFormat("MMM d HH:mm", java.util.Locale.US)
                     val statusFlags = buildList {
                         if (!l.isRead) add("unread") else add("read")
-                        if (l.reminderAt != null && !l.nudgeDismissed) add("reminder-set")
+                        if (l.reminderAt != null && !l.nudgeDismissed) {
+                            add("reminder=${linkDateFmt.format(java.util.Date(l.reminderAt))}")
+                        }
                     }.joinToString(", ")
                     append("- [linkId=${l.id}] title=\"${sanitize(l.title, 80)}\" domain=${sanitize(l.domain, 40)} url=${sanitize(l.originalUrl, 120)} type=${l.contentType.name} status=($statusFlags)")
                     if (visibleCols.isNotEmpty()) {
@@ -431,6 +485,19 @@ class LaterboxContextEngine(
                 }
             }
 
+            if (archivedLinks.isNotEmpty()) {
+                val rankedArchived = rankRelevantLinks(archivedLinks, keywords, maxItems = 8)
+                if (rankedArchived.isNotEmpty()) {
+                    appendLine("\nArchived saved links (max ${rankedArchived.size}):")
+                    for (item in rankedArchived) {
+                        val l = item.link
+                        append("- [linkId=${l.id}] title=\"${sanitize(l.title, 80)}\" domain=${sanitize(l.domain, 40)} status=(archived)")
+                        if (!l.personalNote.isNullOrBlank()) append(" note=\"${sanitize(l.personalNote, 100)}\"")
+                        appendLine()
+                    }
+                }
+            }
+
             if (rankedWatchlist.isNotEmpty()) {
                 appendLine("\nMovies & TV Watchlist (max ${rankedWatchlist.size}):")
                 for (w in rankedWatchlist) {
@@ -442,16 +509,30 @@ class LaterboxContextEngine(
                 }
             }
 
-            if (rankedHistory.isNotEmpty()) {
-                appendLine("\nMovies & TV Watch History (max ${rankedHistory.size}):")
-                for (h in rankedHistory) {
+            val rankedContinueWatching = rankByKeywords(inProgressHistory, keywords, 6) { h ->
+                "${h.title} ${h.kind} ${h.episodeLabel.orEmpty()}"
+            }
+            if (rankedContinueWatching.isNotEmpty()) {
+                appendLine("\nMovies & TV Watch History — Continue Watching (in-progress, max ${rankedContinueWatching.size}):")
+                for (h in rankedContinueWatching) {
                     val pct = if (h.durationMs > 0L) ((h.positionMs * 100L) / h.durationMs).coerceIn(0L, 100L) else 0L
                     append("- [providerId=${sanitize(h.providerId, 30)} titleId=${sanitize(h.titleId, 60)}] ")
                     append("title=\"${sanitize(h.title, 70)}\" kind=${h.kind}")
                     if (h.seasonNumber != null && h.episodeNumber != null) {
                         append(" S${h.seasonNumber}E${h.episodeNumber}")
                     }
-                    append(" progress=${pct}%")
+                    appendLine(" progress=${pct}%")
+                }
+            }
+
+            val rankedCompleted = rankByKeywords(completedHistory, keywords, 5) { h ->
+                "${h.title} ${h.kind} ${h.episodeLabel.orEmpty()}"
+            }
+            if (rankedCompleted.isNotEmpty()) {
+                appendLine("\nMovies & TV Completed History (max ${rankedCompleted.size}):")
+                for (h in rankedCompleted) {
+                    append("- [providerId=${sanitize(h.providerId, 30)} titleId=${sanitize(h.titleId, 60)}] ")
+                    append("title=\"${sanitize(h.title, 70)}\" kind=${h.kind} status=completed")
                     if (h.rewatchCount > 0) append(" rewatches=${h.rewatchCount}")
                     appendLine()
                 }
@@ -482,9 +563,16 @@ class LaterboxContextEngine(
             if (offlineMovieAssets.isNotEmpty()) {
                 appendLine("\nOffline Downloaded Movies & Episodes (max 6):")
                 for (asset in offlineMovieAssets.take(6)) {
-                    append("- title=\"${sanitize(asset.title ?: "Downloaded title", 70)}\" category=${asset.contentCategory ?: asset.mediaType}")
+                    append("- [assetId=${asset.id}] title=\"${sanitize(asset.title ?: "Downloaded title", 70)}\" category=${asset.contentCategory ?: asset.mediaType}")
                     if (!asset.qualityLabel.isNullOrBlank()) append(" quality=${sanitize(asset.qualityLabel, 20)}")
                     appendLine()
+                }
+            }
+
+            if (storedDocumentAssets.isNotEmpty()) {
+                appendLine("\nSaved Documents & Transcripts in Downloads (max 6):")
+                for (doc in storedDocumentAssets.take(6)) {
+                    appendLine("- [assetId=${doc.id}] title=\"${sanitize(doc.title ?: "Saved document", 70)}\" type=${doc.mediaType}")
                 }
             }
 
@@ -536,12 +624,6 @@ class LaterboxContextEngine(
         }.trim()
 
         val systemInstruction = buildString {
-            appendLine("You are the Laterbox Assistant embedded inside the Laterbox Android app.")
-            appendLine("Be concise, warm, accurate, and grounded strictly in Laterbox's real features and the provided user context snapshot.")
-            appendLine("Never invent saved links, Movies & TV titles, providerId/titleId/linkId/taskId values, URLs, formats, release dates, timestamps, or app settings that do not exist.")
-            appendLine("NEVER emit [ACTIONS] for simple greetings, small talk, or casual chat (e.g., \"hello\", \"hi\", \"thanks\"). Only emit [ACTIONS] when the user explicitly requests a task (e.g., \"play X\", \"remind me to Y\", \"save Z\").")
-            appendLine("When scheduling a reminder, compute triggerAtMillis and triggerAtIso strictly relative to Current local time and currentEpochMillis above so it is always in the future.")
-            appendLine()
             appendLine(LaterboxKnowledgeBase.FEATURE_GUIDE)
             appendLine()
             appendLine(LaterboxKnowledgeBase.ALLOWED_ACTION_SPEC)
@@ -552,10 +634,7 @@ class LaterboxContextEngine(
         BuiltAssistantContext(
             systemInstruction = systemInstruction,
             contextBlock = contextBlock,
-            capabilitySnapshot = capabilitySnapshot.copy(
-                clientVersionCode = com.laterbox.app.BuildConfig.VERSION_CODE,
-                clientVersionName = com.laterbox.app.BuildConfig.VERSION_NAME
-            )
+            capabilitySnapshot = capabilitySnapshot
         )
     }
 

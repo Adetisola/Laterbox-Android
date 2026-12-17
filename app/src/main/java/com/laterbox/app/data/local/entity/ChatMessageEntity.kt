@@ -34,5 +34,9 @@ data class ChatMessageEntity(
     @ColumnInfo(name = "error_message")
     val errorMessage: String? = null,
     @ColumnInfo(name = "created_at")
-    val createdAt: Long
+    val createdAt: Long,
+    @ColumnInfo(name = "attachments_json")
+    val attachmentsJson: String? = null,
+    @ColumnInfo(name = "sources_json")
+    val sourcesJson: String? = null
 )

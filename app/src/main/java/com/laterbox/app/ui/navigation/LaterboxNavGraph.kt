@@ -980,6 +980,7 @@ fun LaterboxApp(
                             is ChatAction.ScheduleMovieReminder,
                             is ChatAction.MuteSeriesReminders,
                             is ChatAction.RenameConversation,
+                            is ChatAction.RememberMemory,
                             is ChatAction.DeleteConversation,
                             is ChatAction.DeleteDownload -> {
                                 chatViewModel.requestMutatingActionConfirmation(action)
@@ -1020,6 +1021,7 @@ fun LaterboxApp(
                             is ChatAction.ScheduleMovieReminder,
                             is ChatAction.MuteSeriesReminders,
                             is ChatAction.RenameConversation,
+                            is ChatAction.RememberMemory,
                             is ChatAction.DeleteConversation,
                             is ChatAction.DeleteDownload -> {
                                 chatViewModel.requestMutatingActionConfirmation(
@@ -1400,6 +1402,7 @@ fun LaterboxApp(
                                         is ChatAction.ScheduleMovieReminder,
                                         is ChatAction.MuteSeriesReminders,
                                         is ChatAction.RenameConversation,
+                                        is ChatAction.RememberMemory,
                                         is ChatAction.DeleteConversation,
                                         is ChatAction.DeleteDownload -> {
                                             chatViewModel.requestMutatingActionConfirmation(action)
@@ -1439,6 +1442,7 @@ fun LaterboxApp(
                                         is ChatAction.ScheduleMovieReminder,
                                         is ChatAction.MuteSeriesReminders,
                                         is ChatAction.RenameConversation,
+                                        is ChatAction.RememberMemory,
                                         is ChatAction.DeleteConversation,
                                         is ChatAction.DeleteDownload -> {
                                             chatViewModel.requestMutatingActionConfirmation(
@@ -2996,7 +3000,7 @@ fun LaterboxApp(
                                         onAcceptAiDisclosure = { chatViewModel.acceptAiDisclosure() },
                                         onOpenAiSettings = {
                                             isAssistantHudExpanded = false
-                                            navController.navigate(LaterboxDestination.Settings.route) {
+                                            navController.navigate(LaterboxDestination.SettingsRemindersAi.route) {
                                                 launchSingleTop = true
                                             }
                                         },
@@ -3262,6 +3266,13 @@ fun LaterboxApp(
             onManualUrlChange = youTubeTranscriptViewModel::onManualUrlChange,
             onSubmitManualUrl = youTubeTranscriptViewModel::submitManualUrlExtraction,
             onSaveToLibrary = youTubeTranscriptViewModel::saveToLaterboxLibrary,
+            onAskAssistant = if (effectiveAssistantEnabled) { payload ->
+                coroutineScope.launch {
+                    transcriptSheetState.hide()
+                    youTubeTranscriptViewModel.dismissSheet()
+                    openAssistantWithContext(payload)
+                }
+            } else null,
             sheetState = transcriptSheetState
         )
     }

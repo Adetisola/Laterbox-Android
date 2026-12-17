@@ -124,6 +124,10 @@ fun FloatingAssistantHud(
     val showDisclosure = !uiState.aiDisclosureAccepted && uiState.assistantEnabled &&
         (hasConversation || uiState.statusNotice != null)
 
+    androidx.activity.compose.BackHandler(enabled = visible) {
+        onCollapse()
+    }
+
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn() + expandVertically(
@@ -201,15 +205,15 @@ fun FloatingAssistantHud(
                                 ) {
                                     Text(
                                         text = if (uiState.isStreaming) "Assistant · Responding…" else "Assistant",
-                                        style = typography.metaText.copy(
-                                            fontSize = 11.sp,
+                                        style = typography.labelMedium.copy(
+                                            fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium
                                         ),
                                         color = colors.textTertiary
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .size(28.dp)
+                                            .size(40.dp)
                                             .clip(CircleShape)
                                             .clickable(
                                                 role = Role.Button,
@@ -223,7 +227,7 @@ fun FloatingAssistantHud(
                                             painter = painterResource(id = LaterboxIcons.ArrowUpRight),
                                             contentDescription = "Open full Assistant",
                                             tint = colors.textSecondary,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }

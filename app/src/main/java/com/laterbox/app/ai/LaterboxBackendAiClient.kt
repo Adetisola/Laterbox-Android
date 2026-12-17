@@ -588,6 +588,38 @@ class LaterboxBackendAiClient(
         )
     }
 
+    suspend fun summarizeConversation(
+        conversationId: String,
+        existingSummary: String,
+        turns: List<GeminiTurn>
+    ): String? {
+        if (turns.isEmpty()) return null
+        val baseUrl = baseUrlProvider().trim().trimEnd('/')
+        val parsedBase = baseUrl.toHttpUrlOrNull() ?: return null
+        val url = parsedBase.newBuilder()
+            .addPathSegments("ai/v1/chat/summarize")
+            .build()
+
+        val authHeader = runCatching { resolveAuthHeader(false) }.getOrNull()
+        if (isGuestAuth(authHeader)) return null
+
+        val messagesJson = JSONArray().apply {
+            turns.takeLast(24).forEach { turn ->
+                put(JSONObject().apply {
+                    put("role", if (turn.role == GeminiRole.MODEL) "model" else "user")
+                    put("text", turn.text.take(600))
+                })
+            }
+        }
+        val bodyJson = JSONObject().apply {
+            put("conversationId", conversationId.take(128))
+            put("existingSummary", existingSummary.take(1600))
+            put("messages", messagesJson)
+        }
+        val attempt = executePostJson(url, bodyJson.toString(), authHeader)
+        return attempt.json?.optString("summary", "")?.trim()?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun fetchCapabilityManifest(): ManifestSyncResult? = withContext(Dispatchers.IO) {
         val baseUrl = baseUrlProvider().trim().trimEnd('/')
         val parsedBase = baseUrl.toHttpUrlOrNull() ?: return@withContext null

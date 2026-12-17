@@ -99,7 +99,12 @@ class SpeechTranscriptionCoordinator(
         tickJob = scope.launch {
             while (true) {
                 delay(250)
-                _state.value = _state.value.copy(elapsedMs = (nowMs() - began).coerceAtLeast(0L))
+                val elapsed = (nowMs() - began).coerceAtLeast(0L)
+                _state.value = _state.value.copy(elapsedMs = elapsed)
+                if (elapsed >= MAX_RECORDING_DURATION_MS) {
+                    stopAndTranscribe()
+                    break
+                }
             }
         }
         return true
@@ -203,5 +208,9 @@ class SpeechTranscriptionCoordinator(
             delay(badgeVisibleMs)
             _state.value = _state.value.copy(fallbackBadgeVisible = false)
         }
+    }
+
+    companion object {
+        const val MAX_RECORDING_DURATION_MS = 90_000L
     }
 }

@@ -5,13 +5,15 @@ import com.laterbox.app.data.reader.ArticleBlock
 import com.laterbox.app.data.reader.ExtractedArticle
 import com.laterbox.app.domain.model.SavedLink
 import com.laterbox.app.movies.domain.model.MediaDetails
+import org.json.JSONObject
 
 @Immutable
 enum class AssistantContextKind(val displayLabel: String) {
     SAVED_ITEM("Saved Link"),
     ARTICLE("Article"),
     MEDIA("Movie & TV"),
-    COLLECTION("Collection")
+    COLLECTION("Collection"),
+    TRANSCRIPT("Transcript")
 }
 
 @Immutable
@@ -71,8 +73,66 @@ data class AssistantContextPayload(
         }
     }
 
+    fun toJson(): String {
+        val clean = sanitized()
+        return JSONObject().apply {
+            put("kind", clean.kind.name)
+            put("targetId", clean.targetId)
+            put("title", clean.title)
+            clean.subtitle?.let { put("subtitle", it) }
+            clean.url?.let { put("url", it) }
+            clean.excerpt?.let { put("excerpt", it) }
+            clean.sourceRoute?.let { put("sourceRoute", it) }
+            put("defaultPrompt", clean.defaultPrompt)
+            clean.posterUrl?.let { put("posterUrl", it) }
+            clean.providerId?.let { put("providerId", it) }
+            clean.mediaKind?.let { put("mediaKind", it) }
+        }.toString()
+    }
+
     companion object {
-        const val MAX_EXCERPT_CHARS = 1200
+        const val MAX_EXCERPT_CHARS = 3600
+
+        fun fromJson(raw: String?): AssistantContextPayload? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                val kind = runCatching { AssistantContextKind.valueOf(obj.optString("kind")) }
+                    .getOrDefault(AssistantContextKind.SAVED_ITEM)
+                AssistantContextPayload(
+                    kind = kind,
+                    targetId = obj.optString("targetId", ""),
+                    title = obj.optString("title", ""),
+                    subtitle = obj.optString("subtitle").takeIf { it.isNotBlank() },
+                    url = obj.optString("url").takeIf { it.isNotBlank() },
+                    excerpt = obj.optString("excerpt").takeIf { it.isNotBlank() },
+                    sourceRoute = obj.optString("sourceRoute").takeIf { it.isNotBlank() },
+                    defaultPrompt = obj.optString("defaultPrompt", "Summarize this and suggest next steps"),
+                    posterUrl = obj.optString("posterUrl").takeIf { it.isNotBlank() },
+                    providerId = obj.optString("providerId").takeIf { it.isNotBlank() },
+                    mediaKind = obj.optString("mediaKind").takeIf { it.isNotBlank() }
+                ).sanitized()
+            }.getOrNull()
+        }
+
+        fun forTranscript(
+            videoTitle: String,
+            videoUrl: String? = null,
+            transcriptText: String,
+            sourceRoute: String? = "transcript"
+        ): AssistantContextPayload {
+            val cleanTitle = videoTitle.trim().ifBlank { "YouTube Transcript" }
+            return AssistantContextPayload(
+                kind = AssistantContextKind.TRANSCRIPT,
+                targetId = videoUrl?.hashCode()?.toString() ?: cleanTitle.hashCode().toString(),
+                title = cleanTitle,
+                subtitle = "YouTube Transcript",
+                url = videoUrl,
+                excerpt = transcriptText,
+                sourceRoute = sourceRoute,
+                defaultPrompt = "Pull the key takeaways from \"$cleanTitle\""
+            ).sanitized()
+        }
 
         fun forSavedLink(
             link: SavedLink,
@@ -105,17 +165,17 @@ data class AssistantContextPayload(
             sourceRoute: String? = null
         ): AssistantContextPayload {
             val extractedExcerpt = article?.blocks
-                ?.take(8)
+                ?.take(20)
                 ?.mapNotNull { block ->
                     when (block) {
                         is ArticleBlock.Heading -> block.text
                         is ArticleBlock.Paragraph -> block.text
                         is ArticleBlock.Quote -> block.text
                         is ArticleBlock.BulletItem -> "• ${block.text}"
-                        is ArticleBlock.CodeBlock -> null
+                        is ArticleBlock.CodeBlock -> block.text.take(400).takeIf { it.isNotBlank() }?.let { "```$it```" }
                     }
                 }
-                ?.joinToString(" ")
+                ?.joinToString("\n")
                 ?.takeIf { it.isNotBlank() }
             return forSavedLink(
                 link = link,
@@ -154,13 +214,21 @@ data class AssistantContextPayload(
             collectionId: Long,
             collectionName: String,
             itemCount: Int,
-            sourceRoute: String? = null
+            sourceRoute: String? = null,
+            itemTitles: List<String> = emptyList()
         ): AssistantContextPayload {
+            val itemsExcerpt = itemTitles
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .take(20)
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString(separator = "\n") { "• $it" }
             return AssistantContextPayload(
                 kind = AssistantContextKind.COLLECTION,
                 targetId = collectionId.toString(),
                 title = collectionName,
                 subtitle = "$itemCount saved ${if (itemCount == 1) "item" else "items"}",
+                excerpt = itemsExcerpt,
                 sourceRoute = sourceRoute,
                 defaultPrompt = "Help me organize or summarize items in my \"$collectionName\" collection"
             ).sanitized()

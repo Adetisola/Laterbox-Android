@@ -337,7 +337,8 @@ class Phase2To8AcceptanceTest {
             dbName,
             28,
             true,
-            LaterboxDatabase.MIGRATION_27_28
+            LaterboxDatabase.MIGRATION_27_28,
+            LaterboxDatabase.MIGRATION_28_29
         )
         try {
             migratedDb.query(

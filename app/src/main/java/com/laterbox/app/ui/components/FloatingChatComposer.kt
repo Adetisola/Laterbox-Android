@@ -419,26 +419,17 @@ private fun PersistentComposerBar(
                             )
                         } else {
                             val builder = androidx.compose.ui.text.AnnotatedString.Builder(raw)
-                            val tokenRegex = Regex("🔗 [^\\n🔗]+?(?=  |\\n|\$| (?=[a-zA-Z0-9]))")
-                            // Highlight each 🔗 attachment token in terracotta accent
-                            var searchFrom = 0
-                            while (searchFrom < raw.length) {
-                                val start = raw.indexOf("🔗 ", searchFrom)
-                                if (start < 0) break
-                                // Highlight up to double-space, newline, next 🔗, or 31 chars
-                                val endLimit = (start + 32).coerceAtMost(raw.length)
-                                val nextLink = raw.indexOf("🔗 ", start + 3).takeIf { it in (start + 3)..endLimit }
-                                val nextNl = raw.indexOf('\n', start + 3).takeIf { it in (start + 3)..endLimit }
-                                val end = listOfNotNull(nextLink, nextNl, endLimit).min()
+                            // Highlight each 🔗 attachment token cleanly up to its trailing delimiter
+                            val tokenRegex = Regex("🔗 [^\\n🔗]{1,36}?(?=\\s{2,}|\\n|\$|\\s+[^\\s🔗])")
+                            for (match in tokenRegex.findAll(raw)) {
                                 builder.addStyle(
                                     style = androidx.compose.ui.text.SpanStyle(
                                         color = colors.accentPrimary,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    start = start,
-                                    end = end
+                                    start = match.range.first,
+                                    end = match.range.last + 1
                                 )
-                                searchFrom = end
                             }
                             androidx.compose.ui.text.input.TransformedText(
                                 builder.toAnnotatedString(),
@@ -832,11 +823,10 @@ private fun AudioConsentCard(onAccept: () -> Unit, onDismiss: () -> Unit) {
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp)
             .testTag("audio_consent_card")
     ) {
-        Text("Voice dictation uses Google Gemini", style = typography.bodyPrimary.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
+        Text("Voice dictation uses Laterbox Cloud Transcription", style = typography.bodyPrimary.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
         Text(
-            "Your recording is uploaded to Google to be transcribed, then deleted from this device. " +
-                "On Google AI Studio's free tier, Google may retain and review submitted audio to improve its services. " +
-                "If Gemini is unavailable, Laterbox falls back to Android speech recognition.",
+            "Your short recording is sent through Laterbox's secured backend to transcribe your prompt, then deleted from this device. " +
+                "If cloud transcription is unavailable, Laterbox can use Android on-device speech recognition instead.",
             modifier = Modifier.padding(top = 2.dp),
             style = typography.bodyPrimary.copy(fontSize = 13.sp),
             color = colors.textSecondary

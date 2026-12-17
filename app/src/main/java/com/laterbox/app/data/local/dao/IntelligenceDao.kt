@@ -42,6 +42,7 @@ interface IntelligenceDao {
         """
         SELECT * FROM user_taste_facets
         WHERE is_suppressed_by_user = 0
+          AND include_in_assistant_context = 1
           AND (expires_at_ms IS NULL OR expires_at_ms > :nowMs)
           AND (
               facet_type IN ('EXPLICIT_LIKE', 'EXPLICIT_DISLIKE')

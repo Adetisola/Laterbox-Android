@@ -482,11 +482,20 @@ fun CollectionDetailScreen(
                         contentDescription = "Ask Assistant about ${uiState.collectionName}",
                         tint = colors.accentPrimary,
                         onClick = {
+                            val itemTitles = buildList {
+                                uiState.links.take(15).forEach { link ->
+                                    add(link.title.ifBlank { link.domain })
+                                }
+                                uiState.mediaItems.take(10).forEach { media ->
+                                    add(media.summary.title)
+                                }
+                            }
                             onAskAssistant(
                                 com.laterbox.app.ai.AssistantContextPayload.forCollection(
                                     collectionId = uiState.collectionId,
                                     collectionName = uiState.collectionName,
-                                    itemCount = totalSavedCount
+                                    itemCount = totalSavedCount,
+                                    itemTitles = itemTitles
                                 )
                             )
                         },

@@ -102,6 +102,7 @@ fun YouTubeTranscriptSheet(
     onSubmitManualUrl: () -> Unit = {},
     onSaveToLibrary: () -> Unit = {},
     onRetryFailedEntries: () -> Unit = {},
+    onAskAssistant: ((com.laterbox.app.ai.AssistantContextPayload) -> Unit)? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 ) {
     val colors = LaterboxTheme.colors
@@ -159,7 +160,8 @@ fun YouTubeTranscriptSheet(
             onManualUrlChange = onManualUrlChange,
             onSubmitManualUrl = onSubmitManualUrl,
             onSaveToLibrary = onSaveToLibrary,
-            onRetryFailedEntries = onRetryFailedEntries
+            onRetryFailedEntries = onRetryFailedEntries,
+            onAskAssistant = onAskAssistant
         )
     }
 }
@@ -180,7 +182,8 @@ internal fun YouTubeTranscriptSheetContent(
     onManualUrlChange: (String) -> Unit = {},
     onSubmitManualUrl: () -> Unit = {},
     onSaveToLibrary: () -> Unit = {},
-    onRetryFailedEntries: () -> Unit = {}
+    onRetryFailedEntries: () -> Unit = {},
+    onAskAssistant: ((com.laterbox.app.ai.AssistantContextPayload) -> Unit)? = null
 ) {
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
@@ -391,6 +394,22 @@ internal fun YouTubeTranscriptSheetContent(
 
             // Multi-format Export Selection (available whenever >= 1 transcript succeeded)
             if (document.hasAnySuccessfulTranscript) {
+                if (onAskAssistant != null) {
+                    LaterboxSecondaryButton(
+                        text = "Ask Assistant about this transcript",
+                        onClick = {
+                            val transcriptText = TranscriptClipboardFormatter.formatPlaylist(document)
+                            onAskAssistant(
+                                com.laterbox.app.ai.AssistantContextPayload.forTranscript(
+                                    videoTitle = document.title,
+                                    videoUrl = document.sourceUrl,
+                                    transcriptText = transcriptText
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 MultiFormatExportCard(
                     uiState = uiState,
                     hasWritableSafFolder = hasWritableSafFolder(context),

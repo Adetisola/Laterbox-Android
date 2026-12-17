@@ -520,12 +520,12 @@ fun RemindersAiSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Laterbox AI Assistant",
+                                text = "Laterbox Assistant",
                                 style = typography.uiMedium,
                                 color = colors.textPrimary
                             )
                             Text(
-                                text = "Enable sparkle Assistant access across Home, Inbox, Watch, Collections, articles, and titles",
+                                text = "Enable conversational Assistant access from the dock bar, articles, movies & shows, collections, and transcripts",
                                 style = typography.bodySecondary.copy(fontSize = 12.sp),
                                 color = colors.textSecondary
                             )
@@ -555,7 +555,7 @@ fun RemindersAiSettingsScreen(
                             )
                             Text(
                                 text = if (preferences.assistantAiDisclosureAccepted) {
-                                    "Accepted — prompts & bounded link context are sent to Google AI Studio"
+                                    "Accepted — prompts & bounded library context are sent through Laterbox's secured backend"
                                 } else {
                                     "Pending — consent prompt will appear before your first remote message"
                                 },
@@ -614,7 +614,7 @@ fun RemindersAiSettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = spacing.sm)) {
                             Text(
-                                text = "Cloud Personalization (Gemini Discovery)",
+                                text = "Cloud Personalization & Discovery",
                                 style = typography.uiMedium,
                                 color = colors.textPrimary
                             )

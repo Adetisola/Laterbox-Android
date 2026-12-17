@@ -15,13 +15,13 @@ enum class AssistantPermissionCategory(
         key = "NAVIGATION_DISCOVERY",
         displayName = "Navigation & Discovery",
         description = "Open sections, search links, or search Movies & TV catalogue.",
-        requiresApprovalByDefault = true
+        requiresApprovalByDefault = false
     ),
     PLAYBACK_CONTROL(
         key = "PLAYBACK_CONTROL",
         displayName = "Playback Control",
         description = "Launch playback for movies, episodes, or downloaded videos.",
-        requiresApprovalByDefault = true
+        requiresApprovalByDefault = false
     ),
     LIBRARY_MANAGEMENT(
         key = "LIBRARY_MANAGEMENT",
@@ -86,6 +86,7 @@ sealed interface ChatAction {
             is ScheduleMovieReminder,
             is MuteSeriesReminders -> AssistantPermissionCategory.REMINDER_MANAGEMENT
             is RenameConversation,
+            is RememberMemory,
             is DeleteConversation -> AssistantPermissionCategory.CONVERSATION_MANAGEMENT
             else -> AssistantPermissionCategory.NAVIGATION_DISCOVERY
         }
@@ -106,6 +107,7 @@ sealed interface ChatAction {
             is ScheduleMovieReminder,
             is MuteSeriesReminders,
             is RenameConversation,
+            is RememberMemory,
             is DeleteConversation,
             is DeleteDownload -> ActionCategory.STATE_CHANGING
             else -> ActionCategory.READ_ONLY
@@ -133,6 +135,7 @@ sealed interface ChatAction {
             is ScheduleMovieReminder -> "SCHEDULE_MOVIE_REMINDER"
             is MuteSeriesReminders -> "MUTE_SERIES_REMINDERS"
             is RenameConversation -> "RENAME_CONVERSATION"
+            is RememberMemory -> "REMEMBER_MEMORY"
             is DeleteConversation -> "DELETE_CONVERSATION"
             is DeleteDownload -> "DELETE_DOWNLOAD"
         }
@@ -149,6 +152,7 @@ sealed interface ChatAction {
             is ScheduleMovieReminder -> "SCHEDULE_MOVIE_REMINDER"
             is MuteSeriesReminders -> "MUTE_SERIES_REMINDERS"
             is RenameConversation -> "RENAME_CONVERSATION"
+            is RememberMemory -> "REMEMBER_MEMORY"
             else -> if (isIrreversibleDestructive) null else actionType
         }
 
@@ -163,6 +167,7 @@ sealed interface ChatAction {
             is ScheduleMovieReminder -> "Schedule viewing reminder"
             is MuteSeriesReminders -> if (muted) "Mute series reminders" else "Unmute series reminders"
             is RenameConversation -> "Rename conversation"
+            is RememberMemory -> "Save memory note"
             is DeleteConversation -> "Delete conversation"
             is DeleteDownload -> "Delete downloaded file"
             else -> label
@@ -194,6 +199,7 @@ sealed interface ChatAction {
                 "Re-enable proactive Smart Reminders for \"${title}\"."
             }
             is RenameConversation -> "Rename this conversation to \"$title\" and lock the title."
+            is RememberMemory -> "Save \"${note.take(80)}\" to your editable Assistant memories."
             is DeleteConversation -> "Permanently remove \"${title}\" and its chat history from this device."
             is DeleteDownload -> "Permanently remove downloaded file \"${title}\" from device storage."
             else -> label
@@ -210,6 +216,7 @@ sealed interface ChatAction {
             is ScheduleMovieReminder -> title
             is MuteSeriesReminders -> title
             is RenameConversation -> title
+            is RememberMemory -> note.take(60)
             is DeleteConversation -> title
             is DeleteDownload -> title
             else -> null
@@ -226,6 +233,7 @@ sealed interface ChatAction {
             is ScheduleMovieReminder -> "Schedules a local reminder notification."
             is MuteSeriesReminders -> "Updates reminder mute state for this series locally."
             is RenameConversation -> "Updates the conversation title locally and prevents auto-renaming."
+            is RememberMemory -> "Saves a local memory note you can view or delete anytime in Settings."
             is DeleteConversation -> "Irreversible: permanently deletes messages in this conversation."
             is DeleteDownload -> "Irreversible: permanently deletes this file from offline storage."
             else -> "Opens a screen. Nothing changes."
@@ -407,6 +415,13 @@ sealed interface ChatAction {
         override val label: String get() = "Rename: ${title.take(24)}"
     }
 
+    data class RememberMemory(
+        val note: String,
+        val requiresConfirmation: Boolean = false
+    ) : ChatAction {
+        override val label: String get() = "Remember: ${note.take(26)}"
+    }
+
     data class DeleteConversation(
         val conversationId: String? = null,
         val title: String,
@@ -471,6 +486,7 @@ object AssistantActionHandler {
         is ChatAction.ScheduleMovieReminder -> "SCHEDULE_MOVIE_REMINDER|${action.providerId}|${action.titleId}|${action.triggerAtMillis}"
         is ChatAction.MuteSeriesReminders -> "MUTE_SERIES_REMINDERS|${action.providerId}|${action.titleId}|${action.muted}"
         is ChatAction.RenameConversation -> "RENAME_CONVERSATION|${action.conversationId.orEmpty()}|${action.title}"
+        is ChatAction.RememberMemory -> "REMEMBER_MEMORY|${action.note.lowercase()}"
         is ChatAction.DeleteConversation -> "DELETE_CONVERSATION|${action.conversationId.orEmpty()}"
         is ChatAction.DeleteDownload -> "DELETE_DOWNLOAD|${action.taskId.orEmpty()}|${action.assetId.orEmpty()}"
     }
@@ -704,6 +720,11 @@ object AssistantActionHandler {
                 obj.put("title", action.title)
                 obj.put("requiresConfirmation", true)
             }
+            is ChatAction.RememberMemory -> {
+                obj.put("type", "REMEMBER_MEMORY")
+                obj.put("note", action.note)
+                obj.put("requiresConfirmation", false)
+            }
             is ChatAction.DeleteConversation -> {
                 obj.put("type", "DELETE_CONVERSATION")
                 action.conversationId?.let { obj.put("conversationId", it) }
@@ -876,13 +897,19 @@ object AssistantActionHandler {
             }
             "RENAME_CONVERSATION" -> {
                 val convId = obj.optString("conversationId").trim().takeIf { it.isNotBlank() }?.take(80)
-                val title = obj.optString("title").trim().take(60)
+                val title = obj.optString("title").trim().ifBlank { obj.optString("newTitle").trim() }.take(60)
                 if (title.isNotBlank()) {
                     ChatAction.RenameConversation(
                         conversationId = convId,
                         title = title,
                         requiresConfirmation = true
                     )
+                } else null
+            }
+            "REMEMBER_MEMORY" -> {
+                val note = obj.optString("note").trim().take(200)
+                if (note.isNotBlank()) {
+                    ChatAction.RememberMemory(note = note, requiresConfirmation = false)
                 } else null
             }
             "DELETE_CONVERSATION" -> {

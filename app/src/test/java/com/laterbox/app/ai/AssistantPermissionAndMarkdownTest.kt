@@ -12,12 +12,12 @@ class AssistantPermissionAndMarkdownTest {
     fun `action permission categories and irreversible destructive guards are enforced`() {
         val navAction = ChatAction.OpenMoviesHome
         assertEquals(AssistantPermissionCategory.NAVIGATION_DISCOVERY, navAction.permissionCategory)
-        assertTrue(navAction.permissionCategory.requiresApprovalByDefault)
+        assertFalse(navAction.permissionCategory.requiresApprovalByDefault)
         assertFalse(navAction.isIrreversibleDestructive)
 
         val playAction = ChatAction.OpenMoviePlayer("moviebox", "123", title = "Film")
         assertEquals(AssistantPermissionCategory.PLAYBACK_CONTROL, playAction.permissionCategory)
-        assertTrue(playAction.permissionCategory.requiresApprovalByDefault)
+        assertFalse(playAction.permissionCategory.requiresApprovalByDefault)
         assertFalse(playAction.isIrreversibleDestructive)
 
         val watchlistAction = ChatAction.ToggleMovieWatchlist("moviebox", "123", add = true, title = "Film")
