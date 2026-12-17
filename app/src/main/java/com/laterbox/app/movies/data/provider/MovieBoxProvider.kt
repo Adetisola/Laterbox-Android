@@ -1260,7 +1260,12 @@ class MovieBoxProvider(
                             episodeSizesCache.getOrPut("$titleId:$se") { ConcurrentHashMap() }[ep] = epSizes
                         }
                     }
-                    val subtitles = nativeSubtitlesDeferred.await()
+                    // Never block stream availability or video start on slow subtitle endpoints;
+                    // take subtitles if already ready (or within 40ms), otherwise MoviePlayerViewModel
+                    // loads them asynchronously via getSubtitles().
+                    val subtitles = kotlinx.coroutines.withTimeoutOrNull(40L) {
+                        nativeSubtitlesDeferred.await()
+                    }.orEmpty()
                     val resolvedTitle = titleCache[titleId]
                         ?: nativeOutcome.resolvedTitle?.takeIf { it.isNotBlank() }
                         ?: "Video"
@@ -1302,7 +1307,25 @@ class MovieBoxProvider(
             builder.addQueryParameter("detail_path", dp)
         }
 
-        val body = executeGet(builder.build())
+        val (body, fallbackSubtitlesDeferred) = kotlinx.coroutines.coroutineScope {
+            val streamDef = async { executeGet(builder.build()) }
+            val subsDef = async {
+                runCatching {
+                    fetchSubtitlesInternal(
+                        titleId = titleId,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        dubSubjectId = null
+                    ).getOrDefault(emptyList())
+                }.getOrDefault(emptyList())
+            }
+            val streamBody = streamDef.await()
+            val readySubs = kotlinx.coroutines.withTimeoutOrNull(15L) { subsDef.await() }
+            if (readySubs == null) {
+                subsDef.cancel()
+            }
+            streamBody to (readySubs ?: emptyList())
+        }
         val root = JSONObject(body)
         val streamsArray = root.optJSONArray("streams") ?: JSONArray()
 
@@ -1377,12 +1400,18 @@ class MovieBoxProvider(
                 sourceBadge = DataSourceBadge.LIVE_MOVIEBOX
             )
         } else {
-            val subtitles = fetchSubtitlesInternal(
-                titleId = titleId,
-                seasonNumber = seasonNumber,
-                episodeNumber = episodeNumber,
-                dubSubjectId = fallbackDubSubjectId
-            ).getOrDefault(emptyList())
+            val subtitles = if (fallbackDubSubjectId.isNullOrBlank()) {
+                fallbackSubtitlesDeferred
+            } else {
+                kotlinx.coroutines.withTimeoutOrNull(40L) {
+                    fetchSubtitlesInternal(
+                        titleId = titleId,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        dubSubjectId = fallbackDubSubjectId
+                    ).getOrDefault(emptyList())
+                } ?: fallbackSubtitlesDeferred
+            }
             val heading = if (se > 0 && ep > 0) "Season $se · Episode $ep" else null
             val cachedDetailMarkers = markerWindowCache[titleId]
             val introWindow = parseMarkerWindow(root, "intro") ?: cachedDetailMarkers?.first

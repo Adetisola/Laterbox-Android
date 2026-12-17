@@ -328,11 +328,17 @@ class MoviesRepositoryImpl(
         val expiresAtMs: Long = 0L
     )
 
+    private data class CachedCatalogueEntry(
+        val page: CataloguePage,
+        val expiresAtMs: Long
+    )
+
     @Volatile
     private var memoryHomeFeedCache: MemoryHomeFeedEntry? = null
     private val registeredCanonicalCache = ConcurrentHashMap<String, String>()
     private val summaryMemoryCache = ConcurrentHashMap<String, MovieTitleSummary>()
     private val detailsMemoryCache = android.util.LruCache<String, CachedDetailsEntry>(48)
+    private val catalogueMemoryCache = ConcurrentHashMap<String, CachedCatalogueEntry>()
     private val searchMemoryCache = android.util.LruCache<String, Pair<Long, CataloguePage>>(32)
     private val suggestMemoryCache = android.util.LruCache<String, Pair<Long, List<SearchSuggestion>>>(48)
     private val durationLookupCache = ConcurrentHashMap<String, CachedDurationEntry>()
@@ -709,6 +715,21 @@ class MoviesRepositoryImpl(
         val effectiveCountry = country?.takeUnless { it.equals("All", ignoreCase = true) }
         val effectiveYear = year?.takeUnless { it.equals("All", ignoreCase = true) }
 
+        val catalogueCacheKey = buildString {
+            append(kind?.wireValue ?: "all").append('|')
+            append(page).append('|').append(pageSize).append('|')
+            append(effectiveGenre.orEmpty()).append('|')
+            append(sort.name).append('|')
+            append(effectiveCountry.orEmpty()).append('|')
+            append(effectiveYear.orEmpty())
+        }
+        val nowMs = nowMs()
+        catalogueMemoryCache[catalogueCacheKey]?.let { entry ->
+            if (entry.expiresAtMs > nowMs) {
+                return@withContext Result.success(entry.page)
+            }
+        }
+
         val mb = activeMovieBox()
         if (mb == null) {
             val disabledErr = MovieBoxApiException(
@@ -792,7 +813,18 @@ class MoviesRepositoryImpl(
             val dedupedItems = MovieBoxPriorityDeduplicator.deduplicateSummariesPreferringMovieBox(
                 registerSummariesCanonical(pageData.items)
             )
-            return@withContext Result.success(pageData.copy(items = dedupedItems, primaryCount = dedupedItems.size))
+            val finalPage = pageData.copy(items = dedupedItems, primaryCount = dedupedItems.size)
+            if (dedupedItems.isNotEmpty()) {
+                cacheSummaries(dedupedItems)
+                if (catalogueMemoryCache.size >= 48) {
+                    catalogueMemoryCache.clear()
+                }
+                catalogueMemoryCache[catalogueCacheKey] = CachedCatalogueEntry(
+                    page = finalPage,
+                    expiresAtMs = nowMs() + 120_000L
+                )
+            }
+            return@withContext Result.success(finalPage)
         }
         val mbFailure = mbResult.exceptionOrNull()
             ?: IllegalStateException("Catalogue request failed")

@@ -1156,8 +1156,12 @@ fun MovieDetailScreen(
                                 .padding(horizontal = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val optimisticPlayable = uiState.isCheckingPlayback &&
+                                summary.isPlayableHint &&
+                                uiState.playbackError == null &&
+                                resolution == null
                             when {
-                                uiState.isCheckingPlayback -> {
+                                uiState.isCheckingPlayback && !optimisticPlayable -> {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = colors.surfacePrimary,
@@ -1182,9 +1186,10 @@ fun MovieDetailScreen(
                                         }
                                     }
                                 }
-                                resolution is PlaybackResolution.Available -> {
+                                resolution is PlaybackResolution.Available || optimisticPlayable -> {
+                                    val availableResolution = resolution as? PlaybackResolution.Available
                                     val isResume = uiState.savedPositionMs >= 5_000L
-                                    val hasAuthorisedDownloads = resolution.sources.any { it.isAuthorised } ||
+                                    val hasAuthorisedDownloads = (availableResolution?.sources?.any { it.isAuthorised } == true) ||
                                         (summary.kind.isEpisodic && details.seasons.isNotEmpty())
                                     val playSeason = if (summary.kind.isEpisodic) {
                                         uiState.nextUnwatchedTarget?.first ?: uiState.selectedSeasonNumber ?: 1
@@ -1192,7 +1197,7 @@ fun MovieDetailScreen(
                                     val playEpisode = if (summary.kind.isEpisodic) {
                                         uiState.nextUnwatchedTarget?.second ?: uiState.episodes.firstOrNull()?.episodeNumber ?: 1
                                     } else null
-                                    val fallbackDub = resolution.fallbackDubLabel?.takeIf { it.isNotBlank() }
+                                    val fallbackDub = availableResolution?.fallbackDubLabel?.takeIf { it.isNotBlank() }
                                     if (fallbackDub != null) {
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
