@@ -73,24 +73,29 @@ class UserUnderstandingRepository(
         syncedAtMs: Long = nowMs()
     ) {
         writeMutex.withLock {
-            intelligenceDao.upsertCloudUserProfile(
-                CloudUserProfileCacheEntity(
-                    accountScope = accountScope,
-                    profileVersion = cloudProfile.profileVersion,
-                    modelVersion = cloudProfile.modelVersion,
-                    summaryNarrative = cloudProfile.summaryNarrative,
-                    profileJson = cloudProfile.rawJson,
-                    updatedAtMs = cloudProfile.updatedAtMs,
-                    lastSyncedAtMs = syncedAtMs
-                )
+            val profileEntity = CloudUserProfileCacheEntity(
+                accountScope = accountScope,
+                profileVersion = cloudProfile.profileVersion,
+                modelVersion = cloudProfile.modelVersion,
+                summaryNarrative = cloudProfile.summaryNarrative,
+                profileJson = cloudProfile.rawJson,
+                updatedAtMs = cloudProfile.updatedAtMs,
+                lastSyncedAtMs = syncedAtMs
             )
+
+            // Bulk-load existing facets and title feedback once to avoid N+1 SQLite queries.
+            val existingFacetsByKey = intelligenceDao.getAllFacetsSnapshot()
+                .associateByTo(HashMap()) { it.facetKey }
+            val facetsToUpsert = ArrayList<UserTasteFacetEntity>(cloudProfile.facets.size)
+
             // Merge cloud facets while respecting suppressed and newer local explicit choices
             for (cloudFacet in cloudProfile.facets) {
                 if (!TopicExtractor.isSafeFacetLabel(cloudFacet.displayLabel)) continue
-                val existing = intelligenceDao.getFacetByKey(cloudFacet.facetKey)
+                val existing = existingFacetsByKey[cloudFacet.facetKey]
                 val incomingEntity = cloudFacet.toRoomEntity()
                 if (existing == null) {
-                    intelligenceDao.upsertFacet(incomingEntity)
+                    facetsToUpsert.add(incomingEntity)
+                    existingFacetsByKey[incomingEntity.facetKey] = incomingEntity
                 } else if (!existing.isSuppressedByUser) {
                     val existingIsExplicit = existing.facetType == TasteFacetType.EXPLICIT_LIKE.name ||
                         existing.facetType == TasteFacetType.EXPLICIT_DISLIKE.name
@@ -99,26 +104,50 @@ class UserUnderstandingRepository(
                     if (existingIsExplicit && !incomingIsExplicit) continue
                     if (existingIsExplicit && existing.lastReinforcedAtMs > incomingEntity.lastReinforcedAtMs) continue
                     if (incomingEntity.lastReinforcedAtMs >= existing.lastReinforcedAtMs || incomingEntity.score > existing.score) {
-                        intelligenceDao.upsertFacet(
-                            existing.copy(
-                                facetType = incomingEntity.facetType,
-                                score = maxOf(existing.score, incomingEntity.score),
-                                confidence = maxOf(existing.confidence, incomingEntity.confidence),
-                                lastReinforcedAtMs = maxOf(existing.lastReinforcedAtMs, incomingEntity.lastReinforcedAtMs),
-                                includeInAssistantContext = existing.includeInAssistantContext || incomingEntity.includeInAssistantContext,
-                                independentEvidenceCount = maxOf(existing.independentEvidenceCount, incomingEntity.independentEvidenceCount)
-                            )
+                        val merged = existing.copy(
+                            facetType = incomingEntity.facetType,
+                            score = maxOf(existing.score, incomingEntity.score),
+                            confidence = maxOf(existing.confidence, incomingEntity.confidence),
+                            lastReinforcedAtMs = maxOf(existing.lastReinforcedAtMs, incomingEntity.lastReinforcedAtMs),
+                            includeInAssistantContext = existing.includeInAssistantContext || incomingEntity.includeInAssistantContext,
+                            independentEvidenceCount = maxOf(existing.independentEvidenceCount, incomingEntity.independentEvidenceCount)
                         )
+                        facetsToUpsert.add(merged)
+                        existingFacetsByKey[merged.facetKey] = merged
                     }
                 }
             }
+
             // Reconcile explicit title feedback, preserving newer local explicit decisions
+            val allLocalFeedback = intelligenceDao.getAllTitleFeedbackSnapshot()
+            val feedbackByMediaKey = HashMap<String, TitleFeedbackEntity>(allLocalFeedback.size * 2)
+            val feedbackByCanonicalId = HashMap<String, TitleFeedbackEntity>(allLocalFeedback.size)
+            val feedbackByCompositeId = HashMap<String, TitleFeedbackEntity>(allLocalFeedback.size * 2)
+            for (item in allLocalFeedback) {
+                feedbackByMediaKey.putIfAbsent(item.mediaKey, item)
+                item.canonicalId?.takeIf { it.isNotBlank() }?.let { feedbackByCanonicalId.putIfAbsent(it, item) }
+                feedbackByCompositeId.putIfAbsent(item.compositeId, item)
+            }
+            val feedbackToUpsert = ArrayList<TitleFeedbackEntity>(cloudProfile.explicitTitleFeedback.size)
             for (fb in cloudProfile.explicitTitleFeedback) {
-                val local = intelligenceDao.getTitleFeedback(fb.mediaKey, fb.compositeId.ifBlank { fb.mediaKey })
+                val compId = fb.compositeId.ifBlank { fb.mediaKey }
+                val local = feedbackByMediaKey[fb.mediaKey]
+                    ?: feedbackByCanonicalId[fb.mediaKey]
+                    ?: feedbackByCompositeId[compId]
                 if (local == null || fb.updatedAtMs > local.updatedAtMs) {
-                    intelligenceDao.upsertTitleFeedback(fb.toRoomEntity())
+                    val entity = fb.toRoomEntity()
+                    feedbackToUpsert.add(entity)
+                    feedbackByMediaKey[entity.mediaKey] = entity
+                    entity.canonicalId?.takeIf { it.isNotBlank() }?.let { feedbackByCanonicalId[it] = entity }
+                    feedbackByCompositeId[entity.compositeId] = entity
                 }
             }
+
+            intelligenceDao.applyCloudReconciliationBatch(
+                profile = profileEntity,
+                facetsToUpsert = facetsToUpsert,
+                feedbackToUpsert = feedbackToUpsert
+            )
         }
     }
 
@@ -603,6 +632,8 @@ class UserUnderstandingRepository(
                 intelligenceDao.deleteExpiredDismissals(currentMs)
 
                 val allFacets = intelligenceDao.getAllFacetsSnapshot()
+                val facetsToUpsert = ArrayList<UserTasteFacetEntity>()
+                val facetKeysToDelete = ArrayList<String>()
                 var decayedRemoved = 0
                 var decayedUpdated = 0
 
@@ -613,43 +644,53 @@ class UserUnderstandingRepository(
                     ) {
                         continue
                     }
+                    var currentFacet = facet
+                    var modified = false
                     // Ensure search-only facets never sit around without an expiration.
-                    if (!facet.hasBehavioralEvidence && facet.expiresAtMs == null) {
-                        intelligenceDao.upsertFacet(
-                            facet.copy(
-                                facetType = TasteFacetType.SHORT_TERM_INTENT.name,
-                                expiresAtMs = facet.lastReinforcedAtMs + SHORT_TERM_TTL_MS
-                            )
+                    if (!currentFacet.hasBehavioralEvidence && currentFacet.expiresAtMs == null) {
+                        currentFacet = currentFacet.copy(
+                            facetType = TasteFacetType.SHORT_TERM_INTENT.name,
+                            expiresAtMs = currentFacet.lastReinforcedAtMs + SHORT_TERM_TTL_MS
                         )
+                        modified = true
                     }
-                    val ageMs = (currentMs - facet.lastReinforcedAtMs).coerceAtLeast(0L)
-                    if (ageMs < DAY_MS) continue
-                    val halfLifeDays = when (facet.facetType) {
+                    val ageMs = (currentMs - currentFacet.lastReinforcedAtMs).coerceAtLeast(0L)
+                    if (ageMs < DAY_MS) {
+                        if (modified) facetsToUpsert.add(currentFacet)
+                        continue
+                    }
+                    val halfLifeDays = when (currentFacet.facetType) {
                         TasteFacetType.SHORT_TERM_INTENT.name -> 7.0
                         TasteFacetType.ACTIVE_GOAL.name -> 21.0
                         else -> 30.0
                     }
                     val ageDays = ageMs.toDouble() / DAY_MS.toDouble()
                     val decayFactor = 0.5.pow(ageDays / halfLifeDays)
-                    val newScore = facet.score * decayFactor
-                    val newConfidence = (facet.confidence * (0.65 + 0.35 * decayFactor)).coerceIn(0.20, 0.99)
+                    val newScore = currentFacet.score * decayFactor
+                    val newConfidence = (currentFacet.confidence * (0.65 + 0.35 * decayFactor)).coerceIn(0.20, 0.99)
                     if (newScore < MIN_RETAINED_SCORE) {
-                        intelligenceDao.deleteFacetByKey(facet.facetKey)
+                        facetKeysToDelete.add(currentFacet.facetKey)
                         decayedRemoved++
-                    } else if (newScore < facet.score - 0.005 || newConfidence < facet.confidence - 0.005) {
-                        intelligenceDao.upsertFacet(
-                            facet.copy(
+                    } else if (newScore < currentFacet.score - 0.005 || newConfidence < currentFacet.confidence - 0.005) {
+                        facetsToUpsert.add(
+                            currentFacet.copy(
                                 score = newScore,
                                 confidence = newConfidence
                             )
                         )
                         decayedUpdated++
+                    } else if (modified) {
+                        facetsToUpsert.add(currentFacet)
                     }
                 }
 
                 val cutoffMs = currentMs - SIGNAL_MAX_AGE_MS
-                val oldSignalsRemoved = intelligenceDao.deleteSignalsOlderThan(cutoffMs)
-                val trimmedSignals = intelligenceDao.trimSignalsToMaxRows(SIGNAL_MAX_ROWS)
+                val (oldSignalsRemoved, trimmedSignals) = intelligenceDao.applyMaintenanceBatch(
+                    facetsToUpsert = facetsToUpsert,
+                    facetKeysToDelete = facetKeysToDelete,
+                    cutoffMs = cutoffMs,
+                    maxRows = SIGNAL_MAX_ROWS
+                )
 
                 MaintenanceStats(
                     expiredFacetsRemoved = expiredRemoved,

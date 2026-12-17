@@ -25,8 +25,11 @@ interface MoviesDao {
     @Query("SELECT * FROM movie_cache_entries WHERE cache_key = :cacheKey LIMIT 1")
     suspend fun getCacheEntry(cacheKey: String): MovieCacheEntryEntity?
 
-    @Query("SELECT * FROM movie_cache_entries WHERE cache_key LIKE 'details:%'")
+    @Query("SELECT * FROM movie_cache_entries WHERE cache_key GLOB 'details:*'")
     suspend fun getAllDetailsCacheEntriesSnapshot(): List<MovieCacheEntryEntity>
+
+    @Query("SELECT * FROM movie_cache_entries WHERE cache_key IN (:keys)")
+    suspend fun getCacheEntriesByKeys(keys: List<String>): List<MovieCacheEntryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCacheEntry(entry: MovieCacheEntryEntity)

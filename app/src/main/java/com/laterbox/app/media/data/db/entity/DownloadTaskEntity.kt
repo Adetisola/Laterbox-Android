@@ -108,10 +108,16 @@ data class DownloadTaskEntity(
     )
 
     companion object {
+        private val parsedHeadersCache = android.util.LruCache<String, Map<String, String>>(64)
+
         private fun parseHeaders(jsonStr: String): Map<String, String> {
-            return try {
+            if (jsonStr.isBlank() || jsonStr == "{}") return emptyMap()
+            synchronized(parsedHeadersCache) {
+                parsedHeadersCache.get(jsonStr)?.let { return it }
+            }
+            val parsed = try {
                 val obj = org.json.JSONObject(jsonStr)
-                val map = mutableMapOf<String, String>()
+                val map = HashMap<String, String>(obj.length())
                 for (key in obj.keys()) {
                     map[key] = obj.optString(key)
                 }
@@ -119,6 +125,10 @@ data class DownloadTaskEntity(
             } catch (_: Exception) {
                 emptyMap()
             }
+            synchronized(parsedHeadersCache) {
+                parsedHeadersCache.put(jsonStr, parsed)
+            }
+            return parsed
         }
 
         fun fromDomain(task: DownloadTask): DownloadTaskEntity = DownloadTaskEntity(

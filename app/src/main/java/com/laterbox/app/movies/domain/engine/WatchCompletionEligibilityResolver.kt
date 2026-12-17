@@ -373,22 +373,53 @@ object WatchCompletionEligibilityResolver {
         return completed
     }
 
+    private val decodedDetailsCache = android.util.LruCache<String, Pair<Long, MediaDetails>>(256)
+
     suspend fun resolveEligibleCompletedTitleKeys(
         moviesDao: MoviesDao,
-        limit: Int = 500
+        limit: Int = 500,
+        preloadedHistory: List<MovieWatchHistoryEntity>? = null
     ): Set<String> {
-        val history = runCatching { moviesDao.getWatchHistorySnapshot(limit = limit) }.getOrDefault(emptyList())
+        val history = preloadedHistory
+            ?: runCatching { moviesDao.getWatchHistorySnapshot(limit = limit) }.getOrDefault(emptyList())
         if (history.isEmpty()) return emptySet()
-        val detailEntries = runCatching { moviesDao.getAllDetailsCacheEntriesSnapshot() }.getOrDefault(emptyList())
-        val detailsByKey = LinkedHashMap<String, MediaDetails>(detailEntries.size * 2)
-        for (entry in detailEntries) {
-            val decoded = MoviesCacheJsonCodec.decodeDetails(entry.payloadJson) ?: continue
-            val sum = decoded.summary
-            detailsByKey[sum.compositeId] = decoded
-            detailsByKey[sum.stableMediaKey] = decoded
-            sum.canonicalId?.takeIf { it.isNotBlank() }?.let { cid ->
-                detailsByKey[cid] = decoded
-                detailsByKey["canonical:$cid"] = decoded
+
+        // Only non-movie titles (TV series / anime / short drama) need cached season/episode metadata.
+        val neededKeys = LinkedHashSet<String>()
+        for (row in history) {
+            if (row.isTrailer || row.isHiddenTitle) continue
+            val kind = MediaKind.fromWire(row.kind)
+            if (kind != MediaKind.MOVIE && row.compositeId.isNotBlank()) {
+                neededKeys.add("details:${row.compositeId}")
+            }
+        }
+
+        val detailsByKey = LinkedHashMap<String, MediaDetails>(neededKeys.size * 2)
+        if (neededKeys.isNotEmpty()) {
+            val detailEntries = runCatching {
+                neededKeys.chunked(400).flatMap { chunk ->
+                    moviesDao.getCacheEntriesByKeys(chunk)
+                }
+            }.getOrDefault(emptyList())
+
+            for (entry in detailEntries) {
+                val cached = synchronized(decodedDetailsCache) { decodedDetailsCache.get(entry.cacheKey) }
+                val decoded = if (cached != null && cached.first == entry.updatedAt) {
+                    cached.second
+                } else {
+                    MoviesCacheJsonCodec.decodeDetails(entry.payloadJson)?.also { fresh ->
+                        synchronized(decodedDetailsCache) {
+                            decodedDetailsCache.put(entry.cacheKey, entry.updatedAt to fresh)
+                        }
+                    }
+                } ?: continue
+                val sum = decoded.summary
+                detailsByKey[sum.compositeId] = decoded
+                detailsByKey[sum.stableMediaKey] = decoded
+                sum.canonicalId?.takeIf { it.isNotBlank() }?.let { cid ->
+                    detailsByKey[cid] = decoded
+                    detailsByKey["canonical:$cid"] = decoded
+                }
             }
         }
         return computeEligibleCompletedKeysFromEntities(history = history, detailsByKey = detailsByKey)

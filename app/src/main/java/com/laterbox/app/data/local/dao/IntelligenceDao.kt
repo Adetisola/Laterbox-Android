@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.laterbox.app.data.local.entity.CachedRecommendationEntity
 import com.laterbox.app.data.local.entity.CloudUserProfileCacheEntity
 import com.laterbox.app.data.local.entity.IntelligenceSignalEntity
@@ -69,6 +70,42 @@ interface IntelligenceDao {
 
     @Query("DELETE FROM user_taste_facets WHERE facet_key = :facetKey")
     suspend fun deleteFacetByKey(facetKey: String)
+
+    @Query("DELETE FROM user_taste_facets WHERE facet_key IN (:facetKeys)")
+    suspend fun deleteFacetsByKeys(facetKeys: List<String>)
+
+    @Transaction
+    suspend fun applyCloudReconciliationBatch(
+        profile: CloudUserProfileCacheEntity,
+        facetsToUpsert: List<UserTasteFacetEntity>,
+        feedbackToUpsert: List<TitleFeedbackEntity>
+    ) {
+        upsertCloudUserProfile(profile)
+        if (facetsToUpsert.isNotEmpty()) {
+            upsertFacets(facetsToUpsert)
+        }
+        if (feedbackToUpsert.isNotEmpty()) {
+            upsertAllTitleFeedback(feedbackToUpsert)
+        }
+    }
+
+    @Transaction
+    suspend fun applyMaintenanceBatch(
+        facetsToUpsert: List<UserTasteFacetEntity>,
+        facetKeysToDelete: List<String>,
+        cutoffMs: Long,
+        maxRows: Int
+    ): Pair<Int, Int> {
+        if (facetsToUpsert.isNotEmpty()) {
+            upsertFacets(facetsToUpsert)
+        }
+        if (facetKeysToDelete.isNotEmpty()) {
+            facetKeysToDelete.chunked(400).forEach { deleteFacetsByKeys(it) }
+        }
+        val oldSignalsRemoved = deleteSignalsOlderThan(cutoffMs)
+        val trimmedSignals = trimSignalsToMaxRows(maxRows)
+        return oldSignalsRemoved to trimmedSignals
+    }
 
     @Query("DELETE FROM user_taste_facets WHERE expires_at_ms IS NOT NULL AND expires_at_ms <= :nowMs")
     suspend fun deleteExpiredFacets(nowMs: Long = System.currentTimeMillis()): Int

@@ -178,7 +178,7 @@ interface DownloadTaskDao {
 
     @Query("SELECT * FROM download_task ORDER BY updatedAt DESC LIMIT :limit")
     suspend fun getRecentTasksSnapshot(limit: Int = 20): List<com.laterbox.app.media.data.db.entity.DownloadTaskEntity>
-    @Query("SELECT * FROM download_task WHERE sourceRef LIKE :prefix || '%' ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM download_task WHERE sourceRef GLOB :prefix || '*' ORDER BY updatedAt DESC")
     fun observeTasksBySourceRefPrefix(prefix: String): Flow<List<DownloadTaskEntity>>
 
     @Query("""
@@ -192,7 +192,7 @@ interface DownloadTaskDao {
 
     @Query("""
         SELECT * FROM download_task
-        WHERE sourceRef LIKE :prefix || '%'
+        WHERE sourceRef GLOB :prefix || '*'
           AND status IN ('QUEUED', 'WAITING_FOR_WIFI', 'INSPECTING', 'READY', 'DOWNLOADING', 'PROCESSING', 'PAUSED')
         ORDER BY updatedAt DESC
         LIMIT 1
@@ -201,7 +201,7 @@ interface DownloadTaskDao {
 
     @Query("""
         SELECT * FROM download_task
-        WHERE sourceRef LIKE :prefix || '%'
+        WHERE sourceRef GLOB :prefix || '*'
           AND status IN ('QUEUED', 'WAITING_FOR_WIFI', 'INSPECTING', 'READY', 'DOWNLOADING', 'PROCESSING', 'PAUSED')
         ORDER BY createdAt ASC
     """)

@@ -2895,9 +2895,13 @@ class MoviesRepositoryImpl(
 
     override fun observeCompletedTitleKeys(): Flow<Set<String>> =
         moviesDao.observeViewingHistory(500)
-            .map {
+            .map { history ->
                 com.laterbox.app.movies.domain.engine.WatchCompletionEligibilityResolver
-                    .resolveEligibleCompletedTitleKeys(moviesDao = moviesDao, limit = 500)
+                    .resolveEligibleCompletedTitleKeys(
+                        moviesDao = moviesDao,
+                        limit = 500,
+                        preloadedHistory = history
+                    )
             }
             .distinctUntilChanged()
             .flowOn(ioDispatcher)
