@@ -89,20 +89,26 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
             Log.w("LaterboxApplication", "Failed to install App Check provider: ${e.message}")
         }
 
-        // Initialize Remote Config non-blockingly (hydrates local DataStore cache first, fetches after frame settles)
-        container.remoteConfigManager.initializeNonBlocking()
-        container.connectivityObserver.start()
+        // Move Remote Config + ConnectivityManager initialization off the main thread so
+        // OkHttp 40MB DiskCache, RemoteConfigCache DataStore, and Binder IPC never block Application.onCreate().
+        applicationScope.launch {
+            runCatching { container.connectivityObserver.start() }
+            runCatching { container.remoteConfigManager.initializeNonBlocking() }
+        }
 
-        // Stage non-first-frame Room/WorkManager/yt-dlp/FFmpeg work after initial frame renders
+        // Stage non-first-frame Room/DataStore/WorkManager/yt-dlp/FFmpeg work after initial frame renders
         val startupBeginMs = android.os.SystemClock.elapsedRealtime()
         applicationScope.launch {
             try {
+                // Defer all DataStore/Room/WorkManager startup work until after initial paint
+                // so nothing contends with MainActivity's splash screen preferences read.
+                kotlinx.coroutines.delay(350L)
+
                 container.userPreferencesRepository.recordFirstLaunchIfNeeded()
                 container.userPreferencesRepository.retireLegacyAnalyticsOptOutPreferences()
                 container.userPreferencesRepository.retireLegacyPersonalizationOptOutPreferences()
-
-                // Defer Room write/WorkManager/SmartReminder startup work until after initial paint
-                kotlinx.coroutines.delay(350L)
+                // Pre-warm AppCapabilityRegistry manifest off the main thread
+                runCatching { com.laterbox.app.ai.AppCapabilityRegistry.MANIFEST_VERSION }
 
                 container.database.savedLinkDao().resetStuckFetchingLinks()
                 MetadataSyncWorker.enqueue(this@LaterboxApplication)
@@ -201,14 +207,20 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
             }
         }
 
-        // Observe app-level foreground/background transitions reliably via ProcessLifecycleOwner
+        // Observe app-level foreground/background transitions reliably via ProcessLifecycleOwner.
+        // Dispatch connectivity/remote-config/analytics work off the main thread so cold-start
+        // ProcessLifecycleOwner.onStart() never triggers SharedPreferences disk I/O or Binder IPC on UI thread.
+        val isFirstProcessStart = java.util.concurrent.atomic.AtomicBoolean(true)
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : androidx.lifecycle.DefaultLifecycleObserver {
                 override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
-                    container.connectivityObserver.refresh()
-                    container.remoteConfigManager.onAppForegrounded()
-                    container.analyticsTracker.onAppForegrounded()
+                    val coldStart = isFirstProcessStart.compareAndSet(true, false)
                     applicationScope.launch {
+                        if (!coldStart) {
+                            runCatching { container.connectivityObserver.refresh() }
+                            runCatching { container.remoteConfigManager.onAppForegrounded() }
+                        }
+                        runCatching { container.analyticsTracker.onAppForegrounded() }
                         reconcileInspectionsIfNeeded()
                         val nowMs = System.currentTimeMillis()
                         if (nowMs - lastEiBackgroundSyncAtMs >= EI_FOREGROUND_SYNC_MIN_INTERVAL_MS) {
@@ -219,9 +231,11 @@ class LaterboxApplication : Application(), ImageLoaderFactory {
                 }
 
                 override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
-                    container.remoteConfigManager.onAppBackgrounded()
-                    container.analyticsTracker.onAppBackgrounded()
-                    runCatching { container.notificationTelemetryClient.flushAsync() }
+                    applicationScope.launch {
+                        runCatching { container.remoteConfigManager.onAppBackgrounded() }
+                        runCatching { container.analyticsTracker.onAppBackgrounded() }
+                        runCatching { container.notificationTelemetryClient.flushAsync() }
+                    }
                 }
             }
         )

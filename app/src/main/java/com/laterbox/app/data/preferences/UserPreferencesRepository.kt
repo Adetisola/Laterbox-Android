@@ -1248,22 +1248,41 @@ class UserPreferencesRepository(
         }
     }
 
+    @Volatile private var firstLaunchRecordedInProcess: Boolean = false
+    @Volatile private var firstLinkSavedInProcess: Boolean = false
+    @Volatile private var legacyAnalyticsRetiredInProcess: Boolean = false
+    @Volatile private var legacyPersonalizationRetiredInProcess: Boolean = false
+
     suspend fun recordFirstLaunchIfNeeded(timestamp: Long = System.currentTimeMillis()) {
+        if (firstLaunchRecordedInProcess) return
+        val existing = runCatching { dataStore.data.first()[PreferencesKeys.FIRST_LAUNCH_AT] ?: 0L }.getOrDefault(0L)
+        if (existing > 0L) {
+            firstLaunchRecordedInProcess = true
+            return
+        }
         dataStore.edit { preferences ->
             val current = preferences[PreferencesKeys.FIRST_LAUNCH_AT] ?: 0L
             if (current <= 0L) {
                 preferences[PreferencesKeys.FIRST_LAUNCH_AT] = timestamp
             }
         }
+        firstLaunchRecordedInProcess = true
     }
 
     suspend fun recordFirstLinkSavedIfNeeded(timestamp: Long = System.currentTimeMillis()) {
+        if (firstLinkSavedInProcess) return
+        val existing = runCatching { dataStore.data.first()[PreferencesKeys.FIRST_LINK_SAVED_AT] ?: 0L }.getOrDefault(0L)
+        if (existing > 0L) {
+            firstLinkSavedInProcess = true
+            return
+        }
         dataStore.edit { preferences ->
             val current = preferences[PreferencesKeys.FIRST_LINK_SAVED_AT] ?: 0L
             if (current <= 0L) {
                 preferences[PreferencesKeys.FIRST_LINK_SAVED_AT] = timestamp
             }
         }
+        firstLinkSavedInProcess = true
     }
 
     suspend fun incrementReaderOpens() {
@@ -1504,8 +1523,14 @@ class UserPreferencesRepository(
      * modifying or resetting any unrelated preferences.
      */
     suspend fun retireLegacyAnalyticsOptOutPreferences() {
+        if (legacyAnalyticsRetiredInProcess) return
         val legacyAnalyticsEnabledKey = booleanPreferencesKey("analytics_enabled")
         val legacyMigratedKey = booleanPreferencesKey("analytics_policy_migrated_v1")
+        val current = runCatching { dataStore.data.first() }.getOrNull()
+        if (current != null && !current.contains(legacyAnalyticsEnabledKey) && !current.contains(legacyMigratedKey)) {
+            legacyAnalyticsRetiredInProcess = true
+            return
+        }
         dataStore.edit { preferences ->
             if (preferences.contains(legacyAnalyticsEnabledKey)) {
                 preferences.remove(legacyAnalyticsEnabledKey)
@@ -1514,6 +1539,7 @@ class UserPreferencesRepository(
                 preferences.remove(legacyMigratedKey)
             }
         }
+        legacyAnalyticsRetiredInProcess = true
     }
 
     suspend fun markAlarmsMigratedV2() {
@@ -1749,7 +1775,13 @@ class UserPreferencesRepository(
     }
 
     suspend fun retireLegacyPersonalizationOptOutPreferences() {
+        if (legacyPersonalizationRetiredInProcess) return
         val legacyPersonalizationEnabledKey = booleanPreferencesKey("personalization_enabled")
+        val current = runCatching { dataStore.data.first() }.getOrNull()
+        if (current != null && !current.contains(legacyPersonalizationEnabledKey)) {
+            legacyPersonalizationRetiredInProcess = true
+            return
+        }
         dataStore.edit { preferences ->
             if (preferences.contains(legacyPersonalizationEnabledKey)) {
                 val legacyEnabled = preferences[legacyPersonalizationEnabledKey]
@@ -1761,6 +1793,7 @@ class UserPreferencesRepository(
                 preferences.remove(legacyPersonalizationEnabledKey)
             }
         }
+        legacyPersonalizationRetiredInProcess = true
     }
 
     suspend fun getOrCreateInstallId(): String {

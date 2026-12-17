@@ -271,7 +271,9 @@ class LaterboxAnalyticsTracker(
         com.laterbox.app.auth.LaterboxBackendAuthProvider.resolveAuthHeader(
             forceRefresh, authHeaderProvider, appCheckTokenProvider
         )
-    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs: android.content.SharedPreferences by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueMutex = Mutex()
     private val flushMutex = Mutex()
@@ -333,9 +335,13 @@ class LaterboxAnalyticsTracker(
     }
 
     init {
-        // Idempotently retire any historical per-device opt-out flag without modifying KEY_INSTALL_ID or offline queue.
-        if (prefs.contains(LEGACY_KEY_USER_OPTED_OUT)) {
-            prefs.edit().remove(LEGACY_KEY_USER_OPTED_OUT).apply()
+        // Idempotently retire any historical per-device opt-out flag off the main thread without blocking cold start.
+        scope.launch {
+            runCatching {
+                if (prefs.contains(LEGACY_KEY_USER_OPTED_OUT)) {
+                    prefs.edit().remove(LEGACY_KEY_USER_OPTED_OUT).apply()
+                }
+            }
         }
         if (remoteCollectionFlow != null) {
             scope.launch {

@@ -105,7 +105,11 @@ class LaterboxConnectivityObserver(
                 isBlocked = false
             }
             currentCapabilities = caps
-            evaluateLiveOnlineLocked(cm)
+            if (active == null) {
+                false
+            } else {
+                isCapabilitiesValidatedOnline(caps, blocked = isBlocked)
+            }
         }
         if (onlineNow) {
             publishOnlineImmediately()
