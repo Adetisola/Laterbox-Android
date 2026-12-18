@@ -278,6 +278,17 @@ fun HomeScreen(
             }
 
             else -> {
+                val recentInboxTop10 = remember(uiState.recentInbox) { uiState.recentInbox.take(10) }
+                val hasOverdueReminder = remember(uiState.upcomingReminders) {
+                    uiState.upcomingReminders.any { it.isOverdue }
+                }
+                val homeCollections = remember(uiState.collectionPreviews, uiState.collections) {
+                    (if (uiState.collectionPreviews.isNotEmpty()) {
+                        uiState.collectionPreviews
+                    } else {
+                        uiState.collections.map { com.laterbox.app.domain.model.CollectionWithCount(it, 0) }
+                    }).take(4)
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -321,7 +332,7 @@ fun HomeScreen(
                                     modifier = Modifier.testTag("home_recent_inbox_carousel")
                                 ) {
                                     items(
-                                        items = uiState.recentInbox.take(10),
+                                        items = recentInboxTop10,
                                         key = { "home_link_${it.id}" },
                                         contentType = { "home_inbox_card" }
                                     ) { link ->
@@ -378,8 +389,6 @@ fun HomeScreen(
                             )
                         }
                     }
-
-                    val hasOverdueReminder = uiState.upcomingReminders.any { it.isOverdue }
 
                     // 3a. Promote Due & Upcoming Reminders ahead of Watchlist when any reminder is overdue
                     if (hasOverdueReminder && uiState.upcomingReminders.isNotEmpty()) {
@@ -456,11 +465,6 @@ fun HomeScreen(
                     }
 
                     // 5. Collections 2-column 4:3 Grid (capped at 4 cards on Home)
-                    val homeCollections = (if (uiState.collectionPreviews.isNotEmpty()) {
-                        uiState.collectionPreviews
-                    } else {
-                        uiState.collections.map { com.laterbox.app.domain.model.CollectionWithCount(it, 0) }
-                    }).take(4)
                     if (homeCollections.isNotEmpty() && !uiState.isSearchActive) {
                         item(key = "home_section_collections", contentType = "home_collections_grid") {
                             Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {

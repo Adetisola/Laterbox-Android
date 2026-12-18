@@ -18,7 +18,10 @@ import com.laterbox.app.movies.playback.LocalIsInPictureInPictureMode
 import com.laterbox.app.ui.navigation.LaterboxApp
 import com.laterbox.app.ui.navigation.LaterboxDeepLinks
 import com.laterbox.app.ui.theme.LaterboxTheme
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -33,6 +36,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        androidx.tracing.Trace.beginSection("Laterbox.MainActivity.onCreate")
+        try {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
 
@@ -135,6 +140,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        } finally {
+            androidx.tracing.Trace.endSection()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -156,13 +164,29 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_OPEN_DESTINATION)
             intent.removeExtra(EXTRA_CHAT_INITIAL_PROMPT)
         } else {
-            val deepLinkRoute = LaterboxDeepLinks.parseIncomingIntent(intent)
+            val parsedDeepLink = if (intent?.action == Intent.ACTION_VIEW) {
+                LaterboxDeepLinks.parseUri(intent.data)
+            } else {
+                null
+            }
+            val deepLinkRoute = parsedDeepLink?.let { LaterboxDeepLinks.toDestinationRoute(it) }
             if (!deepLinkRoute.isNullOrBlank()) {
                 openDestinationState.value = deepLinkRoute to null
-                (applicationContext as? LaterboxApplication)
-                    ?.container
-                    ?.analyticsTracker
-                    ?.trackFeatureUsed("deep_link_open")
+                val appContainer = (applicationContext as? LaterboxApplication)?.container
+                appContainer?.analyticsTracker?.trackFeatureUsed("deep_link_open")
+                // Overlap Room cache hydration & detail metadata fetch with Activity/Compose startup
+                // so the title detail screen renders cached/fetched metadata immediately on arrival.
+                if (appContainer != null) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            appContainer.moviesRepository.getDetails(
+                                providerId = parsedDeepLink.providerId,
+                                titleId = parsedDeepLink.titleId,
+                                forceRefresh = false
+                            )
+                        }
+                    }
+                }
                 intent?.data = null
             }
         }

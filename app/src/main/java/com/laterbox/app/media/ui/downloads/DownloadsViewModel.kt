@@ -124,6 +124,45 @@ class DownloadsViewModel(
         }
 
     private val _queueTasks = mediaRepository.getQueueTasks()
+
+    /**
+     * Lightweight dock-badge counter observing only the download queue table so the root
+     * navigation shell never subscribes to [uiState] (asset filtering, storage aggregation,
+     * and inspection JSON parsing) during cold startup.
+     */
+    val activeDownloadsCount: StateFlow<Int> = _queueTasks
+        .map { tasks ->
+            tasks.count { task ->
+                task.status == com.laterbox.app.media.domain.model.DownloadState.QUEUED ||
+                    task.status == com.laterbox.app.media.domain.model.DownloadState.DOWNLOADING ||
+                    task.status == com.laterbox.app.media.domain.model.DownloadState.PROCESSING ||
+                    task.status == com.laterbox.app.media.domain.model.DownloadState.WAITING_FOR_WIFI
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
+    /**
+     * Lightweight dock-badge indicator observing only episode read-state rows so the root
+     * navigation shell avoids subscribing to [uiState] on cold startup.
+     */
+    val hasNewEpisodes: StateFlow<Boolean> = (episodeReadStateDao?.observeAllEpisodeStates() ?: flowOf(emptyList()))
+        .map { states ->
+            states.any { state ->
+                state.openedAtMs == null || state.latestDownloadAtMs > state.openedAtMs
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = false
+        )
+
     private val _storageBreakdown = mediaRepository.getStorageBreakdown()
     private val _parsedReadyItems = (inspectionDao?.getCompletedInspections() ?: flowOf(emptyList()))
         .map { inspections ->

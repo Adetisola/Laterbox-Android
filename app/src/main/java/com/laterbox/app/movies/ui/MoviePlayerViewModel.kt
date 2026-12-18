@@ -363,23 +363,39 @@ class MoviePlayerViewModel(
             )
         }
         loadJob = viewModelScope.launch {
-            val currentPrefs = userPreferencesRepository?.userPreferencesFlow?.firstOrNull()?.let { prefs ->
-                PlayerPlaybackPreferences(
-                    doubleTapSeekSeconds = prefs.moviesDoubleTapSeekSeconds,
-                    swipeToSeekEnabled = prefs.moviesSwipeToSeekEnabled,
-                    swipeSeekSensitivity = prefs.moviesSwipeSeekSensitivity,
-                    brightnessGestureEnabled = prefs.moviesBrightnessGestureEnabled,
-                    volumeGestureEnabled = prefs.moviesVolumeGestureEnabled,
-                    autoplayNextEpisode = prefs.moviesAutoplayNextEpisode,
-                    autoplayCountdownSeconds = prefs.moviesAutoplayCountdownSeconds,
-                    showSkipButtons = prefs.moviesShowSkipButtons,
-                    autoSkipIntro = prefs.moviesAutoSkipIntro,
-                    autoSkipCredits = prefs.moviesAutoSkipCredits,
-                    defaultQualityHeight = prefs.moviesDefaultQualityHeight,
-                    subtitleStyle = prefs.toSubtitleStyleConfig(),
-                    ambientModeEnabled = prefs.moviesAmbientModeEnabled
-                )
-            } ?: _uiState.value.playbackPreferences
+            val (currentPrefs, seriesPrefs, fastOfflineAsset) = coroutineScope {
+                val prefsDeferred = async {
+                    userPreferencesRepository?.userPreferencesFlow?.firstOrNull()?.let { prefs ->
+                        PlayerPlaybackPreferences(
+                            doubleTapSeekSeconds = prefs.moviesDoubleTapSeekSeconds,
+                            swipeToSeekEnabled = prefs.moviesSwipeToSeekEnabled,
+                            swipeSeekSensitivity = prefs.moviesSwipeSeekSensitivity,
+                            brightnessGestureEnabled = prefs.moviesBrightnessGestureEnabled,
+                            volumeGestureEnabled = prefs.moviesVolumeGestureEnabled,
+                            autoplayNextEpisode = prefs.moviesAutoplayNextEpisode,
+                            autoplayCountdownSeconds = prefs.moviesAutoplayCountdownSeconds,
+                            showSkipButtons = prefs.moviesShowSkipButtons,
+                            autoSkipIntro = prefs.moviesAutoSkipIntro,
+                            autoSkipCredits = prefs.moviesAutoSkipCredits,
+                            defaultQualityHeight = prefs.moviesDefaultQualityHeight,
+                            subtitleStyle = prefs.toSubtitleStyleConfig(),
+                            ambientModeEnabled = prefs.moviesAmbientModeEnabled
+                        )
+                    } ?: _uiState.value.playbackPreferences
+                }
+                val seriesPrefsDeferred = async {
+                    moviesRepository.getSeriesPreferences(providerId, titleId)
+                }
+                val offlineAssetDeferred = async {
+                    moviesRepository.findOfflineEpisodeAsset(
+                        providerId = providerId,
+                        titleId = titleId,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber
+                    )
+                }
+                Triple(prefsDeferred.await(), seriesPrefsDeferred.await(), offlineAssetDeferred.await())
+            }
 
             loadedSegmentsKey = null
             _uiState.update {
@@ -390,14 +406,6 @@ class MoviePlayerViewModel(
                     recapWindow = null
                 )
             }
-
-            val seriesPrefs = moviesRepository.getSeriesPreferences(providerId, titleId)
-            val fastOfflineAsset = moviesRepository.findOfflineEpisodeAsset(
-                providerId = providerId,
-                titleId = titleId,
-                seasonNumber = seasonNumber,
-                episodeNumber = episodeNumber
-            )
             if (fastOfflineAsset != null) {
                 val fastDetails = moviesRepository.getCachedDetailsFast(providerId, titleId)?.details
                 val offlineResult = moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
@@ -526,6 +534,7 @@ class MoviePlayerViewModel(
             val preferredDubRef: String?
             val details: MediaDetails?
             val result: Result<PlaybackResolution>
+            var pendingDetailsDeferred: kotlinx.coroutines.Deferred<MediaDetails?>? = null
 
             if (preResolvedAvailable != null) {
                 preferredDubRef = null
@@ -541,11 +550,11 @@ class MoviePlayerViewModel(
                     }
                 result = Result.success(preResolvedAvailable)
             } else if (!hasPreferredDubLang) {
-                // Common fast path: when transitioning within the same series and details are already in memory,
-                // avoid blocking stream startup on a fresh getDetails() round-trip.
-                val cachedSeriesDetails = if (sameSeriesTransition && preservedSeasons.isNotEmpty()) {
-                    moviesRepository.getCachedDetailsFast(providerId, titleId)?.details
-                        ?: preservedSummary?.let {
+                // Fast path: check in-memory/Room cached details immediately; never block ExoPlayer
+                // stream startup on a slow network getDetails() round-trip when resolvePlayback() finishes first.
+                val cachedDetails = moviesRepository.getCachedDetailsFast(providerId, titleId)?.details
+                    ?: if (sameSeriesTransition && preservedSeasons.isNotEmpty()) {
+                        preservedSummary?.let {
                             MediaDetails(
                                 summary = it,
                                 fullDescription = it.summary.orEmpty(),
@@ -553,27 +562,29 @@ class MoviePlayerViewModel(
                                 audioDubs = preservedDubs
                             )
                         }
-                } else {
-                    null
-                }
-                if (cachedSeriesDetails != null) {
+                    } else {
+                        null
+                    }
+                if (cachedDetails != null) {
                     preferredDubRef = null
                     effectiveTitleId = titleId
-                    details = cachedSeriesDetails
+                    details = cachedDetails
                     result = moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
                 } else {
-                    val (loadedDetails, loadedResult) = coroutineScope {
-                        val detailsDeferred = async {
+                    val detailsJob = viewModelScope.async {
+                        runCatching {
                             moviesRepository.getDetails(providerId, titleId, forceRefresh = false).getOrNull()
-                        }
-                        val playbackDeferred = async {
-                            moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
-                        }
-                        detailsDeferred.await() to playbackDeferred.await()
+                        }.getOrNull()
                     }
+                    val loadedResult = moviesRepository.resolvePlayback(providerId, titleId, seasonNumber, episodeNumber)
                     preferredDubRef = null
                     effectiveTitleId = titleId
-                    details = loadedDetails
+                    if (detailsJob.isCompleted) {
+                        details = detailsJob.await()
+                    } else {
+                        details = null
+                        pendingDetailsDeferred = detailsJob
+                    }
                     result = loadedResult
                 }
             } else {
@@ -667,7 +678,7 @@ class MoviePlayerViewModel(
                                 )
                             }
 
-                            // Emit playback state immediately so ExoPlayer begins buffering without waiting for episode stills.
+                            // Emit playback state immediately so ExoPlayer begins buffering without waiting for episode stills or slow details.
                             _uiState.update {
                                 it.copy(
                                     isLoading = false,
@@ -693,6 +704,55 @@ class MoviePlayerViewModel(
                                     isTransitioningNextEpisode = false,
                                     transitioningEpisodeLabel = null
                                 )
+                            }
+
+                            // If details were still in flight when playback resolved, enrich non-blocking metadata asynchronously.
+                            pendingDetailsDeferred?.let { deferredDetails ->
+                                viewModelScope.launch {
+                                    val enriched = runCatching { deferredDetails.await() }.getOrNull() ?: return@launch
+                                    if (mySessionGen != playbackSessionGen.get()) return@launch
+                                    val enrichedNextTarget = computeNextEpisodeTarget(
+                                        seasonNumber = seasonNumber,
+                                        episodeNumber = episodeNumber,
+                                        seasons = enriched.seasons
+                                    )
+                                    val enrichedNextPreview = enrichedNextTarget?.let { (nextS, nextE) ->
+                                        val nextSeasonEpisodes = runCatching {
+                                            moviesRepository.getEpisodes(
+                                                providerId = enriched.summary.providerId,
+                                                seriesId = enriched.summary.id,
+                                                seasonNumber = nextS
+                                            ).getOrNull().orEmpty()
+                                        }.getOrDefault(emptyList())
+                                        val nextEpItem = nextSeasonEpisodes.firstOrNull { it.episodeNumber == nextE }
+                                        val (thumbUrl, thumbSrc) = resolveNextEpisodeThumbnail(
+                                            nextEpisodeStillUrl = nextEpItem?.stillUrl,
+                                            currentEpisodeStillUrl = _uiState.value.episodeArtworkUrl,
+                                            nextLocalThumbnailPath = null,
+                                            currentLocalThumbnailPath = null,
+                                            seriesPosterUrl = enriched.summary.posterUrl
+                                        )
+                                        NextEpisodePreview(
+                                            seasonNumber = nextS,
+                                            episodeNumber = nextE,
+                                            title = nextEpItem?.title?.takeIf { it.isNotBlank() } ?: "Episode $nextE",
+                                            episodeLabel = "S$nextS · E$nextE",
+                                            thumbnailUrl = thumbUrl,
+                                            targetKey = "${enriched.summary.providerId}:${enriched.summary.id}:S$nextS:E$nextE",
+                                            thumbnailSource = thumbSrc
+                                        )
+                                    }
+                                    _uiState.update { state ->
+                                        if (mySessionGen != playbackSessionGen.get()) return@update state
+                                        state.copy(
+                                            summary = enriched.summary,
+                                            availableDubs = enriched.audioDubs,
+                                            seasons = enriched.seasons,
+                                            relatedTitles = enriched.relatedTitles.take(8),
+                                            nextEpisodePreview = enrichedNextPreview ?: state.nextEpisodePreview
+                                        )
+                                    }
+                                }
                             }
 
                             // Enrich episode artwork & Up-Next preview in the background without stalling playback start.

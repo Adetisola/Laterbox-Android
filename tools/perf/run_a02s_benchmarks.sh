@@ -143,6 +143,7 @@ def pick_metrics(data, preferred_names):
 
 pairs = [
     ("Cold Startup", ["coldStartupNoCompilation"], ["coldStartupBaselineProfile"]),
+    ("Dock Transitions", ["dockTransitionsNoCompilation"], ["dockTransitionsWithProfile"]),
     ("Movies Home Scroll", ["scrollMoviesHomeFeedNoCompilation", "scrollMoviesHomeFeed"], ["scrollMoviesHomeFeed"]),
     ("Search -> Detail", ["navigateSearchToDetailNoCompilation", "navigateSearchToDetail"], ["navigateSearchToDetail"]),
 ]
@@ -172,7 +173,7 @@ case "$MODE" in
     echo "==> Running Macrobenchmarks with CompilationMode.None()..."
     ./gradlew :benchmark:connectedBenchmarkAndroidTest \
       -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark \
-      -Pandroid.testInstrumentationRunnerArguments.class=com.laterbox.benchmark.StartupBenchmark#coldStartupNoCompilation,com.laterbox.benchmark.ScrollBenchmark#scrollMoviesHomeFeedNoCompilation,com.laterbox.benchmark.DetailLoadBenchmark#navigateSearchToDetailNoCompilation
+      -Pandroid.testInstrumentationRunnerArguments.class=com.laterbox.benchmark.StartupBenchmark#coldStartupNoCompilation,com.laterbox.benchmark.DockBenchmark#dockTransitionsNoCompilation,com.laterbox.benchmark.ScrollBenchmark#scrollMoviesHomeFeedNoCompilation,com.laterbox.benchmark.DetailLoadBenchmark#navigateSearchToDetailNoCompilation
     export_and_summarize "$OUT_ROOT/baseline" "$BASELINE_JSON" "baseline"
     ;;
   --generate-profile)
@@ -194,7 +195,7 @@ case "$MODE" in
     echo "==> Running Macrobenchmarks with Baseline Profile (CompilationMode.Partial)..."
     ./gradlew :benchmark:connectedBenchmarkAndroidTest \
       -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark \
-      -Pandroid.testInstrumentationRunnerArguments.class=com.laterbox.benchmark.StartupBenchmark#coldStartupBaselineProfile,com.laterbox.benchmark.ScrollBenchmark#scrollMoviesHomeFeed,com.laterbox.benchmark.DetailLoadBenchmark#navigateSearchToDetail
+      -Pandroid.testInstrumentationRunnerArguments.class=com.laterbox.benchmark.StartupBenchmark#coldStartupBaselineProfile,com.laterbox.benchmark.StartupBenchmark#warmStartupBaselineProfile,com.laterbox.benchmark.DockBenchmark#dockTransitionsWithProfile,com.laterbox.benchmark.NavigationBenchmark#primaryAndContextualNavigation,com.laterbox.benchmark.ScrollBenchmark#scrollHomeFeed,com.laterbox.benchmark.ScrollBenchmark#scrollMoviesHomeFeed,com.laterbox.benchmark.DetailLoadBenchmark#navigateSearchToDetail
     export_and_summarize "$OUT_ROOT/with-profile" "$WITH_PROFILE_JSON" "with-profile"
     ;;
   --compare)

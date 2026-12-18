@@ -52,6 +52,9 @@ object LaterboxNavigationTransitions {
         return !isPrimaryTabSwitch(fromRoute, toRoute)
     }
 
+    private const val PRIMARY_TAB_FADE_IN_MS = 140
+    private const val PRIMARY_TAB_FADE_OUT_MS = 90
+
     fun AnimatedContentTransitionScope<NavBackStackEntry>.enterTransition(
         reducedMotion: Boolean
     ): EnterTransition {
@@ -63,7 +66,7 @@ object LaterboxNavigationTransitions {
             )
             !shouldUseChildSlideTransition(fromRoute, toRoute) -> fadeIn(
                 animationSpec = LaterboxMotion.tweenSpec(
-                    LaterboxMotion.durationMedium,
+                    PRIMARY_TAB_FADE_IN_MS,
                     LaterboxMotion.decelerateEasing
                 )
             )
@@ -114,7 +117,7 @@ object LaterboxNavigationTransitions {
             )
             !shouldUseChildSlideTransition(fromRoute, toRoute) -> fadeOut(
                 animationSpec = LaterboxMotion.tweenSpec(
-                    LaterboxMotion.durationShort,
+                    PRIMARY_TAB_FADE_OUT_MS,
                     LaterboxMotion.standardEasing
                 )
             )
@@ -163,7 +166,7 @@ object LaterboxNavigationTransitions {
             )
             !shouldUseChildSlideTransition(fromRoute, toRoute) -> fadeIn(
                 animationSpec = LaterboxMotion.tweenSpec(
-                    LaterboxMotion.durationMedium,
+                    PRIMARY_TAB_FADE_IN_MS,
                     LaterboxMotion.decelerateEasing
                 )
             )
@@ -196,7 +199,7 @@ object LaterboxNavigationTransitions {
             )
             !shouldUseChildSlideTransition(fromRoute, toRoute) -> fadeOut(
                 animationSpec = LaterboxMotion.tweenSpec(
-                    LaterboxMotion.durationShort,
+                    PRIMARY_TAB_FADE_OUT_MS,
                     LaterboxMotion.standardEasing
                 )
             )

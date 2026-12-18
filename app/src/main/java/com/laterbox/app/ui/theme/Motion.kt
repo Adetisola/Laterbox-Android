@@ -53,21 +53,22 @@ object LaterboxMotion {
 
     /**
      * Coordinated spatial expansion preset (e.g., contextual bottom-dock expansion).
-     * Spring-driven so rapid taps and interrupted reversals feel connected and fluid.
+     * Critically-damped spring so rapid taps and interrupted reversals feel connected,
+     * crisp, and settle quickly without long low-velocity tail frames on 60Hz hardware.
      */
     fun <T> spatialExpandSpec(reducedMotion: Boolean = false): androidx.compose.animation.core.FiniteAnimationSpec<T> =
         if (reducedMotion) {
             tween(durationMillis = 0)
         } else {
-            spring(dampingRatio = 0.82f, stiffness = 360f)
+            spring(dampingRatio = 0.86f, stiffness = 420f)
         }
 
-    /** Coordinated spatial collapse preset (slightly brisker return to rest without snap). */
+    /** Coordinated spatial collapse preset (brisk return to rest without snap). */
     fun <T> spatialCollapseSpec(reducedMotion: Boolean = false): androidx.compose.animation.core.FiniteAnimationSpec<T> =
         if (reducedMotion) {
             tween(durationMillis = 0)
         } else {
-            spring(dampingRatio = 0.88f, stiffness = 420f)
+            spring(dampingRatio = 0.90f, stiffness = 480f)
         }
 
     const val pressScale: Float = 0.955f
@@ -93,19 +94,26 @@ object LaterboxMotion {
     }
 }
 
+val LocalLaterboxReducedMotion = androidx.compose.runtime.staticCompositionLocalOf<Boolean?> { null }
+
+internal fun readSystemReducedMotion(context: Context): Boolean =
+    try {
+        val scale = Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1.0f
+        )
+        scale == 0.0f
+    } catch (_: Exception) {
+        false
+    }
+
 @Composable
 fun rememberReducedMotion(): Boolean {
+    val provided = LocalLaterboxReducedMotion.current
+    if (provided != null) return provided
     val context = LocalContext.current
     return remember(context) {
-        try {
-            val scale = Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1.0f
-            )
-            scale == 0.0f
-        } catch (_: Exception) {
-            false
-        }
+        readSystemReducedMotion(context)
     }
 }

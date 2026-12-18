@@ -1,6 +1,7 @@
 package com.laterbox.benchmark
 
 import android.content.Intent
+import android.net.Uri
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
@@ -20,21 +21,22 @@ internal object BenchmarkNavigationHelper {
         }
     }
 
+    fun selectDockTab(scope: MacrobenchmarkScope, tag: String) {
+        val device = scope.device
+        val tab = device.wait(Until.findObject(By.res(tag)), DEFAULT_TIMEOUT_MS)
+            ?: error("Dock tab '$tag' not found on screen")
+        tab.click()
+        device.waitForIdle()
+    }
+
     fun navigateToMoviesHome(scope: MacrobenchmarkScope) {
         val device = scope.device
         dismissOnboardingIfPresent(scope)
 
-        // Direct activity launch intent into Movies & TV when drawer isn't already open
         if (device.findObject(By.res("movies_home_screen")) == null) {
-            val menuBtn = device.findObject(By.desc("Open navigation menu"))
-                ?: device.findObject(By.res("inbox_menu_button"))
-            if (menuBtn != null) {
-                menuBtn.click()
-                val moviesRow = device.wait(Until.findObject(By.res("drawer_movies_row")), 4_000L)
-                    ?: device.wait(Until.findObject(By.text("Movies & TV")), 4_000L)
-                moviesRow?.click()
-                val discoverBtn = device.wait(Until.findObject(By.text("Discover")), 2_000L)
-                discoverBtn?.click()
+            val watchTab = device.wait(Until.findObject(By.res("docked_bottom_bar_watch")), 4_000L)
+            if (watchTab != null) {
+                watchTab.click()
             } else {
                 val intent = Intent().apply {
                     setClassName(TARGET_PACKAGE, "com.laterbox.app.MainActivity")
@@ -46,6 +48,29 @@ internal object BenchmarkNavigationHelper {
         }
 
         device.wait(Until.hasObject(By.res("movies_home_list")), DEFAULT_TIMEOUT_MS)
+        device.waitForIdle()
+    }
+
+    fun scrollHomeFeed(scope: MacrobenchmarkScope) {
+        val device = scope.device
+        val feedList = device.wait(Until.findObject(By.res("home_feed_list")), DEFAULT_TIMEOUT_MS)
+            ?: device.wait(Until.findObject(By.scrollable(true)), DEFAULT_TIMEOUT_MS)
+            ?: error("home_feed_list not found on Home screen")
+        feedList.setGestureMargin(device.displayWidth / 8)
+        feedList.fling(Direction.DOWN)
+        device.waitForIdle()
+        feedList.fling(Direction.UP)
+        device.waitForIdle()
+    }
+
+    fun scrollInboxFeed(scope: MacrobenchmarkScope) {
+        val device = scope.device
+        val inboxList = device.wait(Until.findObject(By.scrollable(true)), DEFAULT_TIMEOUT_MS)
+            ?: error("Scrollable Inbox list not found")
+        inboxList.setGestureMargin(device.displayWidth / 8)
+        inboxList.fling(Direction.DOWN)
+        device.waitForIdle()
+        inboxList.fling(Direction.UP)
         device.waitForIdle()
     }
 
@@ -77,5 +102,15 @@ internal object BenchmarkNavigationHelper {
 
         device.wait(Until.hasObject(By.res("movie_detail_list")), DEFAULT_TIMEOUT_MS)
         device.waitForIdle()
+    }
+
+    fun launchTitleDeepLink(scope: MacrobenchmarkScope, titleId: String = "10001") {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://laterbox.xyz/movie/$titleId")).apply {
+            setPackage(TARGET_PACKAGE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        scope.startActivityAndWait(intent)
+        scope.device.wait(Until.hasObject(By.res("movie_detail_list")), DEFAULT_TIMEOUT_MS)
+        scope.device.waitForIdle()
     }
 }

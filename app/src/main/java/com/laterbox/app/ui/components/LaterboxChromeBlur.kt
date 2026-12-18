@@ -149,6 +149,18 @@ fun Modifier.laterboxChromeTouchBarrier(): Modifier =
     }
 
 @OptIn(ExperimentalHazeApi::class)
+private val API31_HAZE_CHILD_CONFIG: dev.chrisbanes.haze.HazeChildScope.() -> Unit = {
+    blurEnabled = true
+    inputScale = HazeInputScale.Fixed(0.5f)
+}
+
+@OptIn(ExperimentalHazeApi::class)
+private val AUTO_HAZE_CHILD_CONFIG: dev.chrisbanes.haze.HazeChildScope.() -> Unit = {
+    blurEnabled = true
+    inputScale = HazeInputScale.Auto
+}
+
+@OptIn(ExperimentalHazeApi::class)
 fun Modifier.laterboxFrostedChrome(
     hazeState: HazeState?,
     baseColor: Color,
@@ -165,14 +177,16 @@ fun Modifier.laterboxFrostedChrome(
             blurRadius = blurRadius,
             noiseFactor = noiseFactor
         )
-        val adaptiveInputScale = resolveBackdropInputScale()
+        val childConfig = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.S) {
+            API31_HAZE_CHILD_CONFIG
+        } else {
+            AUTO_HAZE_CHILD_CONFIG
+        }
         this.hazeChild(
             state = hazeState,
-            style = style
-        ) {
-            blurEnabled = true
-            inputScale = adaptiveInputScale
-        }
+            style = style,
+            block = childConfig
+        )
     } else {
         this.background(tintBase.copy(alpha = fallbackAlpha))
     }

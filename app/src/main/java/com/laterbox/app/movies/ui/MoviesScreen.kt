@@ -536,6 +536,9 @@ fun MoviesScreen(
                                     isPersonalizationActive = catalogueState.isPersonalizationActive
                                 )
                             }
+                            val distinctDiscoverySections = remember(dedupedFeed.discoverySections) {
+                                dedupedFeed.discoverySections.distinctBy { (section, _) -> section.id }
+                            }
 
                             val hasCatalogueContent = dedupedFeed.recentlyAdded.isNotEmpty() ||
                                 dedupedFeed.topRated.isNotEmpty() ||
@@ -889,11 +892,14 @@ fun MoviesScreen(
                                                             subtitle = "${uiState.watchlist.size} saved titles",
                                                             onSeeAll = onOpenWatchlist
                                                         )
+                                                        val dedupedWatchlist = remember(uiState.watchlist, slot.maxItems) {
+                                                            uiState.watchlist.distinctBy { it.compositeId }.take(slot.maxItems)
+                                                        }
                                                         LazyRow(
                                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                         ) {
-                                                            items(uiState.watchlist.distinctBy { it.compositeId }.take(slot.maxItems), key = { "wl_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
+                                                            items(dedupedWatchlist, key = { "wl_${it.compositeId}" }, contentType = { "movie_card" }) { item ->
                                                                 val offlineAvail = offlineLookup.availabilityForTitle(item)
                                                                 MoviePosterCard(
                                                                     item = item,
@@ -1370,51 +1376,59 @@ fun MoviesScreen(
                                             }
 
                                             "discovery_sections" -> {
-                                                if (dedupedFeed.discoverySections.isNotEmpty()) {
-                                                    items(dedupedFeed.discoverySections.distinctBy { (section, _) -> section.id }, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
+                                                if (distinctDiscoverySections.isNotEmpty()) {
+                                                    items(distinctDiscoverySections, key = { (section, _) -> section.id }, contentType = { "browse_section" }) { (section, sectionItems) ->
                                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                            val sectionTitleLower = section.title.lowercase(java.util.Locale.ROOT)
-                                                            val sectionIdLower = section.id.lowercase(java.util.Locale.ROOT)
-                                                            val distinctKinds = sectionItems.map { it.kind }.distinct()
-                                                            val resolvedKind = when {
-                                                                sectionTitleLower.contains("k-drama") || sectionTitleLower.contains("kdrama") -> MediaKind.TV_SERIES
-                                                                distinctKinds.size == 1 -> distinctKinds.first()
-                                                                else -> sectionItems.firstOrNull()?.kind
-                                                            }
-                                                            val resolvedGenre = com.laterbox.app.movies.data.provider.MovieBoxProvider.DEFAULT_GENRES
-                                                                .firstOrNull { g ->
-                                                                    g != "All" && (
-                                                                        sectionTitleLower.contains(g.lowercase(java.util.Locale.ROOT)) ||
-                                                                            sectionIdLower.contains(g.lowercase(java.util.Locale.ROOT))
-                                                                        )
+                                                            val sectionRouteParams = remember(section.id, section.title, sectionItems) {
+                                                                val sectionTitleLower = section.title.lowercase(java.util.Locale.ROOT)
+                                                                val sectionIdLower = section.id.lowercase(java.util.Locale.ROOT)
+                                                                val distinctKinds = sectionItems.map { it.kind }.distinct()
+                                                                val kind = when {
+                                                                    sectionTitleLower.contains("k-drama") || sectionTitleLower.contains("kdrama") -> MediaKind.TV_SERIES
+                                                                    distinctKinds.size == 1 -> distinctKinds.first()
+                                                                    else -> sectionItems.firstOrNull()?.kind
                                                                 }
-                                                                ?: when {
-                                                                    sectionTitleLower.contains("sci fi") || sectionTitleLower.contains("science fiction") -> "Sci-Fi"
-                                                                    sectionTitleLower.contains("romantic") -> "Romance"
-                                                                    sectionTitleLower.contains("animated") || sectionTitleLower.contains("anime") || sectionIdLower.contains("anime") -> "Animation"
+                                                                val genre = com.laterbox.app.movies.data.provider.MovieBoxProvider.DEFAULT_GENRES
+                                                                    .firstOrNull { g ->
+                                                                        g != "All" && (
+                                                                            sectionTitleLower.contains(g.lowercase(java.util.Locale.ROOT)) ||
+                                                                                sectionIdLower.contains(g.lowercase(java.util.Locale.ROOT))
+                                                                            )
+                                                                    }
+                                                                    ?: when {
+                                                                        sectionTitleLower.contains("sci fi") || sectionTitleLower.contains("science fiction") -> "Sci-Fi"
+                                                                        sectionTitleLower.contains("romantic") -> "Romance"
+                                                                        sectionTitleLower.contains("animated") || sectionTitleLower.contains("anime") || sectionIdLower.contains("anime") -> "Animation"
+                                                                        else -> null
+                                                                    }
+                                                                val country = com.laterbox.app.movies.data.provider.MovieBoxProvider.VERIFIED_COUNTRIES
+                                                                    .firstOrNull { c ->
+                                                                        sectionTitleLower.contains(c.lowercase(java.util.Locale.ROOT)) ||
+                                                                            sectionIdLower.contains(c.lowercase(java.util.Locale.ROOT))
+                                                                    }
+                                                                    ?: when {
+                                                                        sectionTitleLower.contains("k-drama") || sectionTitleLower.contains("kdrama") || sectionTitleLower.contains("korean") -> "South Korea"
+                                                                        sectionTitleLower.contains("nollywood") -> "Nigeria"
+                                                                        sectionTitleLower.contains("bollywood") -> "India"
+                                                                        else -> null
+                                                                    }
+                                                                val sort = when {
+                                                                    sectionTitleLower.contains("top rated") || sectionTitleLower.contains("highest rated") -> CatalogueSort.TOP_RATED
+                                                                    sectionTitleLower.contains("new release") || sectionTitleLower.contains("latest") || sectionTitleLower.contains("newest") -> CatalogueSort.NEWEST
                                                                     else -> null
                                                                 }
-                                                            val resolvedCountry = com.laterbox.app.movies.data.provider.MovieBoxProvider.VERIFIED_COUNTRIES
-                                                                .firstOrNull { c ->
-                                                                    sectionTitleLower.contains(c.lowercase(java.util.Locale.ROOT)) ||
-                                                                        sectionIdLower.contains(c.lowercase(java.util.Locale.ROOT))
-                                                                }
-                                                                ?: when {
-                                                                    sectionTitleLower.contains("k-drama") || sectionTitleLower.contains("kdrama") || sectionTitleLower.contains("korean") -> "South Korea"
-                                                                    sectionTitleLower.contains("nollywood") -> "Nigeria"
-                                                                    sectionTitleLower.contains("bollywood") -> "India"
-                                                                    else -> null
-                                                                }
-                                                            val resolvedSort = when {
-                                                                sectionTitleLower.contains("top rated") || sectionTitleLower.contains("highest rated") -> CatalogueSort.TOP_RATED
-                                                                sectionTitleLower.contains("new release") || sectionTitleLower.contains("latest") || sectionTitleLower.contains("newest") -> CatalogueSort.NEWEST
-                                                                else -> null
+                                                                arrayOf<Any?>(kind, genre, sort, country)
                                                             }
                                                             SectionHeaderRow(
                                                                 title = section.title,
                                                                 subtitle = null,
                                                                 onSeeAll = {
-                                                                    onOpenCatalogueWithSort(resolvedKind, resolvedGenre, resolvedSort, resolvedCountry)
+                                                                    onOpenCatalogueWithSort(
+                                                                        sectionRouteParams[0] as MediaKind?,
+                                                                        sectionRouteParams[1] as String?,
+                                                                        sectionRouteParams[2] as CatalogueSort?,
+                                                                        sectionRouteParams[3] as String?
+                                                                    )
                                                                 }
                                                             )
                                                             LazyRow(

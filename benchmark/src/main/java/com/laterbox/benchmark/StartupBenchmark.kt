@@ -19,18 +19,28 @@ class StartupBenchmark {
     val benchmarkRule = MacrobenchmarkRule()
 
     @Test
-    fun coldStartupNoCompilation() = startup(CompilationMode.None())
+    fun coldStartupNoCompilation() = startup(CompilationMode.None(), StartupMode.COLD)
 
     @Test
     fun coldStartupBaselineProfile() = startup(
-        CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require)
+        CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
+        StartupMode.COLD
     )
 
-    private fun startup(compilationMode: CompilationMode) = benchmarkRule.measureRepeated(
+    @Test
+    fun warmStartupBaselineProfile() = startup(
+        CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
+        StartupMode.WARM
+    )
+
+    private fun startup(
+        compilationMode: CompilationMode,
+        startupMode: StartupMode
+    ) = benchmarkRule.measureRepeated(
         packageName = BenchmarkNavigationHelper.TARGET_PACKAGE,
         metrics = listOf(StartupTimingMetric()),
         compilationMode = compilationMode,
-        startupMode = StartupMode.COLD,
+        startupMode = startupMode,
         iterations = 5
     ) {
         pressHome()

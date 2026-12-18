@@ -172,7 +172,21 @@ fun LaterboxApp(
     val settingsViewModel: SettingsViewModel = viewModel(factory = AppViewModelProvider.Factory)
     val downloadsViewModel: com.laterbox.app.media.ui.downloads.DownloadsViewModel = viewModel(factory = AppViewModelProvider.Factory)
     val chatViewModel: ChatViewModel = viewModel(factory = AppViewModelProvider.Factory)
-    val youTubeTranscriptViewModel: com.laterbox.app.transcript.ui.YouTubeTranscriptViewModel = viewModel(factory = AppViewModelProvider.Factory)
+    // Defer YouTubeTranscriptViewModel (+ extractor/exportManager) until the user actually invokes transcript extraction.
+    var hasActivatedTranscriptSheet by rememberSaveable { mutableStateOf(false) }
+    var pendingTranscriptRequest by remember { mutableStateOf<Pair<String?, Boolean>?>(null) }
+
+    // Resolve top-level cold-start destination directly so deep-linked or shortcut launches
+    // (e.g. Watch, Inbox, Downloads) land directly on the requested tab without composing Home first.
+    val initialStartDestination = remember {
+        when (initialOpenDestination?.first) {
+            "inbox", LaterboxDestination.Inbox.route,
+            "archive", LaterboxDestination.Archive.route -> LaterboxDestination.Inbox.route
+            "movies", LaterboxDestination.Movies.route -> LaterboxDestination.Movies.route
+            "downloads", LaterboxDestination.Downloads.route -> LaterboxDestination.Downloads.route
+            else -> LaterboxDestination.Home.route
+        }
+    }
 
     // Current route & shared state observation
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -319,25 +333,10 @@ fun LaterboxApp(
             .distinctUntilChanged()
     }
     val isInboxSelectionMode by isInboxSelectionModeFlow.collectAsStateWithLifecycle(initialValue = false)
-    val activeDownloadsCountFlow = remember(downloadsViewModel) {
-        downloadsViewModel.uiState
-            .map { state ->
-                state.queueTasks.count {
-                    it.status == DownloadState.QUEUED ||
-                        it.status == DownloadState.DOWNLOADING ||
-                        it.status == DownloadState.PROCESSING ||
-                        it.status == DownloadState.WAITING_FOR_WIFI
-                }
-            }
-            .distinctUntilChanged()
-    }
-    val activeDownloadsCount by activeDownloadsCountFlow.collectAsStateWithLifecycle(initialValue = 0)
-    val hasDownloadedNewEpisodesFlow = remember(downloadsViewModel) {
-        downloadsViewModel.uiState
-            .map { it.newEpisodeKeys.isNotEmpty() }
-            .distinctUntilChanged()
-    }
-    val hasDownloadedNewEpisodes by hasDownloadedNewEpisodesFlow.collectAsStateWithLifecycle(initialValue = false)
+    // Observe lightweight dedicated dock-badge flows instead of downloadsViewModel.uiState
+    // so cold startup never triggers asset filtering, storage aggregation, or inspection JSON parsing.
+    val activeDownloadsCount by downloadsViewModel.activeDownloadsCount.collectAsStateWithLifecycle()
+    val hasDownloadedNewEpisodes by downloadsViewModel.hasNewEpisodes.collectAsStateWithLifecycle()
     val accountSessionState by settingsViewModel.accountSessionState.collectAsStateWithLifecycle()
 
     // Hoisted nav-scoped list/grid states & bottom chrome measurement so scroll & insets survive navigation
@@ -537,52 +536,68 @@ fun LaterboxApp(
 
     LaunchedEffect(initialOpenDestination) {
         val (dest, prompt) = initialOpenDestination ?: return@LaunchedEffect
-        when {
-            dest == "home" || dest == LaterboxDestination.Home.route -> {
-                navController.navigate(LaterboxDestination.Home.route) {
-                    popUpTo(LaterboxDestination.Home.route) { inclusive = true }
-                    launchSingleTop = true
+        androidx.tracing.Trace.beginSection("Laterbox.DeepLinkResolve")
+        try {
+            val activeRoute = navController.currentBackStackEntry?.destination?.route
+            when {
+                dest == "home" || dest == LaterboxDestination.Home.route -> {
+                    if (activeRoute != LaterboxDestination.Home.route) {
+                        navController.navigate(LaterboxDestination.Home.route) {
+                            popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                dest == "inbox" || dest == LaterboxDestination.Inbox.route -> {
+                    inboxViewModel.onSelectTabScope(InboxTabScope.ALL)
+                    if (activeRoute != LaterboxDestination.Inbox.route) {
+                        navController.navigate(LaterboxDestination.Inbox.route) {
+                            popUpTo(navController.graph.startDestinationId)
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                dest == "archive" || dest == LaterboxDestination.Archive.route -> {
+                    inboxViewModel.onSelectTabScope(InboxTabScope.ARCHIVE)
+                    if (activeRoute != LaterboxDestination.Inbox.route) {
+                        navController.navigate(LaterboxDestination.Inbox.route) {
+                            popUpTo(navController.graph.startDestinationId)
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                dest == "downloads" || dest == LaterboxDestination.Downloads.route -> {
+                    downloadsViewModel.onTabSelected(DownloadsTab.QUEUE)
+                    downloadsParentTab = DockedNavDestination.WATCH
+                    if (activeRoute != LaterboxDestination.Downloads.route) {
+                        navController.navigate(LaterboxDestination.Downloads.route) {
+                            popUpTo(navController.graph.startDestinationId)
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                dest == "chat" || dest == LaterboxDestination.Chat.BASE_ROUTE -> {
+                    navController.navigate(LaterboxDestination.Chat.createRoute(initialPrompt = prompt))
+                }
+                dest == "movies" || dest == LaterboxDestination.Movies.route -> {
+                    if (activeRoute != LaterboxDestination.Movies.route) {
+                        navController.navigate(LaterboxDestination.Movies.route) {
+                            popUpTo(navController.graph.startDestinationId)
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                dest.startsWith("movies/detail/") -> {
+                    navController.navigate(dest) { launchSingleTop = true }
+                }
+                dest.startsWith("settings") -> {
+                    navController.navigate(dest) { launchSingleTop = true }
                 }
             }
-            dest == "inbox" || dest == LaterboxDestination.Inbox.route -> {
-                inboxViewModel.onSelectTabScope(InboxTabScope.ALL)
-                navController.navigate(LaterboxDestination.Inbox.route) {
-                    popUpTo(LaterboxDestination.Home.route)
-                    launchSingleTop = true
-                }
-            }
-            dest == "archive" || dest == LaterboxDestination.Archive.route -> {
-                inboxViewModel.onSelectTabScope(InboxTabScope.ARCHIVE)
-                navController.navigate(LaterboxDestination.Inbox.route) {
-                    popUpTo(LaterboxDestination.Home.route)
-                    launchSingleTop = true
-                }
-            }
-            dest == "downloads" || dest == LaterboxDestination.Downloads.route -> {
-                downloadsViewModel.onTabSelected(DownloadsTab.QUEUE)
-                downloadsParentTab = DockedNavDestination.WATCH
-                navController.navigate(LaterboxDestination.Downloads.route) {
-                    popUpTo(LaterboxDestination.Home.route)
-                    launchSingleTop = true
-                }
-            }
-            dest == "chat" || dest == LaterboxDestination.Chat.BASE_ROUTE -> {
-                navController.navigate(LaterboxDestination.Chat.createRoute(initialPrompt = prompt))
-            }
-            dest == "movies" || dest == LaterboxDestination.Movies.route -> {
-                navController.navigate(LaterboxDestination.Movies.route) {
-                    popUpTo(LaterboxDestination.Home.route)
-                    launchSingleTop = true
-                }
-            }
-            dest.startsWith("movies/detail/") -> {
-                navController.navigate(dest) { launchSingleTop = true }
-            }
-            dest.startsWith("settings") -> {
-                navController.navigate(dest) { launchSingleTop = true }
-            }
+            onClearOpenDestination()
+        } finally {
+            androidx.tracing.Trace.endSection()
         }
-        onClearOpenDestination()
     }
 
     val handleOpenLink: (SavedLink) -> Unit = { link ->
@@ -805,7 +820,8 @@ fun LaterboxApp(
                                 reportAndCollapseIfNavigated(true, "Opened Downloads", true)
                             }
                             is ChatAction.OpenYouTubeTranscripts -> {
-                                youTubeTranscriptViewModel.openFromAssistant(action.url)
+                                hasActivatedTranscriptSheet = true
+                                pendingTranscriptRequest = action.url to true
                                 reportAndCollapseIfNavigated(true, "Opened YouTube Transcripts", true)
                             }
                             is ChatAction.OpenCollections -> {
@@ -1047,7 +1063,7 @@ fun LaterboxApp(
                     ) {
                     NavHost(
                         navController = navController,
-                        startDestination = LaterboxDestination.Home.route,
+                        startDestination = initialStartDestination,
                         modifier = Modifier
                             .fillMaxSize()
                             .laterboxBackdropSource(chromeHazeState),
@@ -3245,40 +3261,56 @@ fun LaterboxApp(
         )
     }
 
-    // YouTube Transcript Extraction & Multi-Format Export Sheet
-    val transcriptUiState by youTubeTranscriptViewModel.uiState.collectAsState()
-    if (transcriptUiState.isSheetVisible) {
-        val transcriptSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        com.laterbox.app.transcript.ui.YouTubeTranscriptSheet(
-            uiState = transcriptUiState,
-            onChooseTarget = youTubeTranscriptViewModel::chooseTargetAndExtract,
-            onCancelExtraction = youTubeTranscriptViewModel::cancelExtraction,
-            onRetryExtraction = youTubeTranscriptViewModel::retryExtraction,
-            onRetryFailedEntries = youTubeTranscriptViewModel::retryFailedVideos,
-            onToggleFormat = youTubeTranscriptViewModel::toggleFormat,
-            onSetSelectAllFormats = youTubeTranscriptViewModel::setSelectAllFormats,
-            hasWritableSafFolder = youTubeTranscriptViewModel::hasWritableConfiguredSafFolder,
-            onExportToSafTree = youTubeTranscriptViewModel::exportToSafTree,
-            onExportToDownloads = youTubeTranscriptViewModel::exportToDownloadsFolder,
-            onDestinationPickerCancelled = youTubeTranscriptViewModel::notifyDestinationPickerCancelled,
-            onDismiss = {
-                coroutineScope.launch {
-                    transcriptSheetState.hide()
-                    youTubeTranscriptViewModel.dismissSheet()
-                }
-            },
-            onManualUrlChange = youTubeTranscriptViewModel::onManualUrlChange,
-            onSubmitManualUrl = youTubeTranscriptViewModel::submitManualUrlExtraction,
-            onSaveToLibrary = youTubeTranscriptViewModel::saveToLaterboxLibrary,
-            onAskAssistant = if (effectiveAssistantEnabled) { payload ->
-                coroutineScope.launch {
-                    transcriptSheetState.hide()
-                    youTubeTranscriptViewModel.dismissSheet()
-                    openAssistantWithContext(payload)
-                }
-            } else null,
-            sheetState = transcriptSheetState
+    // YouTube Transcript Extraction & Multi-Format Export Sheet (lazily instantiated on first request)
+    if (hasActivatedTranscriptSheet) {
+        val youTubeTranscriptViewModel: com.laterbox.app.transcript.ui.YouTubeTranscriptViewModel = viewModel(
+            viewModelStoreOwner = rootViewModelStoreOwner,
+            factory = AppViewModelProvider.Factory
         )
+        LaunchedEffect(pendingTranscriptRequest) {
+            val req = pendingTranscriptRequest ?: return@LaunchedEffect
+            val (url, fromAssistant) = req
+            pendingTranscriptRequest = null
+            if (fromAssistant) {
+                youTubeTranscriptViewModel.openFromAssistant(url)
+            } else if (!url.isNullOrBlank()) {
+                youTubeTranscriptViewModel.openForUrl(url)
+            }
+        }
+        val transcriptUiState by youTubeTranscriptViewModel.uiState.collectAsState()
+        if (transcriptUiState.isSheetVisible) {
+            val transcriptSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            com.laterbox.app.transcript.ui.YouTubeTranscriptSheet(
+                uiState = transcriptUiState,
+                onChooseTarget = youTubeTranscriptViewModel::chooseTargetAndExtract,
+                onCancelExtraction = youTubeTranscriptViewModel::cancelExtraction,
+                onRetryExtraction = youTubeTranscriptViewModel::retryExtraction,
+                onRetryFailedEntries = youTubeTranscriptViewModel::retryFailedVideos,
+                onToggleFormat = youTubeTranscriptViewModel::toggleFormat,
+                onSetSelectAllFormats = youTubeTranscriptViewModel::setSelectAllFormats,
+                hasWritableSafFolder = youTubeTranscriptViewModel::hasWritableConfiguredSafFolder,
+                onExportToSafTree = youTubeTranscriptViewModel::exportToSafTree,
+                onExportToDownloads = youTubeTranscriptViewModel::exportToDownloadsFolder,
+                onDestinationPickerCancelled = youTubeTranscriptViewModel::notifyDestinationPickerCancelled,
+                onDismiss = {
+                    coroutineScope.launch {
+                        transcriptSheetState.hide()
+                        youTubeTranscriptViewModel.dismissSheet()
+                    }
+                },
+                onManualUrlChange = youTubeTranscriptViewModel::onManualUrlChange,
+                onSubmitManualUrl = youTubeTranscriptViewModel::submitManualUrlExtraction,
+                onSaveToLibrary = youTubeTranscriptViewModel::saveToLaterboxLibrary,
+                onAskAssistant = if (effectiveAssistantEnabled) { payload ->
+                    coroutineScope.launch {
+                        transcriptSheetState.hide()
+                        youTubeTranscriptViewModel.dismissSheet()
+                        openAssistantWithContext(payload)
+                    }
+                } else null,
+                sheetState = transcriptSheetState
+            )
+        }
     }
 
     // Saved Item Detail + Media Viewer Overlay
@@ -3401,7 +3433,8 @@ fun LaterboxApp(
             onExtractTranscript = {
                 selectedLinkForDetails?.originalUrl?.let { url ->
                     haptics.tick()
-                    youTubeTranscriptViewModel.openForUrl(url)
+                    hasActivatedTranscriptSheet = true
+                    pendingTranscriptRequest = url to false
                 }
             },
             onReadInLaterbox = {

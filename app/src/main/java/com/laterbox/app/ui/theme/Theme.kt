@@ -118,9 +118,15 @@ fun LaterboxTheme(
     }
     shimmerController.Attach()
 
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    val reducedMotion = androidx.compose.runtime.remember(appContext) {
+        readSystemReducedMotion(appContext)
+    }
+
     CompositionLocalProvider(
         LocalLaterboxColors provides colors,
         LocalLaterboxTypography provides typography,
+        LocalLaterboxReducedMotion provides reducedMotion,
         com.laterbox.app.ui.components.LocalSkeletonShimmerController provides shimmerController
     ) {
         MaterialTheme(

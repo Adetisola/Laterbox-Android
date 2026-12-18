@@ -3,6 +3,7 @@ package com.laterbox.app.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -44,19 +47,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -64,6 +73,17 @@ import com.laterbox.app.movies.ui.LaterboxImageRequests
 import com.laterbox.app.ui.theme.LaterboxMotion
 import com.laterbox.app.ui.theme.LaterboxTheme
 import com.laterbox.app.ui.theme.rememberReducedMotion
+import kotlin.math.roundToInt
+
+private val ClusterPillShape = RoundedCornerShape(16.dp)
+private val PrimaryPillShape = RoundedCornerShape(14.dp)
+private val ContextualActionShape = RoundedCornerShape(12.dp)
+private val AssistantLipShape = RoundedCornerShape(
+    topStart = 12.dp,
+    topEnd = 12.dp,
+    bottomStart = 0.dp,
+    bottomEnd = 0.dp
+)
 
 enum class DockedNavDestination(
     val label: String,
@@ -94,6 +114,15 @@ enum class DockedContextualAction(
  *   - Watch dot: shown when Watch is collapsed with active downloads OR when [hasNewEpisodes] is true.
  * - Renders signed-in user avatar in the Profile tab when [profilePhotoUrl] is present.
  * - Coexists flush beneath the in-app MiniPlayerBar and owns bottom system nav insets via [ownNavigationBarInsets].
+ *
+ * Performance architecture:
+ * - Expansion/collapse progress (`State<Float>`) is read strictly inside custom [Layout]
+ *   measure/placement, [drawBehind], and [graphicsLayer] lambdas — never in composition —
+ *   so animating between tabs causes zero recompositions of the dock chrome, Haze backdrop,
+ *   or primary tab items.
+ * - Contextual action visibility uses [derivedStateOf] on the `0.01f` threshold so items enter
+ *   and leave composition once per transition rather than recomposing every frame.
+ * - Indicator pill and cluster background colors are painted in the draw phase via [drawBehind].
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -129,11 +158,13 @@ fun LaterboxDockedBottomBar(
 
     // Single coordinated transition driving both parent cluster weights and contextual item
     // outward reveal so all surrounding destinations reposition fluidly in lockstep.
-    val dockTransition = androidx.compose.animation.core.updateTransition(
+    // Kept as State<Float> (NOT delegated via `by`) so reading `.value` is deferred to
+    // layout/draw/graphicsLayer phases with zero per-frame recomposition of the dock.
+    val dockTransition = updateTransition(
         targetState = currentDestination,
         label = "docked_nav_transition"
     )
-    val watchExpansion by dockTransition.animateFloat(
+    val watchExpansionState: State<Float> = dockTransition.animateFloat(
         transitionSpec = {
             if (targetState == DockedNavDestination.WATCH) {
                 LaterboxMotion.spatialExpandSpec(reducedMotion = reducedMotion)
@@ -145,7 +176,7 @@ fun LaterboxDockedBottomBar(
     ) { dest ->
         if (dest == DockedNavDestination.WATCH) 1f else 0f
     }
-    val inboxExpansion by dockTransition.animateFloat(
+    val inboxExpansionState: State<Float> = dockTransition.animateFloat(
         transitionSpec = {
             if (targetState == DockedNavDestination.INBOX) {
                 LaterboxMotion.spatialExpandSpec(reducedMotion = reducedMotion)
@@ -215,35 +246,62 @@ fun LaterboxDockedBottomBar(
                     thickness = LaterboxTheme.spacing.hairline,
                     color = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.60f else 0.75f)
                 )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp)
-                    .padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                visibleDestinations.forEach { destination ->
-                    val isSelected = destination == currentDestination
-                    val showWatchDot = destination == DockedNavDestination.WATCH &&
-                        ((hasActiveDownloads && !isSelected) || hasNewEpisodes)
+                DockedNavClusterRow(
+                    visibleDestinations = visibleDestinations,
+                    currentDestination = currentDestination,
+                    activeContextualAction = activeContextualAction,
+                    hasActiveDownloads = hasActiveDownloads,
+                    hasNewEpisodes = hasNewEpisodes,
+                    profilePhotoUrl = profilePhotoUrl,
+                    reducedMotion = reducedMotion,
+                    watchExpansionState = watchExpansionState,
+                    inboxExpansionState = inboxExpansionState,
+                    onDestinationSelected = onDestinationSelected,
+                    onContextualActionSelected = onContextualActionSelected
+                )
+            }
+        }
+    }
+}
 
-                    when (destination) {
-                        DockedNavDestination.WATCH -> {
-                            val clamped = watchExpansion.coerceIn(0f, 1f)
-                            val clusterWeight = 1f + (1.35f * clamped)
-                            val clusterBg = colors.surfaceSecondary.copy(
-                                alpha = (if (colors.isDark) 0.55f else 0.70f) * clamped
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .weight(clusterWeight)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(clusterBg)
-                                    .padding(horizontal = (2f * clamped).dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
+@Composable
+private fun DockedNavClusterRow(
+    visibleDestinations: List<DockedNavDestination>,
+    currentDestination: DockedNavDestination,
+    activeContextualAction: DockedContextualAction?,
+    hasActiveDownloads: Boolean,
+    hasNewEpisodes: Boolean,
+    profilePhotoUrl: String?,
+    reducedMotion: Boolean,
+    watchExpansionState: State<Float>,
+    inboxExpansionState: State<Float>,
+    onDestinationSelected: (DockedNavDestination) -> Unit,
+    onContextualActionSelected: (DockedContextualAction) -> Unit
+) {
+    val colors = LaterboxTheme.colors
+    val clusterBaseColor = colors.surfaceSecondary
+    val clusterMaxAlpha = if (colors.isDark) 0.55f else 0.70f
+
+    Layout(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .padding(horizontal = 6.dp),
+        content = {
+            visibleDestinations.forEach { destination ->
+                val isSelected = destination == currentDestination
+                val showWatchDot = destination == DockedNavDestination.WATCH &&
+                    ((hasActiveDownloads && !isSelected) || hasNewEpisodes)
+
+                when (destination) {
+                    DockedNavDestination.WATCH -> {
+                        ExpandableDockCluster(
+                            expansionState = watchExpansionState,
+                            contextualFullWidth = 92.dp,
+                            slideOffset = 12.dp,
+                            clusterBaseColor = clusterBaseColor,
+                            clusterMaxAlpha = clusterMaxAlpha,
+                            primary = {
                                 PrimaryDockItem(
                                     destination = destination,
                                     isSelected = isSelected && activeContextualAction == null,
@@ -257,58 +315,43 @@ fun LaterboxDockedBottomBar(
                                         else -> destination.label
                                     },
                                     profilePhotoUrl = null,
-                                    compactWidth = clamped > 0.25f,
                                     reducedMotion = reducedMotion,
-                                    onClick = { onDestinationSelected(destination) },
-                                    modifier = Modifier.weight(1f)
+                                    onClick = { onDestinationSelected(destination) }
                                 )
-                                if (clamped > 0.01f) {
-                                    Row(
-                                        modifier = Modifier
-                                            .width((92f * clamped).dp)
-                                            .graphicsLayer {
-                                                alpha = clamped
-                                                translationX = -(1f - clamped) * 12.dp.toPx()
-                                                scaleX = 0.86f + (0.14f * clamped)
-                                                scaleY = 0.86f + (0.14f * clamped)
-                                            },
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        ContextualDockActionItem(
-                                            action = DockedContextualAction.DOWNLOADS,
-                                            selected = activeContextualAction == DockedContextualAction.DOWNLOADS,
-                                            showAlertDot = hasActiveDownloads,
-                                            reducedMotion = reducedMotion,
-                                            onClick = { onContextualActionSelected(DockedContextualAction.DOWNLOADS) }
-                                        )
-                                        ContextualDockActionItem(
-                                            action = DockedContextualAction.WATCHLIST,
-                                            selected = activeContextualAction == DockedContextualAction.WATCHLIST,
-                                            showAlertDot = false,
-                                            reducedMotion = reducedMotion,
-                                            onClick = { onContextualActionSelected(DockedContextualAction.WATCHLIST) }
-                                        )
-                                    }
+                            },
+                            contextual = {
+                                Row(
+                                    modifier = Modifier.width(92.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    ContextualDockActionItem(
+                                        action = DockedContextualAction.DOWNLOADS,
+                                        selected = activeContextualAction == DockedContextualAction.DOWNLOADS,
+                                        showAlertDot = hasActiveDownloads,
+                                        reducedMotion = reducedMotion,
+                                        onClick = { onContextualActionSelected(DockedContextualAction.DOWNLOADS) }
+                                    )
+                                    ContextualDockActionItem(
+                                        action = DockedContextualAction.WATCHLIST,
+                                        selected = activeContextualAction == DockedContextualAction.WATCHLIST,
+                                        showAlertDot = false,
+                                        reducedMotion = reducedMotion,
+                                        onClick = { onContextualActionSelected(DockedContextualAction.WATCHLIST) }
+                                    )
                                 }
                             }
-                        }
+                        )
+                    }
 
-                        DockedNavDestination.INBOX -> {
-                            val clamped = inboxExpansion.coerceIn(0f, 1f)
-                            val clusterWeight = 1f + (0.68f * clamped)
-                            val clusterBg = colors.surfaceSecondary.copy(
-                                alpha = (if (colors.isDark) 0.55f else 0.70f) * clamped
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .weight(clusterWeight)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(clusterBg)
-                                    .padding(horizontal = (2f * clamped).dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
+                    DockedNavDestination.INBOX -> {
+                        ExpandableDockCluster(
+                            expansionState = inboxExpansionState,
+                            contextualFullWidth = 46.dp,
+                            slideOffset = 10.dp,
+                            clusterBaseColor = clusterBaseColor,
+                            clusterMaxAlpha = clusterMaxAlpha,
+                            primary = {
                                 PrimaryDockItem(
                                     destination = destination,
                                     isSelected = isSelected && activeContextualAction == null,
@@ -316,53 +359,201 @@ fun LaterboxDockedBottomBar(
                                     showAlertDot = false,
                                     alertDescription = destination.label,
                                     profilePhotoUrl = null,
-                                    compactWidth = clamped > 0.25f,
                                     reducedMotion = reducedMotion,
-                                    onClick = { onDestinationSelected(destination) },
-                                    modifier = Modifier.weight(1f)
+                                    onClick = { onDestinationSelected(destination) }
                                 )
-                                if (clamped > 0.01f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width((46f * clamped).dp)
-                                            .graphicsLayer {
-                                                alpha = clamped
-                                                translationX = -(1f - clamped) * 10.dp.toPx()
-                                                scaleX = 0.86f + (0.14f * clamped)
-                                                scaleY = 0.86f + (0.14f * clamped)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        ContextualDockActionItem(
-                                            action = DockedContextualAction.DOWNLOADS,
-                                            selected = activeContextualAction == DockedContextualAction.DOWNLOADS,
-                                            showAlertDot = hasActiveDownloads,
-                                            reducedMotion = reducedMotion,
-                                            onClick = { onContextualActionSelected(DockedContextualAction.DOWNLOADS) }
-                                        )
-                                    }
+                            },
+                            contextual = {
+                                Box(
+                                    modifier = Modifier.width(46.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ContextualDockActionItem(
+                                        action = DockedContextualAction.DOWNLOADS,
+                                        selected = activeContextualAction == DockedContextualAction.DOWNLOADS,
+                                        showAlertDot = hasActiveDownloads,
+                                        reducedMotion = reducedMotion,
+                                        onClick = { onContextualActionSelected(DockedContextualAction.DOWNLOADS) }
+                                    )
                                 }
                             }
-                        }
+                        )
+                    }
 
-                        else -> {
-                            PrimaryDockItem(
-                                destination = destination,
-                                isSelected = isSelected,
-                                isParentSelected = isSelected,
-                                showAlertDot = false,
-                                alertDescription = destination.label,
-                                profilePhotoUrl = if (destination == DockedNavDestination.PROFILE) profilePhotoUrl else null,
-                                compactWidth = false,
-                                reducedMotion = reducedMotion,
-                                onClick = { onDestinationSelected(destination) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                    else -> {
+                        PrimaryDockItem(
+                            destination = destination,
+                            isSelected = isSelected,
+                            isParentSelected = isSelected,
+                            showAlertDot = false,
+                            alertDescription = destination.label,
+                            profilePhotoUrl = if (destination == DockedNavDestination.PROFILE) profilePhotoUrl else null,
+                            reducedMotion = reducedMotion,
+                            onClick = { onDestinationSelected(destination) }
+                        )
                     }
                 }
             }
         }
+    ) { measurables, constraints ->
+        val count = measurables.size
+        val rowHeight = constraints.maxHeight
+        val totalWidth = constraints.maxWidth
+        if (count == 0) {
+            return@Layout layout(totalWidth, rowHeight) {}
+        }
+
+        val spacingPx = 2.dp.roundToPx()
+        val availableWidth = (totalWidth - spacingPx * (count - 1)).coerceAtLeast(0)
+        val watchF = watchExpansionState.value.coerceIn(0f, 1f)
+        val inboxF = inboxExpansionState.value.coerceIn(0f, 1f)
+
+        val weights = FloatArray(count) { idx ->
+            when (visibleDestinations[idx]) {
+                DockedNavDestination.WATCH -> 1f + (1.35f * watchF)
+                DockedNavDestination.INBOX -> 1f + (0.68f * inboxF)
+                else -> 1f
+            }
+        }
+        var totalWeight = 0f
+        for (w in weights) totalWeight += w
+
+        val slotWidths = IntArray(count)
+        var usedWidth = 0
+        for (i in 0 until count) {
+            val w = if (i == count - 1) {
+                (availableWidth - usedWidth).coerceAtLeast(0)
+            } else {
+                ((availableWidth * (weights[i] / totalWeight))).roundToInt().coerceAtLeast(0)
+            }
+            slotWidths[i] = w
+            usedWidth += w
+        }
+
+        val placeables = Array(count) { i ->
+            measurables[i].measure(
+                Constraints(
+                    minWidth = slotWidths[i],
+                    maxWidth = slotWidths[i],
+                    minHeight = 0,
+                    maxHeight = rowHeight
+                )
+            )
+        }
+
+        layout(totalWidth, rowHeight) {
+            var x = 0
+            for (i in 0 until count) {
+                val p = placeables[i]
+                val y = ((rowHeight - p.height) / 2).coerceAtLeast(0)
+                p.placeRelative(x, y)
+                x += slotWidths[i] + spacingPx
+            }
+        }
+    }
+}
+
+/**
+ * Expandable cluster layout for Watch and Inbox tabs:
+ * - Draws the rounded cluster background strictly in the draw phase via [drawBehind].
+ * - Interpolates primary vs. contextual horizontal allocation strictly in the measure/layout phase.
+ * - Keeps the contextual actions measured at their crisp full target width and reveals them via
+ *   GPU-accelerated [graphicsLayer] (alpha, translationX, scale) inside the clipped cluster pill
+ *   so action items never reflow at tiny intermediate widths during animation.
+ * - Uses [derivedStateOf] on `expansionState.value > 0.01f` so contextual items enter/exit
+ *   composition once per transition (preserving TalkBack cleanliness and test assertions).
+ */
+@Composable
+private fun ExpandableDockCluster(
+    expansionState: State<Float>,
+    contextualFullWidth: Dp,
+    slideOffset: Dp,
+    clusterBaseColor: Color,
+    clusterMaxAlpha: Float,
+    primary: @Composable () -> Unit,
+    contextual: @Composable () -> Unit
+) {
+    val showContextual by remember(expansionState) {
+        derivedStateOf { expansionState.value > 0.01f }
+    }
+
+    Layout(
+        modifier = Modifier
+            .clip(ClusterPillShape)
+            .drawBehind {
+                val f = expansionState.value.coerceIn(0f, 1f)
+                if (f > 0.005f) {
+                    val radiusPx = 16.dp.toPx()
+                    drawRoundRect(
+                        color = clusterBaseColor.copy(alpha = clusterMaxAlpha * f),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx)
+                    )
+                }
+            },
+        content = {
+            primary()
+            if (showContextual) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        val f = expansionState.value.coerceIn(0f, 1f)
+                        alpha = f
+                        translationX = -(1f - f) * slideOffset.toPx()
+                        val scale = 0.86f + (0.14f * f)
+                        scaleX = scale
+                        scaleY = scale
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    contextual()
+                }
+            }
+        }
+    ) { measurables, constraints ->
+        val f = expansionState.value.coerceIn(0f, 1f)
+        val totalWidth = constraints.maxWidth
+        val height = constraints.maxHeight
+        val padPx = (2.dp.toPx() * f).roundToInt()
+        val innerWidth = (totalWidth - padPx * 2).coerceAtLeast(0)
+        val contextualFullPx = contextualFullWidth.roundToPx()
+        val allocatedContextualPx = if (measurables.size > 1) {
+            (contextualFullPx * f).roundToInt().coerceAtMost(innerWidth)
+        } else {
+            0
+        }
+        val primaryWidth = (innerWidth - allocatedContextualPx).coerceAtLeast(0)
+
+        val primaryPlaceable = measurables[0].measure(
+            Constraints(
+                minWidth = primaryWidth,
+                maxWidth = primaryWidth,
+                minHeight = 0,
+                maxHeight = height
+            )
+        )
+        val contextualPlaceable = if (measurables.size > 1) {
+            // Measure at crisp full target width (capped by innerWidth) so icon buttons
+            // never squeeze or reflow during intermediate frames; clipped cleanly by ClusterPillShape.
+            val measureW = contextualFullPx.coerceAtMost(innerWidth)
+            measurables[1].measure(
+                Constraints(
+                    minWidth = measureW,
+                    maxWidth = measureW,
+                    minHeight = 0,
+                    maxHeight = height
+                )
+            )
+        } else {
+            null
+        }
+
+        val layoutHeight = maxOf(primaryPlaceable.height, contextualPlaceable?.height ?: 0)
+        layout(totalWidth, layoutHeight) {
+            val primaryY = ((layoutHeight - primaryPlaceable.height) / 2).coerceAtLeast(0)
+            primaryPlaceable.placeRelative(padPx, primaryY)
+            if (contextualPlaceable != null) {
+                val ctxY = ((layoutHeight - contextualPlaceable.height) / 2).coerceAtLeast(0)
+                contextualPlaceable.placeRelative(padPx + primaryWidth, ctxY)
+            }
         }
     }
 }
@@ -386,12 +577,6 @@ fun AssistantDockLip(
     val lipContainerColor = colors.surfaceElevated
     val lipContentColor = colors.textPrimary
     val lipBorderColor = colors.borderSubtle.copy(alpha = if (colors.isDark) 0.75f else 0.85f)
-    val lipShape = RoundedCornerShape(
-        topStart = 12.dp,
-        topEnd = 12.dp,
-        bottomStart = 0.dp,
-        bottomEnd = 0.dp
-    )
     var dragAccumulator by remember { mutableFloatStateOf(0f) }
 
     Box(
@@ -432,7 +617,7 @@ fun AssistantDockLip(
         contentAlignment = Alignment.BottomCenter
     ) {
         Surface(
-            shape = lipShape,
+            shape = AssistantLipShape,
             color = lipContainerColor,
             border = BorderStroke(0.75.dp, lipBorderColor),
             shadowElevation = 2.dp,
@@ -462,7 +647,6 @@ private fun PrimaryDockItem(
     showAlertDot: Boolean,
     alertDescription: String,
     profilePhotoUrl: String?,
-    compactWidth: Boolean,
     reducedMotion: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -470,7 +654,7 @@ private fun PrimaryDockItem(
     val colors = LaterboxTheme.colors
     val typography = LaterboxTheme.typography
 
-    val iconTint by animateColorAsState(
+    val iconTintState = animateColorAsState(
         targetValue = if (isParentSelected) colors.accentPrimary else colors.textSecondary,
         animationSpec = LaterboxMotion.tweenSpec(
             durationMillis = LaterboxMotion.durationMedium,
@@ -478,7 +662,7 @@ private fun PrimaryDockItem(
         ),
         label = "docked_nav_icon_${destination.name}"
     )
-    val labelColor by animateColorAsState(
+    val labelColorState = animateColorAsState(
         targetValue = if (isParentSelected) colors.textPrimary else colors.textSecondary,
         animationSpec = LaterboxMotion.tweenSpec(
             durationMillis = LaterboxMotion.durationMedium,
@@ -486,7 +670,7 @@ private fun PrimaryDockItem(
         ),
         label = "docked_nav_label_${destination.name}"
     )
-    val indicatorBg by animateColorAsState(
+    val indicatorBgState = animateColorAsState(
         targetValue = if (isSelected) colors.accentContainer else Color.Transparent,
         animationSpec = LaterboxMotion.tweenSpec(
             durationMillis = LaterboxMotion.durationShort,
@@ -494,6 +678,14 @@ private fun PrimaryDockItem(
         ),
         label = "docked_nav_pill_${destination.name}"
     )
+
+    val labelStyle = remember(typography.uiLabel, isParentSelected) {
+        typography.uiLabel.copy(
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            fontWeight = if (isParentSelected) FontWeight.SemiBold else FontWeight.Medium
+        )
+    }
 
     val interactionSource = remember { MutableInteractionSource() }
 
@@ -512,15 +704,21 @@ private fun PrimaryDockItem(
                 contentDescription = alertDescription
             }
             .testTag("docked_bottom_bar_${destination.name.lowercase()}")
-            .padding(vertical = 6.dp, horizontal = if (compactWidth) 4.dp else 2.dp),
+            .padding(vertical = 6.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(indicatorBg)
-                .padding(horizontal = if (compactWidth) 10.dp else 14.dp, vertical = 4.dp),
+                .clip(PrimaryPillShape)
+                .drawBehind {
+                    val bg = indicatorBgState.value
+                    if (bg.alpha > 0f) {
+                        val r = 14.dp.toPx()
+                        drawRoundRect(color = bg, cornerRadius = CornerRadius(r, r))
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(contentAlignment = Alignment.TopEnd) {
@@ -556,11 +754,10 @@ private fun PrimaryDockItem(
                         )
                     }
                 } else {
-                    Icon(
-                        painter = painterResource(id = destination.iconRes),
-                        contentDescription = null,
-                        modifier = Modifier.size(21.dp),
-                        tint = iconTint
+                    DockTintedIcon(
+                        iconRes = destination.iconRes,
+                        tintState = iconTintState,
+                        size = 21.dp
                     )
                 }
 
@@ -580,19 +777,42 @@ private fun PrimaryDockItem(
 
         Spacer(modifier = Modifier.height(2.dp))
 
-        Text(
+        DockTintedLabel(
             text = destination.label,
-            style = typography.uiLabel.copy(
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                fontWeight = if (isParentSelected) FontWeight.SemiBold else FontWeight.Medium
-            ),
-            color = labelColor,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            style = labelStyle,
+            colorState = labelColorState
         )
     }
+}
+
+@Composable
+private fun DockTintedIcon(
+    @DrawableRes iconRes: Int,
+    tintState: State<Color>,
+    size: Dp
+) {
+    Icon(
+        painter = painterResource(id = iconRes),
+        contentDescription = null,
+        modifier = Modifier.size(size),
+        tint = tintState.value
+    )
+}
+
+@Composable
+private fun DockTintedLabel(
+    text: String,
+    style: TextStyle,
+    colorState: State<Color>
+) {
+    Text(
+        text = text,
+        style = style,
+        color = colorState.value,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable
@@ -605,7 +825,7 @@ private fun ContextualDockActionItem(
     modifier: Modifier = Modifier
 ) {
     val colors = LaterboxTheme.colors
-    val iconTint by animateColorAsState(
+    val iconTintState = animateColorAsState(
         targetValue = if (selected) colors.accentPrimary else colors.textSecondary,
         animationSpec = LaterboxMotion.tweenSpec(
             durationMillis = LaterboxMotion.durationShort,
@@ -613,7 +833,7 @@ private fun ContextualDockActionItem(
         ),
         label = "docked_contextual_icon_${action.name}"
     )
-    val pillBg by animateColorAsState(
+    val pillBgState = animateColorAsState(
         targetValue = if (selected) colors.accentContainer else Color.Transparent,
         animationSpec = LaterboxMotion.tweenSpec(
             durationMillis = LaterboxMotion.durationShort,
@@ -632,7 +852,7 @@ private fun ContextualDockActionItem(
         modifier = modifier
             .widthIn(min = LaterboxTheme.spacing.minTouchTarget)
             .heightIn(min = LaterboxTheme.spacing.minTouchTarget)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(ContextualActionShape)
             .selectable(
                 selected = selected,
                 interactionSource = interactionSource,
@@ -648,17 +868,22 @@ private fun ContextualDockActionItem(
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(pillBg)
+                .clip(ContextualActionShape)
+                .drawBehind {
+                    val bg = pillBgState.value
+                    if (bg.alpha > 0f) {
+                        val r = 12.dp.toPx()
+                        drawRoundRect(color = bg, cornerRadius = CornerRadius(r, r))
+                    }
+                }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(contentAlignment = Alignment.TopEnd) {
-                Icon(
-                    painter = painterResource(id = action.iconRes),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = iconTint
+                DockTintedIcon(
+                    iconRes = action.iconRes,
+                    tintState = iconTintState,
+                    size = 20.dp
                 )
                 if (showAlertDot) {
                     Box(
